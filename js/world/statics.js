@@ -116,11 +116,12 @@ export class Statics {
   }
 
   // Is a point inside any shape (with a margin)? Used for keeping things like the free camera out.
-  inside(x, y, z, m = 0, dyn = true) {
+  inside(x, y, z, m = 0, dyn = true, thin = 0) {
     const L = this.near(x, z), nL = L ? L.length : 0, D = dyn ? this.dyn : [];
     for (let n = 0; n < nL + D.length; n++) {
       const c = n < nL ? this.items[L[n]] : D[n - nL];
       if (y < c.y0 - m || y > c.y1 + m) continue;
+      if (thin && (c.box ? Math.max(c.hx, c.hz) : c.r) < thin) continue;
       const dx = x - c.x, dz = z - c.z;
       if (c.box) {
         if (Math.abs(dx * c.c - dz * c.s) < c.hx + m && Math.abs(dx * c.s + dz * c.c) < c.hz + m) return true;
@@ -130,12 +131,12 @@ export class Statics {
   }
 
   // Fraction [0..1] along the segment a->b before it enters a shape (1 = clear). Marched in steps.
-  segment(ax, ay, az, bx, by, bz, m = 0.25) {
+  segment(ax, ay, az, bx, by, bz, m = 0.25, thin = 0) {
     const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const n = Math.max(2, Math.ceil(len / 0.25));
     for (let i = 1; i <= n; i++) {
       const f = i / n;
-      if (this.inside(ax + dx * f, ay + dy * f, az + dz * f, m)) return (i - 1) / n;
+      if (this.inside(ax + dx * f, ay + dy * f, az + dz * f, m, true, thin)) return (i - 1) / n;
     }
     return 1;
   }

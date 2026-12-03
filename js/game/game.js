@@ -121,6 +121,7 @@ export class Game {
     // spare attachments on site and the quick coupler that swaps them
     this.yard = new ToolYard(this, o.yard || null);
     this.camRig = new CameraRig(this.camera);
+    this.camRig.statics = this.statics;
     if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
     this.hud = new Hud(document.getElementById('ui'));

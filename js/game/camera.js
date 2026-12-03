@@ -27,6 +27,27 @@ export class CameraRig {
     this.chase = { pos: V(), init: false };
     this.shake = 0;
     this._time = 0;
+    this.statics = null; // set by the game: walls and cabins the outside cameras must not see through
+    this._occ = { chase: 1, orbit: 1 };
+  }
+
+  // pull an outside camera in towards the machine when a wall, cabin, lorry or the rim of a hole
+  // gets between them; ease back out once the view is clear
+  _occlude(key, px, py, pz, terrain, dt) {
+    const c = this.cam.position;
+    const dx = c.x - px, dy = c.y - py, dz = c.z - pz;
+    let f = 1;
+    if (this.statics) f = this.statics.segment(px, py, pz, c.x, c.y, c.z, 0.35, 0.5); // tree trunks and posts don't count
+    const n = 16;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      if (terrain.heightAt(px + dx * t, pz + dz * t) + 0.35 > py + dy * t) { f = Math.min(f, (i - 1) / n); break; }
+    }
+    f = Math.max(0.12, f);
+    const cur = this._occ[key];
+    const nf = f < cur ? f : damp(cur, f, 2.2, dt);
+    this._occ[key] = nf;
+    if (nf < 0.999) c.set(px + dx * nf, py + dy * nf, pz + dz * nf);
   }
 
   setMode(m) {
@@ -97,6 +118,7 @@ export class CameraRig {
       this.chase.pos.y = damp(this.chase.pos.y, want.y, 3, dt);
       this.chase.pos.z = damp(this.chase.pos.z, want.z, 3, dt);
       cam.position.copy(this.chase.pos);
+      this._occlude('chase', base.x, base.y + 2.2 * s, base.z, terrain, dt);
       const tip = ex.rig.toolTipWorld(_c);
       const look = _a.copy(base).add(_b.set(0, 1.6 * s, 0)).lerp(tip, 0.45);
       cam.lookAt(look);
@@ -114,6 +136,7 @@ export class CameraRig {
     cam.position.set(o.target.x + Math.sin(o.yaw) * cp * o.dist, o.target.y + Math.sin(o.pitch) * o.dist, o.target.z + Math.cos(o.yaw) * cp * o.dist);
     const gh = terrain.heightAt(cam.position.x, cam.position.z) + 0.6;
     if (cam.position.y < gh) cam.position.y = gh;
+    this._occlude('orbit', o.target.x, o.target.y, o.target.z, terrain, dt);
     cam.lookAt(o.target);
     this._fov(this.fovOut, 0.2);
     void wrapAngle;
