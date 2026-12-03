@@ -50,7 +50,9 @@ export class TouchControls {
     horn.addEventListener('pointercancel', () => { this.horn = false; });
     const pause = h('button', { class: 'hud-btn', title: 'Pause' }, '⏸');
     pause.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('pause'); });
-    top.append(horn, cam, pause);
+    const map = h('button', { class: 'hud-btn', title: 'Site map' }, '🗺');
+    map.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('map'); });
+    top.append(horn, map, cam, pause);
     this.layer.appendChild(top);
     // drag to look on the open screen
     this._lookId = null;

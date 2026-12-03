@@ -391,6 +391,7 @@ export class MenuUI {
         btn('Resume', 'primary', () => this.ctx.resume(), { 'data-first': '' }),
         btn('Change attachment', '', () => this.showToolSwap()),
         btn('Change machine', '', () => this.showMachineSwap()),
+        btn('Site map', '', () => this.ctx.showMap()),
         btn('Time & weather', '', () => this.showTime()),
         btn('Save site', '', async (e) => {
           const b = e.currentTarget;

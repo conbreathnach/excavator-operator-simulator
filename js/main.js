@@ -12,6 +12,7 @@ import { Showroom } from './ui/showroom.js';
 import { MenuUI, fixLoadout, randomSeed } from './ui/menu.js';
 import { TouchControls } from './ui/touch.js';
 import { Sound } from './audio/sound.js';
+import { SiteMap } from './ui/sitemap.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -49,6 +50,7 @@ const sound = new Sound();
 
 let game = null;
 let showroom = null;
+let sitemap = null;
 let starting = false;
 let menuRaf = 0;
 
@@ -73,7 +75,7 @@ function applySettings() {
 function updateTouch() {
   const m = settings.touch.mode;
   let show = false;
-  if (game && game.running && !menus.open) {
+  if (game && game.running && !menus.open && !(sitemap && sitemap.open)) {
     if (m === 'on') show = true;
     else if (m === 'auto') show = input.lastDevice === 'touch' || (coarse && input.lastDevice !== 'gamepad');
   }
@@ -162,6 +164,7 @@ async function startGame(opts, setup) {
   stopMenuLoop();
   sound.silence();
   if (showroom) { showroom.dispose(); showroom = null; }
+  if (sitemap) { sitemap.dispose(); sitemap = null; }
   if (game) { game.dispose(); game = null; window.__game = null; }
   touch.setVisible(false);
   loading.classList.remove('hide');
@@ -174,6 +177,7 @@ async function startGame(opts, setup) {
     await g.init(progress);
     game = g;
     window.__game = g;
+    sitemap = new SiteMap(ui, g);
     g.applySettings(settings);
     g.on('event', gameEvent);
     g.on('frame', gameFrame);
@@ -212,7 +216,12 @@ async function startGame(opts, setup) {
 
 function gameEvent(ev) {
   if (menus.open) { menuEvent(ev); return; }
+  if (sitemap && sitemap.open) {
+    if (ev === 'map' || ev === 'pause' || ev === 'back') { sitemap.close(); sound.ui('back'); }
+    return;
+  }
   switch (ev) {
+    case 'map': sitemap.show(); sound.ui('ok'); break;
     case 'pause': openPause(); break;
     case 'gamepad': game.hud.toast(`🎮 Controller connected`, 1800); break;
     case 'gamepad-lost': game.hud.toast('Controller disconnected', 2200, 'warn'); openPause(); break;
@@ -223,6 +232,7 @@ function gameEvent(ev) {
 
 function gameFrame(dt) {
   if (!game.paused) sound.update(dt, game);
+  if (sitemap) sitemap.update(dt);
   updateTouch();
 }
 
@@ -260,6 +270,7 @@ async function saveGame() {
 
 async function quit(save) {
   if (save) await saveGame();
+  if (sitemap) { sitemap.dispose(); sitemap = null; }
   if (game) { game.dispose(); game = null; window.__game = null; }
   sound.silence();
   touch.setVisible(false);
@@ -327,6 +338,12 @@ const menus = new MenuUI(ui, input, {
     game.swapMachine(setup);
     resume();
     game.hud.toast(`${game.ex.spec.name} delivered`, 2000);
+  },
+  showMap: () => {
+    if (!sitemap) return;
+    menus.closeAll();
+    // opened from the pause menu: the game stays paused and the menu comes back on close
+    sitemap.show(() => { if (game && game.paused) menus.showPause(); });
   },
   setTime: (h) => game && game.setTime(h),
   setTimeFlow: (v) => game && game.setTimeFlow(v),
