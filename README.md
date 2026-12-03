@@ -1,0 +1,186 @@
+# GROUNDWORK: Excavator Operator Simulator
+
+A realistic excavator simulator that runs in the browser on PC and on phones. You sit in the operator's seat on a large, randomly generated building site and work. There are no levels and no end: you dig, trench, grade, break rock, sort, lift and load lorries for as long as you like.
+
+![In the cab of a 22-tonne excavator](docs/cab.jpg)
+
+| | |
+|---|---|
+| ![Loading a tipper in the quarry](docs/quarry.jpg) | ![Breaking a concrete slab in the city](docs/breaker.jpg) |
+| ![Night work in the rain with the work lights on](docs/night.jpg) | ![The cab at night, with the machine monitor](docs/nightcab.jpg) |
+
+## What's in it
+
+**In the seat**
+- The camera sits at the operator's eye and turns with the cab. It looks up and down to follow the attachment, the way an operator does. You can still look around freely with the mouse, the right stick or a touch drag.
+- Real lever controls. The two joysticks work like the two excavator levers, in either the ISO (European) or SAE (North American) pattern. The triggers are the track pedals: each trigger drives its own track.
+- Inside the cab there are moving joysticks and travel levers, a working machine monitor (clock, fuel, oil temperature, engine speed, hydraulic load, status lamps), mirrors, a beacon and work lights.
+- Chase and orbit cameras for when you want to see the whole machine.
+
+**Machines**
+- Seven machines:
+
+  | Machine | Weight | Notes |
+  |---|---|---|
+  | Mini | 1.8 t | Zero tail swing, offset boom |
+  | Compact | 5.5 t | |
+  | Midi | 8.5 t | |
+  | Standard | 22 t | |
+  | Heavy | 36 t | |
+  | Mass excavator | 75 t | |
+  | Long reach | 24 t | 16 m reach |
+
+- Each machine has its own hydraulics, speeds and lift capacity. They are built from detailed, properly shaped parts: banana booms, linkages with working hydraulic rams, track rollers and idlers, a counterweight and a full cab.
+- Seven paint schemes.
+
+**Attachments**
+- The full set:
+  - digging, trenching, grading, rock and riddle buckets;
+  - rock breaker;
+  - pallet forks;
+  - sorting grapple;
+  - earth auger;
+  - ripper tooth;
+  - compaction plate;
+  - lifting magnet.
+- Sizes to suit each machine.
+- Tiltrotator (tilt ±40°, endless rotation) on the compact to heavy machines. It combines with every attachment, for example pallet forks on a tiltrotator.
+- Hydraulic thumb for pinching rocks, logs and pipes.
+- **Physical quick coupler.** Hold the coupler button to unhook the fitted tool and set it down on the ground. To pick a tool up, line the bare coupler up on its pins, then hold the button again. Every site has spare attachments on sleepers near the start. The pause menu also has an instant tool change.
+
+**The ground**
+- A deformable, layered terrain over the whole site, at 20 cm resolution. Topsoil, clay, sand and gravel sit over bedrock that has to be broken before it can be dug.
+- Loose spoil slumps to its natural angle. Sand runs, wet ground sags, and holes near water flood.
+- Small stones and pebbles, grass tufts that get pressed flat, and track marks.
+- What you dig piles up in the bucket and pours out where you dump it.
+
+**Physics**
+- Collisions between every part of the machine (house, tracks, boom, stick, tool) and the ground, buildings, cabins, fences and loose objects.
+- Real loads on the machine:
+  - press down hard enough and the tracks lift off the ground;
+  - lift too much on a slope and it tips;
+  - use the arm as a lever, pushing the bucket down to raise the front of the tracks.
+- Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
+
+**The sites**
+- Seven maps, each generated from a seed, so every site is different:
+
+  | Map | What's there |
+  |---|---|
+  | Countryside farm | Pond, soft topsoil over clay |
+  | City centre lot | Old slab to break, buried services |
+  | Granite quarry | Benches and a spiral haul road, boulders, crusher |
+  | Logging forest | Creek with a culvert, stumps and logs |
+  | Desert pipeline | Running sand over sandstone |
+  | Frozen highlands | Frost-hard crust, frozen tarn |
+  | Harbour coast | Beach and dunes that flood when you dig near the sea |
+
+- Tipper lorries come in on graded haul roads, wait to be loaded and drive off with what you put in them. Call one in, or send it off, whenever you like.
+- Time of day and weather: sunrise to night, overcast and rain. The work lights light the site at night.
+- A site map, a cut/fill view, a grade readout with an adjustable zero, and an inclinometer.
+
+**Everything else**
+- Engine, hydraulic, track, breaker, travel alarm and coupler sounds, all synthesised in the browser.
+- Save and continue: changes to the ground and the position of every object are kept.
+- Settings for:
+  - lever pattern, dead zone, expo and sensitivity;
+  - graphics quality, shadows, field of view and render scale;
+  - touch control size and opacity;
+  - audio levels.
+- Installs as a fullscreen landscape app on phones, and plays offline once it has loaded.
+- Light on hardware: simple shaders with detailed shapes and textures, instanced scenery and streamed terrain.
+
+## Controls
+
+### Xbox (or any standard) controller
+
+| Input | ISO pattern | SAE pattern |
+|---|---|---|
+| Left stick ↕ | Stick out / in | Boom down / up |
+| Left stick ↔ | Swing | Swing |
+| Right stick ↕ | Boom down / up | Stick out / in |
+| Right stick ↔ | Bucket curl / dump | Bucket curl / dump |
+
+| Button | Action |
+|---|---|
+| LT / RT | Left / right track forward (pedals) |
+| LB / RB | Reverse the left / right track |
+| D-pad ↑ ↓ | Dozer blade |
+| D-pad ← → | Tiltrotator tilt, or boom offset on machines without one |
+| X / Y | Rotate the tiltrotator or grapple |
+| A / B | Auxiliary: close or fire / open (thumb, grapple, breaker, auger, magnet, compactor) |
+| R3 (hold) | Quick coupler: set the tool down or pick one up |
+| L3 | Horn. Press twice to call or send off the tipper |
+| View | Change camera. Hold to switch the work lights |
+| Menu | Pause |
+
+### Keyboard and mouse
+
+| Key | Action |
+|---|---|
+| W A S D | Left joystick |
+| I J K L or arrow keys | Right joystick |
+| Q / Z | Left track forward / back |
+| E / C | Right track forward / back |
+| T / B | Both tracks forward / back |
+| R / F | Blade up / down |
+| U / O · , / . | Tiltrotator rotate · tilt |
+| [ / ] | Boom offset |
+| Space / N | Auxiliary close or fire / open |
+| X (hold) | Quick coupler |
+| Shift | Fine control |
+| Tab or V | Camera |
+| Right mouse | Look around |
+| H · 7 | Horn · call or send off the tipper |
+| 1 2 3 4 | Work lights · beacon · travel speed · auto-idle |
+| 5 / G | Grade readout / set grade zero here |
+| M | Site map |
+| F1 | Hide the key hints |
+| Esc | Pause |
+
+### Touch
+
+| Control | Action |
+|---|---|
+| Two virtual joysticks | The levers |
+| Two pedals | The tracks |
+| Side buttons | Blade, tilt, rotate, auxiliary |
+| Top bar | Coupler (hold), tipper, horn, site map, camera, pause |
+| Drag on the view | Look around |
+| HUD icons (💡 🐢 A) | Tap to toggle |
+
+Turn the phone sideways.
+
+## Running it locally
+
+There is no build step. Serve the folder with any static web server, for example:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open <http://localhost:8000>. Opening `index.html` straight from disk won't work, because browsers block ES modules on `file://`.
+
+## Publishing on GitHub Pages
+
+1. Make the repository public: **Settings → General → Danger Zone → Change visibility**. Pages on private repositories needs a paid plan.
+2. Go to **Settings → Pages → Build and deployment**, set **Source** to *Deploy from a branch*, then pick branch **main** and folder **/ (root)**, and save.
+3. After a minute the game is live at `https://<your-user>.github.io/excavator-operator-simulator/`.
+
+The `.nojekyll` file is already in place, so Pages serves the files as they are.
+
+## How it's built
+
+- Plain JavaScript modules, [three.js](https://threejs.org) r187 for rendering and [Rapier](https://rapier.rs) 0.19 for rigid bodies. Both are vendored in `js/lib`, so nothing is fetched from elsewhere.
+- Every model, texture, sound and map is generated in code. There are no asset files apart from the icons.
+- The machine is simulated with its own multibody model: track contact springs, swing, joint loads, hydraulic flow sharing and relief, and probe contacts on every part. Loose objects live in Rapier.
+
+```
+js/core      input (keyboard, gamepad, touch), settings, saves, RNG
+js/game      game loop and cameras
+js/machine   specs, models, linkage, hydraulics and physics, attachments, lamps
+js/world     terrain, maps, scenery, props, statics, physics bridge, water, lorries, tool yard
+js/gfx       sky, rain, particles, procedural textures and geometry
+js/ui        menus, HUD, touch controls, site map
+js/audio     synthesised sound
+```
