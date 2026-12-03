@@ -1,7 +1,8 @@
 // Excavator simulation: hydraulics (flow sharing, cylinder speeds, cushioning, stall), swing
-// with inertia, two-track rigid-body base resting on the deformable terrain (spring contacts +
-// stick/slip track friction, so the machine can be lifted, tipped and walked with the bucket),
-// arm/tool contact probes and the coupling between contact loads and the hydraulics.
+// with inertia, a rigid-body base resting on the deformable terrain through its two tracks
+// (spring contacts + stick/slip friction against the belt speed, so the machine can be
+// lifted, tipped and walked with the bucket), contact probes on the house, arm and tools,
+// and the coupling between contact loads and the hydraulics (stall / relief).
 import * as THREE from 'three';
 import { ExcavatorRig } from './rig.js';
 import { machineById, LIVERIES, defaultLoadout } from './specs.js';
@@ -10,10 +11,11 @@ import { ToolWork } from './toolwork.js';
 
 const GRAV = 9.81;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const _v1 = V(), _v2 = V(), _v3 = V(), _v4 = V(), _v5 = V(), _n = V(), _t = V(), _l = V();
-const _q1 = new THREE.Quaternion(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
-
-// joints that can carry load from contacts, in kinematic order
+const _n = V(), _t = V(), _l = V(), _f = V(), _r = V(), _vp = V(), _arm = V(), _tmp = V(), _tmp2 = V();
+const _F = V(), _T = V(), _com = V(), _fwd = V(), _vc = V();
+const _pw = V(), _pv = V(), _pj = V(), _pt = V(), _po = V(), _pk = V(), _pk2 = V();
+const _q1 = new THREE.Quaternion(), _qInv = new THREE.Quaternion();
+const _m1 = new THREE.Matrix4();
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
 
 export class Excavator {
@@ -26,31 +28,30 @@ export class Excavator {
     this.arm = this.rig.arm;
     this.root = this.rig.root;
     env.scene.add(this.root);
-    const s = spec.s;
     const arm = this.arm;
-    this.q = { swing: 0, boom: 0.25, stick: -1.85, bucket: -1.5, offset: 0, blade: 0.3, tilt: 0, rotate: 0, thumb: 0.15, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0 };
+    this.q = { swing: 0, boom: 0.3, stick: -1.75, bucket: -0.9, offset: 0, blade: 0.3, tilt: 0, rotate: 0, thumb: 0.1, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0 };
     this.qd = { swing: 0, boom: 0, stick: 0, bucket: 0, offset: 0, blade: 0, tilt: 0, rotate: 0, thumb: 0, grip: 0 };
+    this.cmdDir = { swing: 0, boom: 0, stick: 0, bucket: 0 };
     this.limits = {
       boom: [arm.boomMin, arm.boomMax], stick: [arm.stickMin, arm.stickMax], bucket: [arm.bucketMin, arm.bucketMax],
-      offset: spec.boom.swing ? spec.boom.swing : [0, 0], blade: [-0.32, 0.5], tilt: [-0.7, 0.7], thumb: [0, 2.75], grip: [0, 1],
+      offset: spec.boom.swing ? spec.boom.swing : [0, 0], blade: [-0.32, 0.5], tilt: [-0.7, 0.7],
     };
-    // full-range times at full flow (s): [positive direction, negative direction]
+    // full-range cylinder times at full flow (s): [joint angle increasing, decreasing]
     const k = 1 / (spec.speed.cyl || 1);
-    this.times = { boom: [2.9 * k, 2.3 * k], stick: [2.7 * k, 3.0 * k], bucket: [1.8 * k, 2.5 * k] };
-    this.cylSpeed = {
-      boom: [(arm.boomCylRange[1] - arm.boomCylRange[0]) / this.times.boom[0], (arm.boomCylRange[1] - arm.boomCylRange[0]) / this.times.boom[1]],
-      stick: [(arm.stickCylRange[1] - arm.stickCylRange[0]) / this.times.stick[0], (arm.stickCylRange[1] - arm.stickCylRange[0]) / this.times.stick[1]],
-      bucket: [(arm.bucketCylRange[1] - arm.bucketCylRange[0]) / this.times.bucket[0], (arm.bucketCylRange[1] - arm.bucketCylRange[0]) / this.times.bucket[1]],
-    };
-    // --- base rigid body
+    const times = { boom: [2.9 * k, 2.3 * k], stick: [2.7 * k, 3.0 * k], bucket: [1.8 * k, 2.5 * k] };
+    const rng = { boom: arm.boomCylRange, stick: arm.stickCylRange, bucket: arm.bucketCylRange };
+    this.cylSpeed = {};
+    for (const j of ['boom', 'stick', 'bucket']) this.cylSpeed[j] = [(rng[j][1] - rng[j][0]) / times[j][0], (rng[j][1] - rng[j][0]) / times[j][1]];
+    // ---- base rigid body (reference point: undercarriage centre at track-bottom level)
     this.mass = spec.mass * 1000;
+    this.totalMass = this.mass;
     this.p = V(); this.R = new THREE.Quaternion(); this.v = V(); this.w = V();
+    this.com = V();
     this.belt = [0, 0];
     this.trackOff = [0, 0];
     this.speedHigh = false;
-    const T = spec.track;
+    const T = spec.track, s = spec.s, M = this.mass;
     const L = T.length, Wd = T.gauge + T.shoe, H = 2.6 * s;
-    const M = this.mass;
     this.Ib = V((M / 12) * (H * H + L * L) * 1.5, (M / 12) * (L * L + Wd * Wd) * 1.9, (M / 12) * (Wd * Wd + H * H) * 1.25);
     // track contact points (base frame), 7 per side
     const fp = this.rig.model.track.footprint;
@@ -60,36 +61,40 @@ export class Excavator {
       const x = (side === 0 ? -1 : 1) * T.gauge / 2;
       for (let i = 0; i < nC; i++) {
         const z = fp.zI + (fp.zS - fp.zI) * (i / (nC - 1));
-        this.contacts.push({ side, pb: V(x, 0, z), dt: 0, dl: 0, fn: 0, on: false, wx: 0, wz: 0 });
+        this.contacts.push({ side, pb: V(x, 0, z), dt: 0, dl: 0, fn: 0, on: false, wx: 0, wz: 0, lastK: -1 });
       }
     }
-    const W = M * GRAV;
-    const nAll = this.contacts.length;
-    // nonlinear ground spring: ~1.5 cm static sink on all points, stiffer when fewer points carry the load
-    this.kn1 = (3.87 * W) / (nAll / 14) / 14 * 14 / nAll * (nAll / 14);
+    const W = M * GRAV, nAll = this.contacts.length;
+    // nonlinear ground spring: ~1.5 cm static sink when all points carry the weight
     this.kn1 = 3.87 * W * (14 / nAll);
     this.kn2 = 59.6 * W * (14 / nAll);
     this.cn = 2 * 0.75 * Math.sqrt(this.kn1 * 2.2 * (M / nAll));
     this.ks = (0.7 * W / nAll) / 0.008;
     this.cs = 2 * 0.6 * Math.sqrt(this.ks * (M / nAll));
     this.mu = { long: 0.75, lat: 0.62 };
-    // probe contact stiffness: a single probe can carry the machine at ~5 cm
+    // probe contact: a single probe can carry the whole machine at ~5 cm
     this.kp = W / 0.05;
     this.cp = 2 * 0.6 * Math.sqrt(this.kp * M * 0.25);
     this.engine = { rpm: 900, target: 900, idleTimer: 0, load: 0, running: true, autoIdle: true, hours: 0, fuel: 1 };
-    this.rpmIdle = 950; this.rpmWork = spec.klass === 'mini' ? 2300 : spec.klass === 'mass' ? 1800 : 1950;
-    this.press = { boom: 0, stick: 0, bucket: 0, swing: 0 }; // load ratio 0..1+
+    this.rpmIdle = 950;
+    this.rpmWork = spec.klass === 'mini' ? 2300 : spec.klass === 'mass' ? 1800 : 1950;
+    this.engine.rpm = this.rpmIdle;
+    this.press = { boom: 0, stick: 0, bucket: 0, swing: 0 };
     this.stall = { boom: 1, stick: 1, bucket: 1, swing: 1 };
-    this.tauExt = { swing: 0, boom: 0, stick: 0, bucket: 0, blade: 0 };
-    this.extForces = []; // {pb: base-frame point, f: base-frame force} applied during substeps (cutting, props)
-    this.lights = false; this.beacon = true;
-    this.horn = false;
+    this.tauExt = { swing: 0, boom: 0, stick: 0, bucket: 0, blade: 0, tilt: 0, thumb: 0 };
+    this.extForces = [];
+    this._Rinv = new THREE.Quaternion();
+    this._iScale = 1;
+    this._pcList = [];
+    this.lights = false; this.beacon = true; this.horn = false;
     this.travelAlarm = 0;
-    this.stats = { dist: 0, swings: 0, maxTilt: 0 };
-    this.tilt = 0; // machine inclination (rad)
-    this.lifted = 0; // fraction of track points off the ground
+    this.stats = { dist: 0, maxTilt: 0, dug: 0 };
+    this.tilt = 0;
+    this.lifted = 0;
     this.flow = 0;
+    this.speed = 0;
     this.hydroTemp = 40;
+    this._marks = { t: 0, i0: 1e9, j0: 1e9, i1: -1, j1: -1 };
     this.work = new ToolWork(this, env);
     this._buildProbes();
     this.place(opts.x || 0, opts.z || 0, opts.yaw || 0);
@@ -101,18 +106,20 @@ export class Excavator {
   setLoadout(lo) {
     this.work.dropLoad();
     this.rig.setLoadout(lo);
+    this._houseBox = null;
     this._buildProbes();
     this.work.onToolChanged();
+    this._poseLocal();
+    this._finishPose();
   }
 
-  // -------------------------------------------------------------------------------- probes
+  // ------------------------------------------------------------------ probes
   _buildProbes() {
-    const m = this.rig.model, s = this.spec.s, arm = this.arm, H = this.spec.house;
+    const m = this.rig.model, s = this.spec.s, arm = this.arm;
     const P = (this.probes = []);
-    const add = (obj, p, r, chain, kind) => P.push({ obj, p: p.clone(), r, chain, kind, pb: V(), fAcc: V(), d: 0, on: false, dt: V(), hit: 0 });
-    // house: counterweight & sides
-    const hg = m.house.group;
-    const R = m.house.R, Wh = m.house.Wh;
+    const add = (obj, p, r, chain, kind, extra) => P.push({ obj, p: p.clone(), r, chain, kind, pb: V(), pbPrev: V(), vRel: V(), init: false, fAcc: V(), d: 0, on: false, hit: 0, nW: V(), rW: V(), vrW: V(), jt: V(), jn: 0, mn: 0, ...extra });
+    // house: counterweight arc & front corners
+    const hg = m.house.group, R = m.house.R, Wh = m.house.Wh;
     for (const a of [-0.9, -0.45, 0, 0.45, 0.9]) {
       const x = Math.sin(a) * R * 0.97, z = Math.cos(a) * R * 0.97;
       if (Math.abs(x) <= Wh / 2) add(hg, V(x, 0.25 * s, z), 0.12 * s, ['swing'], 'house');
@@ -125,116 +132,147 @@ export class Excavator {
       add(m.boom.group, V(0, bt[i][1] + 0.05 * s, -bt[i][0]), 0.14 * s, ['swing', 'boom'], 'arm');
       add(m.boom.group, V(0, tp[i][1] - 0.05 * s, -tp[i][0]), 0.14 * s, ['swing', 'boom'], 'arm');
     }
-    // stick underside, back & nose
+    // stick
     const hT = arm.stickH.tip, hR = arm.stickH.root;
     for (const f of [0.25, 0.5, 0.75, 0.95]) add(m.stick.group, V(0, -hT * 0.45, -arm.Ls * f), 0.12 * s, ['swing', 'boom', 'stick'], 'arm');
     for (const f of [0.3, 0.7]) add(m.stick.group, V(0, hR * 0.4, -arm.Ls * f), 0.12 * s, ['swing', 'boom', 'stick'], 'arm');
     add(m.stick.group, V(0, arm.E.y, -arm.E.x + 0.1 * s), 0.15 * s, ['swing', 'boom', 'stick'], 'arm');
-    // blade
+    // dozer blade edge
     if (m.blade) {
       const B = m.blade;
       for (const f of [-0.48, 0, 0.48]) add(B.pivot, V(f * B.width, -B.yPivot + 0.04 * s, -B.reach), 0.04 * s, ['blade'], 'blade');
     }
     // attachments
-    const tchain = this.rig.loadout.tilt ? ['swing', 'boom', 'stick', 'bucket', 'tilt'] : ['swing', 'boom', 'stick', 'bucket'];
+    const tchain = this.rig.loadout.tilt ? ['swing', 'boom', 'stick', 'bucket', 'tilt'] : CHAIN;
+    const tool = this.rig.tool;
     for (const part of this.rig.attachmentParts()) {
       if (!part.probes) continue;
-      const chain = part === this.rig.thumb ? ['swing', 'boom', 'stick', 'thumb'] : tchain;
-      for (const pr of part.probes) add(pr.obj, pr.p, pr.r, chain, part === this.rig.thumb ? 'thumb' : 'tool');
+      const isThumb = part === this.rig.thumb;
+      const chain = isThumb ? ['swing', 'boom', 'stick', 'thumb'] : tchain;
+      for (const pr of part.probes) add(pr.obj, pr.p, pr.r, chain, isThumb ? 'thumb' : 'tool', part === tool && tool.kind === 'auger' ? { drill: true } : null);
+    }
+    // cutting edge / tooth tips: ride on rock & slabs, cut soil
+    if (tool.meta && tool.meta.cutPts) for (const p of tool.meta.cutPts) add(tool.group, p, 0.02, tchain, 'edge');
+    // points used to keep the attachments out of the cab, house and tracks
+    this.selfPts = [];
+    for (const part of this.rig.attachmentParts()) {
+      for (const c of part.colliders || []) for (const p of colliderPoints(c)) this.selfPts.push({ obj: c.obj, p, w: V() });
     }
   }
 
-  // -------------------------------------------------------------------------------- placement
+  // ------------------------------------------------------------------ placement
   place(x, z, yaw = 0) {
     const t = this.env.terrain;
     this.R.setFromAxisAngle(V(0, 1, 0), yaw);
-    // find resting height: highest ground under the footprint
     let hmax = -1e9;
     for (const c of this.contacts) {
-      _v1.copy(c.pb).applyQuaternion(this.R);
-      hmax = Math.max(hmax, t.heightAt(x + _v1.x, z + _v1.z));
+      _tmp.copy(c.pb).applyQuaternion(this.R);
+      hmax = Math.max(hmax, t.heightAt(x + _tmp.x, z + _tmp.z));
     }
     this.p.set(x, hmax + 0.05, z);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     for (const c of this.contacts) { c.dt = c.dl = 0; }
     this._poseLocal();
-    for (let i = 0; i < 30; i++) this._stepBase(1 / 240, true);
+    for (let i = 0; i < 40; i++) this._stepBase(1 / 240, true);
+    this._safeArmPose();
+    this.v.set(0, 0, 0); this.w.set(0, 0, 0);
+    for (const p of this.probes) p.init = false;
     this._finishPose();
   }
 
-  get yaw() {
-    _v1.set(0, 0, -1).applyQuaternion(this.R);
-    return Math.atan2(-_v1.x, -_v1.z);
+  // raise the boom until the attachment clears the ground (spawning / restoring)
+  _safeArmPose() {
+    const q = this.q, t = this.env.terrain;
+    const clearance = () => {
+      let worst = 1e9;
+      for (const pr of this.probes) {
+        if (pr.kind === 'house') continue;
+        _r.copy(pr.pb).applyQuaternion(this.R).add(this.p);
+        worst = Math.min(worst, _r.y - pr.r - t.heightAt(_r.x, _r.z));
+      }
+      return worst;
+    };
+    this._poseLocal();
+    if (clearance() > 0.12) return;
+    for (let b = this.limits.boom[0]; b <= this.limits.boom[1]; b += 0.02) {
+      q.boom = b;
+      this._poseLocal();
+      if (clearance() > 0.15) return;
+    }
   }
 
-  // -------------------------------------------------------------------------------- main update
+  get yaw() {
+    _tmp.set(0, 0, -1).applyQuaternion(this.R);
+    return Math.atan2(-_tmp.x, -_tmp.z);
+  }
+
+  // ------------------------------------------------------------------ main update
   update(dt, c) {
-    const spec = this.spec, q = this.q, qd = this.qd, eng = this.engine;
-    // ---- engine & flow
+    const spec = this.spec, q = this.q, qd = this.qd, eng = this.engine, arm = this.arm;
+    // ---- engine & pump flow
     const anyInput = Math.abs(c.boom) + Math.abs(c.stick) + Math.abs(c.bucket) + Math.abs(c.swing) + Math.abs(c.trackL) + Math.abs(c.trackR)
       + Math.abs(c.blade) + Math.abs(c.tilt) + Math.abs(c.rotate) + Math.abs(c.offset) + c.aux1 + c.aux2 > 0.04;
     if (anyInput) eng.idleTimer = 0; else eng.idleTimer += dt;
     eng.target = !eng.running ? 0 : (eng.autoIdle && eng.idleTimer > 4 ? this.rpmIdle : this.rpmWork);
-    const droop = eng.load * 140;
-    const tgt = Math.max(0, eng.target - droop);
+    const tgt = Math.max(0, eng.target - eng.load * 140);
     eng.rpm += clamp(tgt - eng.rpm, -900 * dt, 1400 * dt);
     const rpmF = clamp((eng.rpm - 500) / (this.rpmWork - 500), 0, 1.05);
-    // demands
     const dm = {
       boom: Math.abs(c.boom) * (c.boom > 0 ? 1.15 : 0.7), stick: Math.abs(c.stick), bucket: Math.abs(c.bucket) * 0.75,
       swing: Math.abs(c.swing) * 0.7, tilt: Math.abs(c.tilt) * 0.25, rotate: Math.abs(c.rotate) * 0.25, offset: Math.abs(c.offset) * 0.35,
-      blade: Math.abs(c.blade) * 0.45, aux: Math.max(c.aux1, c.aux2) * this.work.auxFlow(),
+      blade: Math.abs(c.blade) * 0.45, aux: this.work.auxFlow(), travel: (Math.abs(c.trackL) + Math.abs(c.trackR)) * 0.5,
     };
     let total = 0;
     for (const kk in dm) total += dm[kk];
-    const cap = 2.15;
+    const cap = 2.3;
     const share = total > cap ? cap / total : 1;
     this.flow = Math.min(total, cap) / cap;
     const fl = share * rpmF;
-    // ---- arm cylinders (rate from cylinder speed / lever arm), with spool lag and end cushioning
+    this.rpmF = rpmF;
+    // ---- arm cylinders: joint rate = cylinder speed / (dL/dangle), spool lag, end cushioning
     const lagK = 1 - Math.exp(-dt / 0.09);
-    const jointRate = (name, cmd, dLdA, dirSign) => {
-      // dirSign: +1 when increasing angle extends the cylinder
+    const jointRate = (name, cmd, dLdA) => {
       if (Math.abs(cmd) < 1e-3) return 0;
-      const extend = cmd * dirSign > 0;
       const vmax = this.cylSpeed[name][cmd > 0 ? 0 : 1];
-      const v = Math.abs(cmd) * vmax * fl;
-      const r = v / Math.max(Math.abs(dLdA), 0.08 * this.spec.s);
-      void extend;
-      return Math.sign(cmd) * r;
+      return Math.sign(cmd) * (Math.abs(cmd) * vmax * fl) / Math.max(Math.abs(dLdA), 0.08 * spec.s);
     };
-    const arm = this.arm;
-    const tBoom = jointRate('boom', c.boom, arm.dBoom(q.boom), 1);
-    const tStick = jointRate('stick', c.stick, arm.dStick(q.stick), -1);
-    const tBucket = jointRate('bucket', -c.bucket, arm.dBucket(q.bucket), -1);
+    const cmdBucket = -c.bucket; // curl in = bucket angle decreasing
+    const tBoom = jointRate('boom', c.boom, arm.dBoom(q.boom));
+    const tStick = jointRate('stick', c.stick, arm.dStick(q.stick));
+    const tBucket = jointRate('bucket', cmdBucket, arm.dBucket(q.bucket));
+    this.cmdDir.boom = Math.abs(c.boom) > 0.03 ? Math.sign(c.boom) : 0;
+    this.cmdDir.stick = Math.abs(c.stick) > 0.03 ? Math.sign(c.stick) : 0;
+    this.cmdDir.bucket = Math.abs(cmdBucket) > 0.03 ? Math.sign(cmdBucket) : 0;
+    this.cmdDir.swing = Math.abs(c.swing) > 0.03 ? -Math.sign(c.swing) : 0;
     const cushion = (name, rate) => {
       const [lo, hi] = this.limits[name];
-      const x = q[name];
-      const zone = 0.07;
-      if (rate > 0 && hi - x < zone) return rate * clamp(0.2 + (hi - x) / zone * 0.8, 0, 1);
-      if (rate < 0 && x - lo < zone) return rate * clamp(0.2 + (x - lo) / zone * 0.8, 0, 1);
+      const x = q[name], zone = 0.07;
+      if (rate > 0 && hi - x < zone) return rate * clamp(0.2 + ((hi - x) / zone) * 0.8, 0, 1);
+      if (rate < 0 && x - lo < zone) return rate * clamp(0.2 + ((x - lo) / zone) * 0.8, 0, 1);
       return rate;
     };
     const st = this.stall;
-    qd.boom += (cushion('boom', tBoom * st.boom) - qd.boom) * lagK;
-    qd.stick += (cushion('stick', tStick * st.stick) - qd.stick) * lagK;
-    qd.bucket += (cushion('bucket', tBucket * st.bucket) - qd.bucket) * lagK;
-    // overload relief: very large external torques back-drive a joint slowly
+    // horsepower control: above ~45 % of relief pressure the pump trades flow for pressure
+    const hp = (j) => clamp(0.45 / Math.max(0.45, this.press[j]), 0.35, 1);
+    qd.boom += (cushion('boom', tBoom * st.boom * hp('boom')) - qd.boom) * lagK;
+    qd.stick += (cushion('stick', tStick * st.stick * hp('stick')) - qd.stick) * lagK;
+    qd.bucket += (cushion('bucket', tBucket * st.bucket * hp('bucket')) - qd.bucket) * lagK;
+    // relief: huge external torques slowly back-drive a stalled joint
     for (const j of ['boom', 'stick', 'bucket']) {
-      const over = this.press[j] - 1.25;
-      if (over > 0 && Math.abs(qd[j]) < 0.05) qd[j] += Math.sign(this.tauExt[j]) * Math.min(0.15, over * 0.12) * 0.2;
+      const over = this.press[j] - 1.3;
+      if (over > 0) qd[j] += clamp(this.tauExt[j], -1, 1) * Math.min(0.12, over * 0.1);
     }
     // ---- swing with inertia
     const swingMax = spec.speed.swing * fl;
     const inertiaF = this._swingInertiaFactor();
     const wTarget = -c.swing * swingMax * st.swing;
-    const accel = (swingMax / 1.25) / inertiaF;
-    const decel = (swingMax / 0.7) / inertiaF;
+    const accel = (swingMax / 1.25) / inertiaF + 0.05;
+    const decel = (swingMax / 0.7) / inertiaF + 0.08;
     const dw = wTarget - qd.swing;
-    const lim = (Math.sign(dw) === Math.sign(qd.swing) || Math.abs(qd.swing) < 1e-3 ? accel : decel) * dt;
+    const speeding = Math.abs(wTarget) > Math.abs(qd.swing) && (Math.sign(wTarget) === Math.sign(qd.swing) || Math.abs(qd.swing) < 1e-3);
+    const lim = (speeding ? accel : decel) * dt;
     qd.swing += clamp(dw, -lim, lim);
-    // swing hitting something: torque from contacts stops it
-    if (this.press.swing > 0.85 && qd.swing * this.tauExt.swing < 0) qd.swing *= 0.4;
+    if (this.press.swing > 0.9 && qd.swing * this.tauExt.swing < 0) qd.swing *= 0.3;
     // ---- small functions
     const simple = (name, cmd, speed) => {
       const r = cmd * speed * Math.min(1, fl * 1.2);
@@ -242,48 +280,50 @@ export class Excavator {
     };
     simple('offset', c.offset, 0.55);
     simple('blade', c.blade, 0.55);
-    simple('tilt', c.tilt, 0.9);
-    simple('rotate', c.rotate, 1.6);
-    // integrate & clamp
-    const integ = (name) => {
-      q[name] += qd[name] * dt;
-      const L = this.limits[name];
-      if (L) {
-        if (q[name] < L[0]) { q[name] = L[0]; if (qd[name] < 0) qd[name] = 0; }
-        if (q[name] > L[1]) { q[name] = L[1]; if (qd[name] > 0) qd[name] = 0; }
-      }
-    };
-    const prev = { boom: q.boom, stick: q.stick, bucket: q.bucket, swing: q.swing, offset: q.offset, tilt: q.tilt };
-    for (const n of ['boom', 'stick', 'bucket', 'offset', 'blade', 'tilt']) integ(n);
+    simple('tilt', this.rig.tilt ? c.tilt : 0, 0.9);
+    simple('rotate', this.rig.tilt || this.rig.tool.kind === 'grapple' ? c.rotate : 0, 1.6);
+    const prev = { boom: q.boom, stick: q.stick, bucket: q.bucket, offset: q.offset, tilt: q.tilt, swing: q.swing, rotate: q.rotate, blade: q.blade };
+    for (const n of ['boom', 'stick', 'bucket', 'offset', 'blade', 'tilt']) {
+      q[n] += qd[n] * dt;
+      const L = this.limits[n];
+      if (q[n] < L[0]) { q[n] = L[0]; if (qd[n] < 0) qd[n] = 0; }
+      if (q[n] > L[1]) { q[n] = L[1]; if (qd[n] > 0) qd[n] = 0; }
+    }
     q.swing += qd.swing * dt;
     q.rotate += qd.rotate * dt;
-    // ---- tool functions (thumb, grip, hammer...)
     this.work.updateAux(dt, c, fl);
-    // ---- tracks
-    const vMax = spec.speed.track[1] * (this.speedHigh ? 1 : 0.56) * Math.min(1, rpmF * 1.1);
+    // ---- tracks (belt speeds)
+    const vMax = spec.speed.track[1] * (this.speedHigh ? 1 : 0.56) * Math.min(1, rpmF * 1.1) * Math.min(1, share * 1.3);
     for (const side of [0, 1]) {
       const cmd = side === 0 ? c.trackL : c.trackR;
       const target = cmd * vMax;
       const b = this.belt[side];
-      const a = (Math.abs(target) > Math.abs(b) && Math.sign(target) === Math.sign(b || target) ? 0.9 : 2.2) * dt;
+      const a = (Math.abs(target) > Math.abs(b) && Math.sign(target) === Math.sign(b || target) ? 0.9 : 2.4) * dt;
       this.belt[side] += clamp(target - b, -a, a);
     }
     this.travelAlarm = Math.abs(this.belt[0]) + Math.abs(this.belt[1]) > 0.05 ? 1 : 0;
-
-    // ---- pose in base frame, self-collision guard, probes & torques
+    // ---- pose in the base frame, self collision guard
     this._poseLocal();
-    if (this._selfCollision()) {
-      // revert the arm motion that caused the collision
-      q.boom = prev.boom; q.stick = prev.stick; q.bucket = prev.bucket; q.offset = prev.offset; q.tilt = prev.tilt;
-      qd.boom *= -0.1; qd.stick *= -0.1; qd.bucket *= -0.1;
+    const pen = this._selfCollision();
+    if (pen > 0.001 && pen > (this._lastPen || 0) + 0.0005) {
+      Object.assign(q, prev);
+      qd.boom *= -0.1; qd.stick *= -0.1; qd.bucket *= -0.1; qd.swing = 0; qd.offset = 0; qd.tilt = 0; qd.blade = 0;
       this._poseLocal();
-      this.work.bump(0.5);
+      this._lastPen = this._selfCollision();
+      this.work.bump(0.6);
+    } else this._lastPen = pen;
+    // probe velocities relative to the base (joint motion)
+    for (const p of this.probes) {
+      if (p.init) p.vRel.subVectors(p.pb, p.pbPrev).multiplyScalar(1 / Math.max(dt, 1e-4));
+      else { p.vRel.set(0, 0, 0); p.init = true; }
+      if (p.vRel.lengthSq() > 400) p.vRel.setLength(20);
+      p.pbPrev.copy(p.pb);
     }
-    // tool work (cutting, dumping...) produces external forces in base frame
+    // tool work produces external forces (base frame)
     this.extForces.length = 0;
     this.work.preStep(dt);
     // ---- base physics substeps
-    const nsub = 8, h = dt / nsub;
+    const nsub = dt > 0.02 ? 12 : 8, h = dt / nsub;
     for (const p of this.probes) { p.fAcc.set(0, 0, 0); p.hit = 0; }
     for (let i = 0; i < nsub; i++) this._stepBase(h, false);
     for (const p of this.probes) p.fAcc.multiplyScalar(1 / nsub);
@@ -291,20 +331,20 @@ export class Excavator {
     // ---- final world pose
     this._finishPose();
     this.work.postStep(dt);
-    // track animation & stats
+    this._trackMarks(dt);
     for (const side of [0, 1]) this.trackOff[side] += this.belt[side] * dt;
-    this.stats.dist += this.v.length() * dt;
+    this.speed = Math.hypot(this.v.x, this.v.z);
+    this.stats.dist += this.speed * dt;
     eng.load = clamp(this.flow * 0.5 + Math.max(this.press.boom, this.press.stick, this.press.bucket) * 0.5 + (Math.abs(this.belt[0]) + Math.abs(this.belt[1])) * 0.1, 0, 1.2);
     eng.hours += dt / 3600;
-    eng.fuel = Math.max(0, eng.fuel - dt * (0.000004 + eng.load * 0.00001) * (eng.rpm / 2000));
+    eng.fuel = Math.max(0, eng.fuel - dt * (0.0000025 + eng.load * 0.000008) * (eng.rpm / 2000));
     this.hydroTemp = damp(this.hydroTemp, 45 + eng.load * 30, 0.01, dt);
   }
 
   _swingInertiaFactor() {
-    // how much heavier the swinging mass is than the empty, tucked machine
     const reach = Math.max(1, this.work.toolReach());
-    const load = this.work.loadMass();
-    return 1 + (reach / (this.arm.Lb + this.arm.Ls)) * 0.6 + load / (this.mass * 0.25);
+    const load = this.work.loadMass() + this.work.toolMass();
+    return 1 + (reach / (this.arm.Lb + this.arm.Ls)) * 0.6 + load / (this.mass * 0.3);
   }
 
   // Pose the rig with the root at identity so matrixWorld == base-frame transforms.
@@ -313,109 +353,118 @@ export class Excavator {
     r.position.set(0, 0, 0);
     r.quaternion.identity();
     r.updateMatrix();
-    const q = this.q;
-    const L = this._lev || {};
+    const q = this.q, L = this._lev || {};
+    _qInv.copy(this.R).invert();
+    const hs = this.work.hangSwing;
+    this._hangDir = (this._hangDir || V()).set(hs.x, -1, hs.z).normalize().applyQuaternion(_qInv);
     this.rig.pose({
-      swing: q.swing, boom: q.boom, stick: q.stick, bucket: q.bucket, offset: q.offset, blade: q.blade,
+      swing: q.swing, boom: q.boom, stick: q.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
       tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe,
       trackL: this.trackOff[0], trackR: this.trackOff[1], leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
-      hangSwing: this.work.hangSwing,
+      hangDir: this._hangDir,
     });
     for (const p of this.probes) p.pb.copy(p.p).applyMatrix4(p.obj.matrixWorld);
-    // joint pivots & axes in base frame
     const m = this.rig.model;
-    this.piv = this.piv || { swing: { o: V(), a: V() }, boom: { o: V(), a: V() }, stick: { o: V(), a: V() }, bucket: { o: V(), a: V() }, tilt: { o: V(), a: V() }, thumb: { o: V(), a: V() }, blade: { o: V(), a: V() } };
-    const setPiv = (pv, obj, axis) => {
+    if (!this.piv) {
+      this.piv = {};
+      for (const k of ['swing', 'boom', 'stick', 'bucket', 'tilt', 'thumb', 'blade']) this.piv[k] = { o: V(), a: V(), ok: false };
+    }
+    const setPiv = (pv, obj, ax, ay, az) => {
       pv.o.setFromMatrixPosition(obj.matrixWorld);
-      pv.a.copy(axis).transformDirection(obj.matrixWorld);
+      pv.a.set(ax, ay, az).transformDirection(obj.matrixWorld);
+      pv.ok = true;
     };
-    setPiv(this.piv.swing, m.houseG, V(0, 1, 0));
-    setPiv(this.piv.boom, m.boomPivot, V(1, 0, 0));
-    setPiv(this.piv.stick, m.stickPivot, V(1, 0, 0));
-    setPiv(this.piv.bucket, m.toolPivot, V(1, 0, 0));
-    if (this.rig.tilt) setPiv(this.piv.tilt, this.rig.tilt.tiltPivot, V(0, 1, 0));
-    if (this.rig.thumb) setPiv(this.piv.thumb, this.rig.thumb.pivot, V(1, 0, 0));
-    if (m.blade) setPiv(this.piv.blade, m.blade.pivot, V(1, 0, 0));
-    this.com = this._centerOfMass(this.com || V());
+    setPiv(this.piv.swing, m.houseG, 0, 1, 0);
+    setPiv(this.piv.boom, m.boomPivot, 1, 0, 0);
+    setPiv(this.piv.stick, m.stickPivot, 1, 0, 0);
+    setPiv(this.piv.bucket, m.toolPivot, 1, 0, 0);
+    this.piv.tilt.ok = this.piv.thumb.ok = this.piv.blade.ok = false;
+    if (this.rig.tilt) setPiv(this.piv.tilt, this.rig.tilt.tiltPivot, 0, 1, 0);
+    if (this.rig.thumb) setPiv(this.piv.thumb, this.rig.thumb.pivot, 1, 0, 0);
+    if (m.blade) setPiv(this.piv.blade, m.blade.pivot, 1, 0, 0);
+    this._centerOfMass(this.com);
   }
 
   _centerOfMass(out) {
     const m = this.rig.model, s = this.spec.s, M = this.mass;
-    const parts = this._massParts || (this._massParts = [
-      { w: 0.37, obj: m.under, p: V(0, this.spec.track.height * 0.4, 0) },
-      { w: 0.47, obj: m.house.group, p: V(0, 0.55 * s, this.spec.house.tail * 0.33) },
-      { w: 0.075, obj: m.boom.group, p: V(0, this.arm.kneeV * 0.9, -this.arm.Lb * 0.48) },
-      { w: 0.04, obj: m.stick.group, p: V(0, 0, -this.arm.Ls * 0.42) },
-    ]);
+    if (!this._massParts) {
+      this._massParts = [
+        { w: 0.37, obj: m.under, p: V(0, this.spec.track.height * 0.4, 0) },
+        { w: 0.475, obj: m.house.group, p: V(0, 0.55 * s, this.spec.house.tail * 0.33) },
+        { w: 0.075, obj: m.boom.group, p: V(0, this.arm.kneeV * 0.9, -this.arm.Lb * 0.48) },
+        { w: 0.04, obj: m.stick.group, p: V(0, 0, -this.arm.Ls * 0.42) },
+      ];
+    }
     out.set(0, 0, 0);
     let tot = 0;
-    for (const pt of parts) {
-      _v1.copy(pt.p).applyMatrix4(pt.obj.matrixWorld);
-      out.addScaledVector(_v1, pt.w * M);
+    for (const pt of this._massParts) {
+      _tmp.copy(pt.p).applyMatrix4(pt.obj.matrixWorld);
+      out.addScaledVector(_tmp, pt.w * M);
       tot += pt.w * M;
     }
-    // tool + payload
-    const tm = this.work.toolMass(), lm = this.work.loadMass();
-    this.work.toolCOM(_v2);
-    out.addScaledVector(_v2, tm + lm);
-    tot += tm + lm;
+    const tm = this.work.toolMass() + this.work.loadMass();
+    this.work.toolCOM(_tmp);
+    out.addScaledVector(_tmp, tm);
+    tot += tm;
     this.totalMass = tot;
     return out.multiplyScalar(1 / tot);
   }
 
-  // Bucket/arm must not pass through the cab, tracks or blade
+  // Attachments must not pass through the cab, house, tracks or blade. Returns penetration depth.
   _selfCollision() {
     const m = this.rig.model;
-    const hb = this._houseBox || (this._houseBox = this._computeHouseBoxes());
+    const hb = this._houseBox || (this._houseBox = this._computeBoxes());
     const inv = _m1.copy(m.house.group.matrixWorld).invert();
-    for (const p of this.probes) {
-      if (p.kind !== 'tool' && p.kind !== 'thumb') continue;
-      // against the cab & house (house frame)
-      _v1.copy(p.pb).applyMatrix4(inv);
-      for (const b of hb.house) {
-        if (_v1.x > b[0] - p.r && _v1.x < b[1] + p.r && _v1.y > b[2] - p.r && _v1.y < b[3] + p.r && _v1.z > b[4] - p.r && _v1.z < b[5] + p.r) return true;
+    let worst = 0;
+    const test = (p, b) => {
+      if (p.x > b[0] && p.x < b[1] && p.y > b[2] && p.y < b[3] && p.z > b[4] && p.z < b[5]) {
+        const d = Math.min(p.x - b[0], b[1] - p.x, p.y - b[2], b[3] - p.y, p.z - b[4], b[5] - p.z);
+        if (d > worst) worst = d;
       }
-      // against undercarriage boxes (base frame)
-      for (const b of hb.under) {
-        if (p.pb.x > b[0] - p.r && p.pb.x < b[1] + p.r && p.pb.y > b[2] - p.r && p.pb.y < b[3] + p.r && p.pb.z > b[4] - p.r && p.pb.z < b[5] + p.r) return true;
-      }
+    };
+    for (const sp of this.selfPts) {
+      sp.w.copy(sp.p).applyMatrix4(sp.obj.matrixWorld);
+      for (const b of hb.under) test(sp.w, b);
+      _tmp.copy(sp.w).applyMatrix4(inv);
+      for (const b of hb.house) test(_tmp, b);
     }
-    return false;
+    return worst;
   }
 
-  _computeHouseBoxes() {
-    const m = this.rig.model, sp = this.spec, s = sp.s;
-    const cb = m.cab.box;
-    const H = m.house;
+  _computeBoxes() {
+    const m = this.rig.model, sp = this.spec, s = sp.s, H = m.house, cb = m.cab.box;
+    const zeroTail = !!sp.house.zeroTail;
+    const hz0 = zeroTail ? -H.R * 0.05 : H.zCW - 1.3 * s;
+    const rcX0 = zeroTail ? H.Wh * 0.12 : this.arm.boomW * 0.5 + 0.28 * s;
     const house = [
-      [cb.x0 - 0.02, cb.x1 + 0.02, cb.yf, cb.yr + 0.1, cb.zf - 0.02, cb.zr], // cab
-      [-H.Wh / 2, H.Wh / 2, -0.1, H.hoodY, H.zCW - 0.4 * s, H.R], // engine & counterweight
+      [cb.x0 - 0.03, cb.x1 + 0.03, cb.yf - 0.05, cb.yr + 0.12, cb.zf - 0.04, cb.zr],
+      [-H.Wh / 2, H.Wh / 2, -0.3, H.hoodY + 0.05, hz0, H.R + 0.05],
+      [rcX0, H.Wh / 2, -0.3, H.rcTop + 0.05, H.zFront, hz0],
     ];
     const T = sp.track;
     const under = [];
-    for (const sx of [-1, 1]) under.push([sx * T.gauge / 2 - T.shoe / 2, sx * T.gauge / 2 + T.shoe / 2, 0, T.height, -T.length / 2, T.length / 2].sort ? [Math.min(sx * T.gauge / 2 - T.shoe / 2, sx * T.gauge / 2 + T.shoe / 2), Math.max(sx * T.gauge / 2 - T.shoe / 2, sx * T.gauge / 2 + T.shoe / 2), 0, T.height, -T.length / 2, T.length / 2] : null);
-    if (m.blade) {
-      const B = m.blade;
-      under.push([-B.width / 2, B.width / 2, 0, B.height + 0.05, -B.reach - 0.08 * s + (this.q.blade > 0.3 ? 0 : 0), -B.reach + 0.25 * s]);
+    for (const sx of [-1, 1]) {
+      const c = sx * T.gauge / 2;
+      under.push([c - T.shoe / 2 - 0.02, c + T.shoe / 2 + 0.02, -0.05, T.height + 0.03, -T.length / 2 - 0.05, T.length / 2 + 0.05]);
     }
+    under.push([-T.gauge / 2, T.gauge / 2, 0.15 * T.height, T.height, -T.length * 0.3, T.length * 0.3]); // car body
     return { house, under };
   }
 
-  // -------------------------------------------------------------------------------- rigid body step
+  // ------------------------------------------------------------------ rigid body step
   _stepBase(h, settle) {
     const t = this.env.terrain, M = this.totalMass || this.mass;
     const p = this.p, R = this.R, v = this.v, w = this.w;
-    const com = _v5.copy(this.com).applyQuaternion(R).add(p); // world CoM
-    const F = _v3.set(0, -M * GRAV, 0);
-    const Tq = _v4.set(0, 0, 0);
-    const fwd = _v1.set(0, 0, -1).applyQuaternion(R);
-    const right = _v2.set(1, 0, 0).applyQuaternion(R);
-    const rw = this._rw || (this._rw = V()), vp = this._vp || (this._vp = V()), f = this._f || (this._f = V()), arm = this._arm || (this._arm = V());
-    // ---- tracks
+    const com = _com.copy(this.com).applyQuaternion(R).add(p);
+    const F = _F.set(0, -M * GRAV, 0);
+    const Tq = _T.set(0, 0, 0);
+    const fwd = _fwd.set(0, 0, -1).applyQuaternion(R);
+    const rw = _r, vp = _vp, f = _f, arm = _arm;
     let onCount = 0;
+    // ---- tracks
     for (const c of this.contacts) {
       rw.copy(c.pb).applyQuaternion(R).add(p);
-      const gh = t.heightAt(rw.x, rw.z);
+      const gh = this.work.trackSurface(rw.x, rw.z);
       const pen0 = gh - rw.y;
       if (pen0 <= 0) { c.on = false; c.fn = 0; c.dt *= 0.5; c.dl *= 0.5; continue; }
       t.normalAt(rw.x, rw.z, _n);
@@ -425,143 +474,192 @@ export class Excavator {
       const vn = vp.dot(_n);
       let fn = this.kn1 * d + this.kn2 * d * d - this.cn * vn;
       if (fn < 0) fn = 0;
-      // tangent frame on the ground
       _t.copy(fwd).addScaledVector(_n, -fwd.dot(_n)).normalize();
-      _l.crossVectors(_t, _n); // points to the machine's right
+      _l.crossVectors(_t, _n);
       const belt = settle ? 0 : this.belt[c.side];
       const sT = vp.dot(_t) - belt;
       const sL = vp.dot(_l);
       c.dt += sT * h; c.dl += sL * h;
       let ft = -this.ks * c.dt - this.cs * sT;
       let fl = -this.ks * c.dl - this.cs * sL;
-      const ground = this.work.groundGrip(rw.x, rw.z);
-      const capT = this.mu.long * ground * fn, capL = this.mu.lat * ground * fn;
-      if (Math.abs(ft) > capT) { ft = Math.sign(ft) * capT; c.dt = -(ft) / this.ks * 0.9; }
-      if (Math.abs(fl) > capL) { fl = Math.sign(fl) * capL; c.dl = -(fl) / this.ks * 0.9; }
+      const grip = this.work.groundGrip(rw.x, rw.z);
+      const capT = this.mu.long * grip * fn, capL = this.mu.lat * grip * fn;
+      if (Math.abs(ft) > capT) { ft = Math.sign(ft) * capT; c.dt = -ft / this.ks * 0.9; }
+      if (Math.abs(fl) > capL) { fl = Math.sign(fl) * capL; c.dl = -fl / this.ks * 0.9; }
       f.copy(_n).multiplyScalar(fn).addScaledVector(_t, ft).addScaledVector(_l, fl);
       F.add(f);
       arm.subVectors(rw, com);
-      Tq.add(_v1.crossVectors(arm, f));
-      fwd.set(0, 0, -1).applyQuaternion(R); // restore (clobbered by _v1 use)
+      Tq.add(_tmp.crossVectors(arm, f));
       c.on = true; c.fn = fn; c.wx = rw.x; c.wz = rw.z;
+      if (this.debug) { c.dbg = `pen=${pen0.toFixed(4)} n=${_n.toArray().map((x) => x.toFixed(3))} fn=${(fn / 1000).toFixed(1)} ft=${(ft / 1000).toFixed(1)} fl=${(fl / 1000).toFixed(1)} sT=${sT.toFixed(3)} sL=${sL.toFixed(3)} dt=${c.dt.toFixed(4)} vn=${vn.toFixed(3)}`; }
       onCount++;
     }
     this.lifted = 1 - onCount / this.contacts.length;
-    // ---- probes (arm, tool, house, blade)
+    if (this.debug) { this.dbg = { trackF: F.clone(), trackT: Tq.clone() }; }
     if (!settle) {
-      for (const pr of this.probes) {
-        rw.copy(pr.pb).applyQuaternion(R).add(p);
-        const surf = this.work.probeSurface(pr, rw.x, rw.z);
-        const pen0 = surf - (rw.y - pr.r);
-        if (pen0 <= 0) { pr.on = false; pr.dt.multiplyScalar(0.5); continue; }
-        t.normalAt(rw.x, rw.z, _n);
-        const d = Math.min(pen0 * _n.y, 0.25);
-        arm.subVectors(rw, p);
-        vp.crossVectors(w, arm).add(v);
-        // include the motion of the probe due to joint movement (approx. from last frame)
-        const vn = vp.dot(_n);
-        let fn = this.kp * d - this.cp * vn;
-        if (fn < 0) fn = 0;
-        // friction (stick-slip) in the ground plane
-        _t.copy(vp).addScaledVector(_n, -vn);
-        pr.dt.addScaledVector(_t, h);
-        pr.dt.addScaledVector(_n, -pr.dt.dot(_n));
-        f.copy(pr.dt).multiplyScalar(-this.ks * 2).addScaledVector(_t, -this.cs * 0.5);
-        const cap = 0.65 * fn;
-        const fl2 = f.length();
-        if (fl2 > cap) { f.multiplyScalar(cap / fl2); pr.dt.copy(f).multiplyScalar(-0.9 / (this.ks * 2)); }
-        f.addScaledVector(_n, fn);
-        F.add(f);
-        arm.subVectors(rw, com);
-        Tq.add(_v1.crossVectors(arm, f));
-        pr.on = true; pr.d = d; pr.hit = Math.max(pr.hit, fn);
-        // accumulate in base frame for joint loads
-        _q1.copy(R).invert();
-        pr.fAcc.add(_v1.copy(f).applyQuaternion(_q1));
-      }
-      // ---- external forces (cutting resistance, props, obstacles) given in base frame
+      // ---- external forces (cutting resistance, pushed material, props) in the base frame
       for (const ef of this.extForces) {
         rw.copy(ef.pb).applyQuaternion(R).add(p);
         f.copy(ef.f).applyQuaternion(R);
         F.add(f);
         arm.subVectors(rw, com);
-        Tq.add(_v1.crossVectors(arm, f));
+        Tq.add(_tmp.crossVectors(arm, f));
       }
     }
-    // ---- integrate (forces at CoM, torque about CoM)
+    if (this.debug) { this.dbg.allF = F.clone(); this.dbg.allT = Tq.clone(); this.dbg.com = com.clone(); }
+    // ---- integrate velocities (force at the centre of mass, torque about it)
+    this._Rinv.copy(R).invert();
+    this._iScale = M / this.mass;
     arm.subVectors(com, p);
-    const vc = vp.crossVectors(w, arm).add(v);
+    const vc = _vc.crossVectors(w, arm).add(v);
     vc.addScaledVector(F, h / M);
-    // world inverse inertia
-    _q1.copy(R).invert();
-    const tb = _v1.copy(Tq).applyQuaternion(_q1);
-    const scale = M / this.mass;
-    tb.set(tb.x / (this.Ib.x * scale), tb.y / (this.Ib.y * scale), tb.z / (this.Ib.z * scale));
-    tb.applyQuaternion(R);
-    w.addScaledVector(tb, h);
-    // mild angular damping (air/soil)
+    w.addScaledVector(this._iInv(_tmp, Tq), h);
     w.multiplyScalar(1 - 0.4 * h);
-    v.copy(vc).sub(_v2.crossVectors(w, arm));
-    if (settle) { v.x = 0; v.z = 0; w.x *= 0.5; w.y = 0; w.z *= 0.5; }
+    // ---- probes (house, arm, tools, blade): rigid contacts solved as impulses on the base
+    if (!settle) this._probeImpulses(h, com, vc, w, M);
+    v.copy(vc).sub(_tmp2.crossVectors(w, arm));
+    if (settle) { v.x = 0; v.z = 0; w.y = 0; w.x *= 0.5; w.z *= 0.5; }
     p.addScaledVector(v, h);
-    // quaternion integration
     const wq = _q1.set(w.x * h * 0.5, w.y * h * 0.5, w.z * h * 0.5, 0).multiply(R);
     R.x += wq.x; R.y += wq.y; R.z += wq.z; R.w += wq.w;
     R.normalize();
-    // keep inside the world
+    // stay inside the world
     const lim = t.half - 6;
     if (Math.abs(p.x) > lim) { p.x = Math.sign(p.x) * lim; v.x = 0; }
     if (Math.abs(p.z) > lim) { p.z = Math.sign(p.z) * lim; v.z = 0; }
-    // never sink through the ground completely (safety)
     const gh = t.heightAt(p.x, p.z);
-    if (p.y < gh - 1.5) { p.y = gh; v.y = 0; }
+    if (p.y < gh - 2.5) { p.y = gh; v.y = 0; }
   }
 
-  // Convert averaged probe forces + external forces + gravity into joint torques -> pressures/stall
+  // world-frame inverse inertia times a vector (uses the rotation cached for this substep)
+  _iInv(out, vec) {
+    const Ib = this.Ib, sc = this._iScale;
+    out.copy(vec).applyQuaternion(this._Rinv);
+    out.set(out.x / (Ib.x * sc), out.y / (Ib.y * sc), out.z / (Ib.z * sc));
+    return out.applyQuaternion(this.R);
+  }
+
+  // 1 / effective mass of the base for an impulse along dir at r (relative to the centre of mass)
+  _kEff(r, dir, M) {
+    const rn = _pk.crossVectors(r, dir);
+    return 1 / M + rn.dot(this._iInv(_pk2, rn));
+  }
+
+  _applyImpulse(vc, w, r, J, M) {
+    vc.addScaledVector(J, 1 / M);
+    w.add(this._iInv(_pk2, _pk.crossVectors(r, J)));
+  }
+
+  // Probe contacts as a few projected Gauss-Seidel passes: unconditionally stable however many
+  // probes touch, and the arm (driven by the hydraulics) pushes the base exactly as much as needed
+  // to stay out of the ground - the hydraulics stall when that needs more force than they have.
+  _probeImpulses(h, com, vc, w, M) {
+    const t = this.env.terrain, R = this.R, p = this.p;
+    const list = this._pcList;
+    let n = 0;
+    for (const pr of this.probes) {
+      const rw = _pw.copy(pr.pb).applyQuaternion(R).add(p);
+      const surf = this.work.probeSurface(pr, rw.x, rw.z);
+      const pen0 = surf - (rw.y - pr.r);
+      if (pen0 <= 0) { pr.on = false; continue; }
+      // a heightfield has no overhangs: a tool deep under the surface is working inside the soil
+      // (cutters and displacers handle that), unless it is sitting in rock
+      if (pen0 > 0.2 && (pr.kind === 'tool' || pr.kind === 'thumb') && rw.y - pr.r > t.sample(t.rock, rw.x, rw.z)) { pr.on = false; continue; }
+      t.normalAt(rw.x, rw.z, pr.nW);
+      pr.rW.subVectors(rw, com);
+      pr.vrW.copy(pr.vRel).applyQuaternion(R);
+      pr.d = Math.min(pen0 * pr.nW.y, 0.1);
+      pr.mn = 1 / this._kEff(pr.rW, pr.nW, M);
+      pr.jn = 0;
+      pr.jt.set(0, 0, 0);
+      list[n++] = pr;
+    }
+    if (!n) return;
+    const capJ = 1.8 * M * GRAV * h;
+    let sumJ = 0;
+    for (let it = 0; it < 4; it++) {
+      for (let k = 0; k < n; k++) {
+        const pr = list[k], nn = pr.nW, r = pr.rW;
+        const vp = _pv.crossVectors(w, r).add(vc).add(pr.vrW);
+        const vn = vp.dot(nn);
+        // push out of the surface at a limited rate (no pop-up)
+        const bias = Math.min(Math.max(0, pr.d - 0.004) * 8, 0.2);
+        let jNew = Math.max(0, pr.jn + pr.mn * (bias - vn));
+        if (sumJ - pr.jn + jNew > capJ) jNew = Math.max(0, capJ - (sumJ - pr.jn));
+        const dj = jNew - pr.jn;
+        sumJ += dj;
+        pr.jn = jNew;
+        if (dj !== 0) this._applyImpulse(vc, w, r, _pj.copy(nn).multiplyScalar(dj), M);
+        // friction: stop the sliding, limited by the normal impulse
+        vp.crossVectors(w, r).add(vc).add(pr.vrW);
+        const vt = _pt.copy(vp).addScaledVector(nn, -vp.dot(nn));
+        const vtl = vt.length();
+        if (vtl > 1e-6) {
+          vt.multiplyScalar(1 / vtl);
+          const mt = 1 / this._kEff(r, vt, M);
+          const old = _po.copy(pr.jt);
+          pr.jt.addScaledVector(vt, -mt * vtl);
+          const lim = (pr.kind === 'edge' ? 0.5 : 0.62) * pr.jn, jl = pr.jt.length();
+          if (jl > lim) pr.jt.multiplyScalar(lim / jl);
+          this._applyImpulse(vc, w, r, old.subVectors(pr.jt, old), M);
+        }
+      }
+    }
+    // contact forces for the hydraulics (base frame; averaged over the substeps in update)
+    for (let k = 0; k < n; k++) {
+      const pr = list[k];
+      const fn = pr.jn / h;
+      _pj.copy(pr.nW).multiplyScalar(pr.jn).add(pr.jt).multiplyScalar(1 / h).applyQuaternion(this._Rinv);
+      pr.fAcc.add(_pj);
+      pr.on = true;
+      if (fn > pr.hit) pr.hit = fn;
+    }
+  }
+
+  // averaged probe forces + external forces + arm gravity -> joint torques -> pressure / stall
   _jointLoads(dt) {
-    const tau = this.tauExt;
+    const tau = this.tauExt, piv = this.piv;
     for (const k in tau) tau[k] = 0;
-    const piv = this.piv;
     const addT = (joint, point, force) => {
       const pv = piv[joint];
-      if (!pv) return;
-      _v1.subVectors(point, pv.o);
-      _v2.crossVectors(_v1, force);
-      tau[joint] += _v2.dot(pv.a);
+      if (!pv || !pv.ok) return;
+      _tmp.subVectors(point, pv.o);
+      _tmp2.crossVectors(_tmp, force);
+      tau[joint] += _tmp2.dot(pv.a);
     };
     for (const pr of this.probes) {
       if (pr.fAcc.lengthSq() < 1) continue;
       for (const j of pr.chain) addT(j, pr.pb, pr.fAcc);
     }
     for (const ef of this.extForces) for (const j of ef.chain || CHAIN) addT(j, ef.pb, ef.f);
-    // gravity of arm parts in base frame
+    // gravity of the arm parts and the payload (base frame)
     _q1.copy(this.R).invert();
-    const g = _v3.set(0, -GRAV, 0).applyQuaternion(_q1);
+    const g = V(0, -GRAV, 0).applyQuaternion(_q1);
     const m = this.rig.model, M = this.mass;
-    const boomC = _v4.set(0, this.arm.kneeV * 0.9, -this.arm.Lb * 0.48).applyMatrix4(m.boom.group.matrixWorld);
-    const stickC = _v5.set(0, 0, -this.arm.Ls * 0.42).applyMatrix4(m.stick.group.matrixWorld);
+    const boomC = V(0, this.arm.kneeV * 0.9, -this.arm.Lb * 0.48).applyMatrix4(m.boom.group.matrixWorld);
+    const stickC = V(0, 0, -this.arm.Ls * 0.42).applyMatrix4(m.stick.group.matrixWorld);
     const toolC = this.work.toolCOM(V());
     const tm = this.work.toolMass() + this.work.loadMass();
-    const fB = g.clone().multiplyScalar(0.075 * M), fS = g.clone().multiplyScalar(0.04 * M), fT = g.clone().multiplyScalar(tm);
-    for (const j of ['boom']) addT(j, boomC, fB);
-    for (const j of ['boom', 'stick']) addT(j, stickC, fS);
-    for (const j of ['boom', 'stick', 'bucket']) addT(j, toolC, fT);
-    // max torques
-    const s = this.spec;
-    const digF = s.maxDigForce * 1000;
-    const tmax = {
+    addT('boom', boomC, g.clone().multiplyScalar(0.075 * M));
+    const fS = g.clone().multiplyScalar(0.04 * M);
+    addT('boom', stickC, fS); addT('stick', stickC, fS);
+    const fT = g.clone().multiplyScalar(tm);
+    addT('boom', toolC, fT); addT('stick', toolC, fT); addT('bucket', toolC, fT);
+    const s = this.spec, digF = s.maxDigForce * 1000;
+    const tmax = this.tmax || (this.tmax = {
       boom: 1.7 * M * GRAV * this.arm.Lb * 0.5,
       stick: 0.8 * digF * (this.arm.Ls + s.bucketR),
       bucket: digF * s.bucketR,
       swing: 0.35 * M * GRAV * 1.2,
-    };
-    const cmdSign = { boom: Math.sign(this.qd.boom), stick: Math.sign(this.qd.stick), bucket: Math.sign(this.qd.bucket), swing: Math.sign(this.qd.swing) };
+    });
     for (const j of ['boom', 'stick', 'bucket', 'swing']) {
-      const load = Math.abs(tau[j]) / tmax[j];
-      const opposing = cmdSign[j] !== 0 && cmdSign[j] * tau[j] < 0;
-      this.press[j] = damp(this.press[j], opposing ? load : load * 0.35, 12, dt);
+      const dir = this.cmdDir[j];
+      // boom-down pushes on the rod side of the cylinders: roughly half the force
+      const load = Math.abs(tau[j]) / (j === 'boom' && dir < 0 ? tmax[j] * 0.55 : tmax[j]);
+      const opposing = dir !== 0 && dir * tau[j] < 0;
+      this.press[j] = damp(this.press[j], opposing ? load : load * 0.3, 12, dt);
       const target = opposing ? clamp((1 - load) / 0.3, 0, 1) : 1;
-      this.stall[j] = damp(this.stall[j], target, 18, dt);
+      this.stall[j] = damp(this.stall[j], target, target < this.stall[j] ? 25 : 8, dt);
     }
   }
 
@@ -570,26 +668,64 @@ export class Excavator {
     r.position.copy(this.p);
     r.quaternion.copy(this.R);
     r.updateMatrixWorld(true);
+    if (this.rig.tool.hangs) {
+      const hs = this.work.hangSwing;
+      this.rig._hang(this.rig.tool.hang, { hangDir: _tmp.set(hs.x, -1, hs.z).normalize() });
+    }
     this.rig._hoses();
-    if (this.rig.tool.hangs) this.rig._hang(this.rig.tool.hang, { hangSwing: this.work.hangSwing });
-    _v1.set(0, 1, 0).applyQuaternion(this.R);
-    this.tilt = Math.acos(clamp(_v1.y, -1, 1));
+    _tmp.set(0, 1, 0).applyQuaternion(this.R);
+    this.tilt = Math.acos(clamp(_tmp.y, -1, 1));
     this.stats.maxTilt = Math.max(this.stats.maxTilt, this.tilt);
+  }
+
+  // tracks leave prints in grass/snow and compact loose soil
+  _trackMarks(dt) {
+    const t = this.env.terrain, mk = this._marks;
+    mk.t += dt;
+    const moving = this.speed > 0.05 || Math.abs(this.belt[0]) + Math.abs(this.belt[1]) > 0.1 || Math.abs(this.w.y) > 0.05;
+    if (!moving) return;
+    const T = this.spec.track, N = t.N, W = N + 1;
+    const rt = _tmp.set(1, 0, 0).applyQuaternion(this.R);
+    for (const c of this.contacts) {
+      if (!c.on || c.fn < 1) continue;
+      const k0 = Math.round(t.gz(c.wz)) * W + Math.round(t.gx(c.wx));
+      if (k0 === c.lastK) continue;
+      c.lastK = k0;
+      const nS = Math.max(1, Math.round(T.shoe / t.cell));
+      for (let a = 0; a <= nS; a++) {
+        const off = (a / nS - 0.5) * T.shoe;
+        const x = c.wx + rt.x * off, z = c.wz + rt.z * off;
+        const i = Math.round(t.gx(x)), j = Math.round(t.gz(z));
+        if (i < 1 || j < 1 || i >= N || j >= N) continue;
+        const k = j * W + i;
+        let changed = false;
+        if (t.dist[k] < 170) { t.dist[k] = 170 + ((Math.random() * 40) | 0); t.h[k] -= 0.012; changed = true; }
+        const lo = t.loose[k];
+        if (lo > 0.03) { const dc = lo * 0.12; t.loose[k] = lo - dc; t.h[k] -= dc * 0.25; changed = true; }
+        if (changed) {
+          if (i < mk.i0) mk.i0 = i; if (i > mk.i1) mk.i1 = i;
+          if (j < mk.j0) mk.j0 = j; if (j > mk.j1) mk.j1 = j;
+        }
+      }
+    }
+    if (mk.t > 0.3 && mk.i1 >= 0) {
+      t.markDirty(mk.i0, mk.j0, mk.i1, mk.j1);
+      mk.i0 = mk.j0 = 1e9; mk.i1 = mk.j1 = -1; mk.t = 0;
+    }
   }
 
   setLevers(input) {
     this._lev = { leverL: input.leverL, leverR: input.leverR, pedalL: input.pedalL, pedalR: input.pedalR };
   }
 
-  // eye position & house orientation in world
   eyeWorld(out) { return this.rig.model.house.group.localToWorld(out.copy(this.rig.model.eye)); }
   houseQuat(out) { return this.rig.model.house.group.getWorldQuaternion(out); }
 
   serialize() {
     return {
-      machine: this.spec.id, livery: this.livery.id, loadout: this.rig.loadout,
-      p: this.p.toArray(), R: this.R.toArray(), q: { ...this.q }, hours: this.engine.hours, fuel: this.engine.fuel, stats: this.stats,
-      load: this.work.serialize(),
+      machine: this.spec.id, livery: this.livery.id, loadout: { ...this.rig.loadout },
+      p: this.p.toArray(), R: this.R.toArray(), q: { ...this.q }, hours: this.engine.hours, fuel: this.engine.fuel, stats: { ...this.stats },
+      work: this.work.serialize(),
     };
   }
   restore(d) {
@@ -597,9 +733,11 @@ export class Excavator {
     Object.assign(this.q, d.q);
     this.engine.hours = d.hours || 0; this.engine.fuel = d.fuel ?? 1;
     if (d.stats) Object.assign(this.stats, d.stats);
-    if (d.load) this.work.restore(d.load);
+    if (d.work) this.work.restore(d.work);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     this._poseLocal();
+    for (let i = 0; i < 20; i++) this._stepBase(1 / 240, true);
+    for (const p of this.probes) p.init = false;
     this._finishPose();
   }
 
@@ -608,4 +746,28 @@ export class Excavator {
     this.work.dispose();
     this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   }
+}
+
+// sample points (local to c.obj) covering an attachment collider
+function colliderPoints(c) {
+  const pts = [];
+  if (c.type === 'box') {
+    const [cx, cy, cz] = c.center, [hx, hy, hz] = c.half;
+    const e = new THREE.Euler(c.rotX || 0, 0, 0);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 0, 1]) {
+      pts.push(V(sx * hx, sy * hy, sz * hz).applyEuler(e).add(V(cx, cy, cz)));
+    }
+  } else if (c.type === 'hull') {
+    const step = Math.max(1, Math.floor(c.points.length / 16));
+    for (let i = 0; i < c.points.length; i += step) pts.push(V(...c.points[i]));
+  } else if (c.type === 'capsule') {
+    for (const p of [c.a, c.b]) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) pts.push(V(p[0] + dx * c.r, p[1] + dy * c.r, p[2]));
+  } else if (c.type === 'cylinder') {
+    const [cx, cy, cz] = c.center;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      for (const sz of [-0.5, 0.5]) pts.push(V(cx + Math.cos(a) * c.r, cy + Math.sin(a) * c.r, cz + sz * c.h));
+    }
+  }
+  return pts;
 }

@@ -1,0 +1,170 @@
+// Heads-up display: machine gauges, payload, lever positions, inclinometer, grade readout,
+// toasts. DOM based, refreshed at ~15 Hz.
+import { describeLoadout } from '../machine/specs.js';
+
+const el = (tag, cls, html) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html != null) e.innerHTML = html;
+  return e;
+};
+
+export class Hud {
+  constructor(root) {
+    this.root = el('div', 'hud passthru');
+    root.appendChild(this.root);
+    this.visible = true;
+    this.showLevers = true;
+    this.showStats = false;
+    this.grade = { on: false, zero: 0 };
+    // top-left: site & machine
+    this.info = el('div', 'hud-info');
+    this.root.appendChild(this.info);
+    // toasts
+    this.toastBox = el('div', 'hud-toasts');
+    this.root.appendChild(this.toastBox);
+    // bottom-left gauges
+    this.gauges = el('div', 'hud-gauges');
+    this.gauges.innerHTML = `
+      <div class="g-row"><span class="g-lab">RPM</span><div class="g-bar"><i class="g-rpm"></i></div><span class="g-val g-rpmv"></span></div>
+      <div class="g-row"><span class="g-lab">FUEL</span><div class="g-bar"><i class="g-fuel"></i></div><span class="g-val g-fuelv"></span></div>
+      <div class="g-row"><span class="g-lab">LOAD</span><div class="g-bar"><i class="g-load"></i></div><span class="g-val g-loadv"></span></div>
+      <div class="g-icons"><span class="ic ic-speed" title="Travel speed">🐢</span><span class="ic ic-idle" title="Auto idle">A</span><span class="ic ic-light" title="Work lights">💡</span><span class="ic ic-cam"></span></div>`;
+    this.root.appendChild(this.gauges);
+    // payload
+    this.payload = el('div', 'hud-payload');
+    this.payload.innerHTML = `<div class="p-title">BUCKET</div><div class="p-fill"><i></i></div><div class="p-text"></div>`;
+    this.root.appendChild(this.payload);
+    // grade readout
+    this.gradeBox = el('div', 'hud-grade');
+    this.root.appendChild(this.gradeBox);
+    // inclinometer
+    this.incl = el('div', 'hud-incl');
+    this.incl.innerHTML = '<div class="incl-dial"><i class="incl-bub"></i></div><div class="incl-txt"></div>';
+    this.root.appendChild(this.incl);
+    // levers
+    this.levers = el('div', 'hud-levers');
+    this.levers.innerHTML = `
+      <div class="lv"><div class="lv-pad"><i class="lv-dot l"></i></div><div class="lv-lab lv-labL"></div></div>
+      <div class="pd"><div class="pd-bar"><i class="pd-l"></i></div><div class="pd-bar"><i class="pd-r"></i></div><div class="lv-lab">tracks</div></div>
+      <div class="lv"><div class="lv-pad"><i class="lv-dot r"></i></div><div class="lv-lab lv-labR"></div></div>`;
+    this.root.appendChild(this.levers);
+    this.stats = el('div', 'hud-stats');
+    this.root.appendChild(this.stats);
+    this.warn = el('div', 'hud-warn');
+    this.root.appendChild(this.warn);
+    this.q = (sel) => this.root.querySelector(sel);
+    this._t = 0;
+    this._lastInfo = '';
+  }
+
+  toast(text, ms = 2600, cls = '') {
+    const t = el('div', 'toast ' + cls, text);
+    this.toastBox.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('show'));
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, ms);
+    while (this.toastBox.children.length > 4) this.toastBox.firstChild.remove();
+  }
+
+  setVisible(v) {
+    this.visible = v;
+    this.root.style.display = v ? '' : 'none';
+  }
+
+  update(dt, game) {
+    this._t += dt;
+    if (this._t < 1 / 15) return;
+    const tdt = this._t;
+    this._t = 0;
+    if (!this.visible) return;
+    const ex = game.ex, w = ex.work, input = game.input;
+    const info = `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name.replace(/^.*? /, '')} · ${describeLoadout(ex.loadout)}`;
+    if (info !== this._lastInfo) { this.info.innerHTML = info; this._lastInfo = info; }
+    const rpm = ex.engine.rpm;
+    this.q('.g-rpm').style.width = `${Math.min(100, (rpm / 2400) * 100)}%`;
+    this.q('.g-rpmv').textContent = Math.round(rpm / 10) * 10;
+    this.q('.g-fuel').style.width = `${ex.engine.fuel * 100}%`;
+    this.q('.g-fuelv').textContent = `${Math.round(ex.engine.fuel * 100)}%`;
+    const ld = Math.max(ex.press.boom, ex.press.stick, ex.press.bucket, ex.engine.load * 0.8);
+    const lb = this.q('.g-load');
+    lb.style.width = `${Math.min(100, ld * 100)}%`;
+    lb.classList.toggle('hot', ld > 0.85);
+    this.q('.g-loadv').textContent = `${Math.round(ld * 100)}%`;
+    this.q('.ic-speed').textContent = ex.speedHigh ? '🐇' : '🐢';
+    this.q('.ic-idle').classList.toggle('on', ex.engine.autoIdle);
+    this.q('.ic-light').classList.toggle('on', ex.lights);
+    this.q('.ic-cam').textContent = { cab: '🎥 cab', chase: '🎥 chase', orbit: '🎥 orbit' }[game.camRig.mode];
+    // payload
+    const tool = ex.rig.tool;
+    if (tool.kind === 'bucket') {
+      this.payload.style.display = '';
+      const vol = w.loadVolume(), mass = w.loadMass();
+      const f = Math.min(1.3, w.fill);
+      const fi = this.q('.p-fill i');
+      fi.style.width = `${Math.min(100, (f / 1.3) * 100)}%`;
+      fi.classList.toggle('heap', f > 1);
+      this.q('.p-text').textContent = `${vol.toFixed(2)} m³ · ${(mass / 1000).toFixed(2)} t`;
+    } else if (tool.kind === 'auger') {
+      this.payload.style.display = '';
+      this.q('.p-title').textContent = 'AUGER';
+      this.q('.p-fill i').style.width = `${Math.min(100, Math.abs(w.augerSpin) / 7.5 * 100)}%`;
+      this.q('.p-text').textContent = `${w.augerSpin >= 0 ? 'drill' : 'reverse'} · depth ${Math.max(0, game.terrain.heightAt(...this._xz(ex)) - ex.rig.toolTipWorld(this._v || (this._v = ex.p.clone())).y).toFixed(2)} m`;
+    } else if (tool.kind === 'magnet') {
+      this.payload.style.display = '';
+      this.q('.p-title').textContent = 'MAGNET';
+      this.q('.p-fill i').style.width = w.magnetOn ? '100%' : '0%';
+      this.q('.p-text').textContent = w.magnetOn ? 'ON' : 'OFF';
+    } else this.payload.style.display = 'none';
+    if (tool.kind === 'bucket') this.q('.p-title').textContent = 'BUCKET';
+    // grade: tool tip height relative to the zero reference
+    if (this.grade.on) {
+      const tip = ex.rig.toolTipWorld(this._v || (this._v = ex.p.clone()));
+      const rel = tip.y - this.grade.zero;
+      this.gradeBox.style.display = '';
+      this.gradeBox.innerHTML = `<span>GRADE</span><b>${rel >= 0 ? '+' : ''}${rel.toFixed(2)} m</b><small>reach ${w.reach.toFixed(1)} m</small>`;
+    } else this.gradeBox.style.display = 'none';
+    // inclinometer
+    const deg = (ex.tilt * 180) / Math.PI;
+    if (deg > 6) {
+      this.incl.style.display = '';
+      const up = ex.root.up.clone().applyQuaternion(ex.R);
+      const bub = this.q('.incl-bub');
+      bub.style.transform = `translate(${(-up.x * 120).toFixed(1)}px, ${(up.z * 120).toFixed(1)}px)`;
+      this.q('.incl-txt').textContent = `${deg.toFixed(0)}°`;
+      this.incl.classList.toggle('danger', deg > 20);
+    } else this.incl.style.display = 'none';
+    // warnings
+    let warn = '';
+    if (deg > 24) warn = '⚠ TIP-OVER RISK';
+    else if (ex.engine.fuel < 0.08) warn = '⛽ LOW FUEL';
+    else if (Math.max(ex.press.boom, ex.press.stick, ex.press.bucket) > 1) warn = 'RELIEF';
+    if (this.warn.textContent !== warn) this.warn.textContent = warn;
+    this.warn.style.display = warn ? '' : 'none';
+    // levers
+    this.levers.style.display = this.showLevers ? '' : 'none';
+    if (this.showLevers) {
+      const S = input.state;
+      const set = (sel, x, y) => { this.q(sel).style.transform = `translate(${(x * 22).toFixed(1)}px, ${(-y * 22).toFixed(1)}px)`; };
+      set('.lv-dot.l', S.leverL.x, S.leverL.y);
+      set('.lv-dot.r', S.leverR.x, S.leverR.y);
+      const pd = (sel, v) => { const e = this.q(sel); e.style.height = `${Math.abs(v) * 50}%`; e.style.bottom = v >= 0 ? '50%' : `${50 - Math.abs(v) * 50}%`; e.classList.toggle('rev', v < 0); };
+      pd('.pd-l', S.pedalL); pd('.pd-r', S.pedalR);
+      const iso = input.settings.pattern !== 'SAE';
+      this.q('.lv-labL').textContent = iso ? 'stick · swing' : 'boom · swing';
+      this.q('.lv-labR').textContent = iso ? 'boom · bucket' : 'stick · bucket';
+    }
+    if (this.showStats) {
+      this.stats.style.display = '';
+      const r = game.renderer.info.render;
+      this.stats.textContent = `${game.fps.toFixed(0)} fps · ${r.calls} calls · ${(r.triangles / 1000).toFixed(0)}k tris · sim ${game.simMs.toFixed(2)} ms · contacts ${ex.contacts.filter((c) => c.on).length}/${ex.contacts.length} · v ${ex.speed.toFixed(2)} m/s · cut ${(w.cutForce / 1000).toFixed(1)} kN`;
+    } else this.stats.style.display = 'none';
+    void tdt;
+  }
+
+  _xz(ex) {
+    const t = ex.rig.toolTipWorld(this._v || (this._v = ex.p.clone()));
+    return [t.x, t.z];
+  }
+
+  dispose() { this.root.remove(); }
+}

@@ -1,0 +1,212 @@
+// One running site: world, machine, camera, HUD and the fixed-step simulation loop.
+import * as THREE from 'three';
+import { Terrain } from '../world/terrain.js';
+import { TerrainRenderer, createTerrainMaterial } from '../world/terrainMesh.js';
+import { mapById, generateMap } from '../world/maps.js';
+import { buildGroundTextures, buildMacroTexture } from '../gfx/textures.js';
+import { Sky } from '../gfx/sky.js';
+import { SoilParticles, Dust } from '../gfx/particles.js';
+import { Excavator } from '../machine/excavator.js';
+import { CameraRig } from './camera.js';
+import { Hud } from '../ui/hud.js';
+
+const STEP = 1 / 60;
+
+function soilColors(pal) {
+  const dirt = pal.topsoil === 'sand' ? pal.sand : pal.dirt;
+  const sub = pal.clay || dirt;
+  const rock = pal.rubbleStones ? pal.rubbleStones[0] : pal.rock;
+  const gravel = pal.fines || [(rock[0] + dirt[0]) / 2, (rock[1] + dirt[1]) / 2, (rock[2] + dirt[2]) / 2];
+  return [dirt, sub, rock, gravel];
+}
+
+export class Game {
+  constructor(renderer, input, opts) {
+    this.renderer = renderer;
+    this.input = input;
+    this.opts = opts;
+    this.settings = opts.settings || {};
+    this.running = false;
+    this.paused = false;
+    this.acc = 0;
+    this.time = 0;
+    this.fps = 60;
+    this.simMs = 0;
+    this.listeners = {};
+    this.ctrl = { boom: 0, stick: 0, bucket: 0, swing: 0, trackL: 0, trackR: 0, blade: 0, tilt: 0, rotate: 0, offset: 0, aux1: 0, aux2: 0 };
+  }
+
+  on(ev, fn) { (this.listeners[ev] || (this.listeners[ev] = [])).push(fn); }
+  emit(ev, ...a) { for (const fn of this.listeners[ev] || []) fn(...a); }
+
+  async init(progress = () => {}) {
+    const o = this.opts;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    this.mapDef = mapById(o.map);
+    this.seed = o.seed || 'groundwork';
+    const scene = (this.scene = new THREE.Scene());
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 3000);
+    progress(0.08, 'Surveying the site…');
+    await tick();
+    const terrain = (this.terrain = new Terrain({ N: 1024, cell: 0.2, chunk: 64 }));
+    this.info = generateMap(terrain, this.mapDef, this.seed);
+    if (o.terrainChunks) terrain.importChunks(o.terrainChunks);
+    progress(0.35, 'Mixing soils…');
+    await tick();
+    const q = this.settings.quality || 'medium';
+    const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : 512, 7);
+    const macro = buildMacroTexture(256, 5);
+    this.terrainMat = createTerrainMaterial(ground, macro);
+    this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
+    progress(0.55, 'Building the ground…');
+    await tick();
+    const spawn = this.info.spawn;
+    this.terrainR = new TerrainRenderer(terrain, this.terrainMat, scene, q);
+    this.terrainR.buildAll(spawn.x, spawn.z);
+    progress(0.7, 'Lighting…');
+    await tick();
+    this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
+    this.sky.overcast = this.mapDef.sky.overcast;
+    // effects
+    this.particles = new SoilParticles(scene, terrain, 700);
+    this.dust = new Dust(scene, 160);
+    this.particles.dust = this.dust;
+    const cols = soilColors(this.mapDef.palette);
+    this.particles.setColors(cols);
+    const dc = cols[0];
+    this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
+    progress(0.8, 'Fuelling the machine…');
+    await tick();
+    this.env = { scene, terrain, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    const ms = o.machineState;
+    this.ex = new Excavator(this.env, {
+      machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,
+      x: ms ? ms.p[0] : spawn.x, z: ms ? ms.p[2] : spawn.z, yaw: spawn.yaw || 0,
+    });
+    if (ms) this.ex.restore(ms);
+    this.camRig = new CameraRig(this.camera);
+    if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
+    if (this.settings.autoLook === false) this.camRig.autoLook = false;
+    this.hud = new Hud(document.getElementById('ui'));
+    this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
+    progress(0.95, 'Warming up hydraulics…');
+    await tick();
+    this.onResize();
+    this._resize = () => this.onResize();
+    addEventListener('resize', this._resize);
+    // compile shaders up front to avoid hitches
+    this.renderer.compile(scene, this.camera);
+    progress(1, 'Ready');
+  }
+
+  onResize() {
+    const w = innerWidth, h = innerHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.dust.setPixelScale(h * this.renderer.getPixelRatio());
+  }
+
+  start() {
+    this.running = true;
+    this._last = performance.now();
+    const loop = (t) => {
+      if (!this.running) return;
+      this._raf = requestAnimationFrame(loop);
+      this.frame(t);
+    };
+    this._raf = requestAnimationFrame(loop);
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this._raf);
+  }
+
+  setPaused(p) {
+    this.paused = p;
+    this.input.enabled = !p;
+  }
+
+  frame(t) {
+    let dt = (t - this._last) / 1000;
+    this._last = t;
+    if (!(dt > 0)) dt = STEP;
+    dt = Math.min(dt, 0.1);
+    this.fps = this.fps * 0.95 + (1 / dt) * 0.05;
+    const input = this.input;
+    input.update(dt);
+    for (const ev of input.takeEvents()) this.handleEvent(ev);
+    const wheel = input.consumeWheel();
+    if (!this.paused) {
+      this.acc += dt;
+      let n = 0;
+      const t0 = performance.now();
+      while (this.acc >= STEP && n < 4) {
+        this.step(STEP);
+        this.acc -= STEP;
+        n++;
+      }
+      if (n === 4) this.acc = 0;
+      this.simMs = this.simMs * 0.9 + (performance.now() - t0) * 0.1;
+    }
+    const ex = this.ex;
+    this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
+    this.sky.update(dt, ex.root.position);
+    this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
+    this.dust.update(dt);
+    this.hud.update(dt, this);
+    this.emit('frame', dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  step(dt) {
+    this.time += dt;
+    const c = this.input.functions(this.ctrl);
+    if (this.autopilot) this.autopilot(this.time, c);
+    this.ex.setLevers(this.input.state);
+    this.ex.update(dt, c);
+    this.particles.update(dt);
+    this.terrain.relax(10);
+    this.emit('step', dt);
+  }
+
+  handleEvent(ev) {
+    const ex = this.ex, hud = this.hud;
+    switch (ev) {
+      case 'camera': hud.toast(`Camera: ${this.camRig.next()}`, 1200); break;
+      case 'lights': ex.lights = !ex.lights; hud.toast(`Work lights ${ex.lights ? 'on' : 'off'}`, 1200); break;
+      case 'beacon': ex.beacon = !ex.beacon; break;
+      case 'speed': ex.speedHigh = !ex.speedHigh; hud.toast(`Travel speed: ${ex.speedHigh ? 'high 🐇' : 'low 🐢'}`, 1200); break;
+      case 'idle': ex.engine.autoIdle = !ex.engine.autoIdle; hud.toast(`Auto-idle ${ex.engine.autoIdle ? 'on' : 'off'}`, 1200); break;
+      case 'grade': hud.grade.on = !hud.grade.on; break;
+      case 'grade-zero': {
+        hud.grade.on = true;
+        hud.grade.zero = ex.rig.toolTipWorld(new THREE.Vector3()).y;
+        hud.toast('Grade reference set at the cutting edge', 1600);
+        break;
+      }
+      case 'hud': hud.showLevers = !hud.showLevers; break;
+      case 'stats': hud.showStats = !hud.showStats; break;
+      default: this.emit('event', ev);
+    }
+  }
+
+  serialize() {
+    return {
+      v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(),
+    };
+  }
+
+  dispose() {
+    this.stop();
+    removeEventListener('resize', this._resize);
+    this.hud.dispose();
+    this.ex.dispose();
+    this.terrainR.dispose();
+    this.scene.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+    });
+  }
+}

@@ -15,8 +15,9 @@ import { soilClumpTexture } from '../gfx/textures.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
-const K_CUT = 150000; // Pa: cutting resistance of an engaged section at hardness 1
+const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardness 1
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+const _e = V(), _f = V(), _g = V();
 
 // ------------------------------------------------------------------ 2D polygon helpers
 function polyArea(p) {
@@ -186,6 +187,8 @@ class Cutter {
     this.hardMul = opts.hardMul ?? 1;
     this.E0 = pts.map(() => V());
     this.E1 = pts.map(() => V());
+    this.B0 = V(); // centre in the machine frame (previous frame)
+    this.fdir = V(); // smoothed direction of the resistance
     this.valid = false;
     this.force = V(); // world, resistance applied next frame
     this.at = V();
@@ -375,6 +378,12 @@ export class ToolWork {
     return h - 0.6 * t.sample(t.loose, x, z);
   }
 
+  // tracks sink a little into loose material
+  trackSurface(x, z) {
+    const t = this.t;
+    return t.heightAt(x, z) - Math.min(t.sample(t.loose, x, z) * 0.3, 0.1);
+  }
+
   groundGrip(x, z) {
     const t = this.t;
     let g = 1;
@@ -558,12 +567,21 @@ export class ToolWork {
     const n = c.pts.length;
     for (let i = 0; i < n; i++) c.obj.localToWorld(c.E1[i].copy(c.pts[i]));
     c.dirW.copy(c.dirLocal).transformDirection(c.obj.matrixWorld);
+    // centre in the machine frame: the arm-driven motion, free of the base rocking
+    _qi.copy(ex.R).invert();
+    const bc = _e.set(0, 0, 0);
+    for (let i = 0; i < n; i++) bc.add(c.E1[i]);
+    bc.multiplyScalar(1 / n).sub(ex.p).applyQuaternion(_qi);
     if (!c.valid) {
       for (let i = 0; i < n; i++) c.E0[i].copy(c.E1[i]);
+      c.B0.copy(bc);
       c.valid = true;
       c.force.set(0, 0, 0);
+      c.fdir.set(0, 0, 0);
       return;
     }
+    const armMot = _f.subVectors(bc, c.B0).applyQuaternion(ex.R);
+    c.B0.copy(bc);
     // edge motion
     const mot = c.motion.set(0, 0, 0);
     for (let i = 0; i < n; i++) mot.add(_a.subVectors(c.E1[i], c.E0[i]));
@@ -631,14 +649,25 @@ export class ToolWork {
       }
     }
     // ---- resistance (world force for the next frame)
+    // direction: mostly the arm-driven motion (stable), a little of the travel, low-passed
+    const want = _g.copy(armMot).addScaledVector(mot, 0.35);
+    if (want.lengthSq() > 1e-10) {
+      want.normalize();
+      if (c.fdir.lengthSq() < 0.5) c.fdir.copy(want);
+      else c.fdir.lerp(want, 0.35).normalize();
+    }
+    // cutting along the edge is the hard way; slicing sideways or breaking out upwards is easier
+    const along = clamp(c.fdir.dot(c.dirW), 0, 1);
+    const ease = (0.4 + 0.6 * along) * (1 - 0.75 * clamp(c.fdir.y, 0, 1));
     let fill = 0;
-    if (c.mode === 'collect') fill = this.capacity > 0 ? this.loadVolume() / this.capacity : 0;
-    const over = c.mode === 'collect' && this.loadVolume() > this.capNow + 0.02 ? 1 : 0;
-    const F = (leading || c.mode === 'push') ? K_CUT * c.hardMul * eng * (1 + 1.6 * fill * fill + over * 1.5) : 0;
-    const dir = ml > 1e-5 ? md : (c._lastDir || md);
-    if (ml > 1e-5) c._lastDir = (c._lastDir || V()).copy(md);
+    if (c.mode === 'collect') fill = this.capacity > 0 ? Math.min(1.2, this.loadVolume() / this.capacity) : 0;
+    const over = c.mode === 'collect' && this.loadVolume() > this.capacity * 1.05 ? along : 0;
+    const F = (leading || c.mode === 'push') ? K_CUT * c.hardMul * eng * ease * (1 + 1.0 * fill * fill * along + over) : 0;
+    const dir = c.fdir;
     const cur = c.force.length();
-    const target = Math.min(F, ex.mass * 9.81 * 3);
+    // the soil can only push back as hard as the machine pushes: cap by the hydraulics / traction
+    const cap = c.mode === 'push' ? ex.mass * 9.81 * 0.9 : ex.spec.maxDigForce * 1000 * (c.mode === 'loosen' ? 1.5 : 1.25);
+    const target = Math.min(F, cap);
     const mag = damp(cur, target, target > cur ? 30 : 12, dt);
     c.force.copy(dir).multiplyScalar(-mag);
     c.cutting = mag > 50;
@@ -652,7 +681,9 @@ export class ToolWork {
     const t = this.t;
     const parts = [out.soil, out.sub, out.rubble, out.gravel];
     if (c.mode === 'collect') {
-      const room = Math.max(0, this.capNow + 0.25 * this.capacity - this.loadVolume());
+      // while the edge is in the ground the cut is forced into the bucket up to its heaped
+      // volume; gravity only decides what stays once the mouth comes out (see _payload)
+      const room = Math.max(0, this.capacity * 1.12 - this.loadVolume());
       const take = Math.min(removed, room);
       const f = take / removed;
       for (let i = 0; i < 4; i++) this.load[i] += parts[i] * f;
@@ -795,9 +826,11 @@ export class ToolWork {
     const sp = h0 < h1 ? m0 : m1;
     const spW = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, sp[1], -sp[0]));
     const ground = t.heightAt(spW.x, spW.z);
-    const buried = spW.y < ground + 0.03;
     // velocity of the spill point from the cutter motion
     const cutter = this.cutters[0];
+    // nothing falls out while the edge is still working in the ground: the cut holds it in
+    const inSoil = !!cutter && cutter.mode === 'collect' && (cutter.engaged > 0.002 || cutter.cutting);
+    const buried = inSoil || spW.y < ground + 0.03;
     const vel = _c.copy(cutter ? cutter.motion : _c.set(0, 0, 0)).multiplyScalar(1 / Math.max(dt, 1e-3));
     if (excess > 1e-4 && !buried) {
       const rate = excess * (1 - Math.exp(-dt / (0.2 - 0.08 * this.shake))) + Math.min(excess, 0.02 * dt);

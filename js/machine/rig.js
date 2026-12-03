@@ -145,8 +145,9 @@ export class ExcavatorRig {
     const parent = hang.parent;
     const inv = this._q || (this._q = new THREE.Quaternion());
     parent.getWorldQuaternion(inv).invert();
-    const down = this._v[4].set(0, -1, 0).applyQuaternion(inv);
-    if (st.hangSwing) down.add(st.hangSwing).normalize();
+    const down = this._v[4];
+    if (st.hangDir) down.copy(st.hangDir); else down.set(0, -1, 0);
+    down.applyQuaternion(inv).normalize();
     hang.quaternion.setFromUnitVectors(V(0, 0, -1), down);
     hang.updateMatrixWorld(true);
   }

@@ -48,6 +48,11 @@ export class SoilParticles {
     this._c = new THREE.Color();
     this.landed = 0; // volume landed this frame (for sound)
     this.dust = null;
+    this.colors = { ...TYPE_COLORS };
+  }
+
+  setColors(list) {
+    list.forEach((c, i) => { this.colors[i] = c; });
   }
 
   // emit total volume `vol` spread over `count` clods around point p with velocity v and jitter
@@ -74,7 +79,7 @@ export class SoilParticles {
       this.type[i] = type;
       this.rot[i * 2] = Math.random() * 6.3;
       this.rot[i * 2 + 1] = Math.random() * 6.3;
-      const col = TYPE_COLORS[type] || TYPE_COLORS[0];
+      const col = this.colors[type] || this.colors[0];
       const k = 0.8 + Math.random() * 0.35;
       this.mesh.instanceColor.setXYZ(i, col[0] * k, col[1] * k, col[2] * k);
     }
