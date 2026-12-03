@@ -9,6 +9,8 @@ import { Scenery } from '../world/scenery.js';
 import { Water } from '../world/water.js';
 import { Decor } from '../world/decor.js';
 import { Statics } from '../world/statics.js';
+import { Physics, loadRapier } from '../world/physics.js';
+import { Props } from '../world/props.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
@@ -88,13 +90,21 @@ export class Game {
     progress(0.8, 'Fuelling the machine…');
     await tick();
     this.statics = new Statics(this.scenery.colliders);
-    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    // loose objects simulated with Rapier
+    await loadRapier();
+    this.physics = new Physics({ terrain, statics: this.statics });
+    this.props = new Props(scene, this.physics, terrain, this.mapDef, this.seed, { scenery: this.scenery, statics: this.statics });
+    this.props.settle(o.props ? 2 : 150);
+    if (o.props) this.props.restore(o.props);
+    this.decor.addSolids(this.props.footprints());
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
     const ms = o.machineState;
     this.ex = new Excavator(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,
       x: ms ? ms.p[0] : spawn.x, z: ms ? ms.p[2] : spawn.z, yaw: spawn.yaw || 0,
     });
     if (ms) this.ex.restore(ms);
+    this.physics.setMachine(this.ex);
     this.camRig = new CameraRig(this.camera);
     if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
@@ -165,6 +175,7 @@ export class Game {
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
     this.scenery.update(dt, this.camera.position);
+    this.props.update();
     this.water.update(dt);
     this._pressDecor();
     this.decor.update(dt, this.camera.position);
@@ -191,6 +202,7 @@ export class Game {
     if (this.autopilot) this.autopilot(this.time, c);
     this.ex.setLevers(this.input.state);
     this.ex.update(dt, c);
+    this.physics.step(dt);
     this.particles.update(dt);
     this.terrain.relax(10);
     this.emit('step', dt);
@@ -220,7 +232,7 @@ export class Game {
   serialize() {
     return {
       v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
-      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(),
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(),
     };
   }
 
@@ -233,6 +245,8 @@ export class Game {
     this.scenery.dispose();
     this.water.dispose();
     this.decor.dispose();
+    this.props.dispose();
+    this.physics.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
     });

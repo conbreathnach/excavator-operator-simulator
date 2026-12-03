@@ -112,6 +112,7 @@ export class Excavator {
     this.work.onToolChanged();
     this._poseLocal();
     this._finishPose();
+    if (this.env.physics && this.env.physics.ex === this) this.env.physics.setMachine(this);
   }
 
   // ------------------------------------------------------------------ probes
@@ -331,6 +332,8 @@ export class Excavator {
     // tool work produces external forces (base frame)
     this.extForces.length = 0;
     this.work.preStep(dt);
+    // pushes from loose objects (pallets, boulders, logs...) and loads hanging on the tool
+    if (this.env.physics) this.env.physics.applyMachineForces(this);
     // ---- base physics substeps
     const nsub = dt > 0.02 ? 12 : 8, h = dt / nsub;
     for (const p of this.probes) { p.fAcc.set(0, 0, 0); p.hit = 0; p.wall = false; }

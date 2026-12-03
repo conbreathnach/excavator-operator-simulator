@@ -43,12 +43,12 @@ function wireMeshTexture(size = 128) {
   return dataTex(p, 1);
 }
 
-function rockTexture(pal, seed) {
+export function rockTexture(pal, seed) {
   const gen = pal.bedrock === 'sandstone' ? 'sandstone' : 'granite';
   try { return groundTexture2D(gen, pal, 256, seed); } catch { return steelTexture(128, seed, pal.rock || [0.5, 0.5, 0.48]); }
 }
 
-function strawTexture(size = 128) {
+export function strawTexture(size = 128) {
   const F = new NoiseField(size, 91, 24, 3);
   const rng = new RNG(92);
   const p = new Pixmap(size, size);

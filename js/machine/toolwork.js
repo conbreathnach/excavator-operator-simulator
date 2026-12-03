@@ -232,6 +232,7 @@ export class ToolWork {
     this.augerSpin = 0;
     this.vibeOn = false;
     this.magnetOn = false;
+    this.gripStop = null;
     this.capNow = 0;
     this.capacity = 0;
     this.fill = 0;
@@ -420,6 +421,13 @@ export class ToolWork {
       const cmd = (a2 - a1) * 1.4 * Math.min(1, fl * 1.2);
       q.grip = clamp(q.grip + cmd * dt, 0, 1);
       if (Math.abs(cmd) > 0.05) this._auxMoving = true;
+    }
+    // a gripped load stops the jaws / thumb closing further (the cylinders stall against it)
+    const gs = this.gripStop;
+    if (gs) {
+      if (gs.joint === 'grip' && tool.kind === 'grapple') { if (q.grip < gs.min) { q.grip = gs.min; this._auxMoving = false; } }
+      else if (gs.joint === 'thumb' && thumbHere) { if (q.thumb > gs.max) { q.thumb = gs.max; qd.thumb = Math.min(qd.thumb, 0); this._auxMoving = false; } }
+      else this.gripStop = null;
     }
     if (tool.kind === 'breaker') {
       const on = a1 > 0.3 || a2 > 0.3;

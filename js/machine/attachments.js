@@ -623,39 +623,46 @@ function buildForks(d, spec, livery) {
   const col = 0x2c2c2c;
   const mount = 0.2 * k;
   addEars(b, d, col, mount);
-  // frame: two uprights, top & bottom bars, backrest grid. Frame plane at v ~ +0.05
+  // frame: two uprights, top & bottom bars, carriage and backrest grid. Frame plane at v ~ fv;
+  // the tines stand off the +v face, so with the frame hanging straight down they point away from the cab.
   const fv = 0.04 * k;
   b.add(G.xf(G.roundBox(d.earGap + 0.08 * k, ps + 0.2 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), col);
   for (const sx of [-1, 1]) b.add(G.xf(G.roundBox(0.07 * s + 0.02, 0.09 * s + 0.02, Hf, 0.012 * s), sx * (Wf / 2 - 0.05 * s), fv, -(mount + Hf / 2)), col, { noise: 0.05 });
   b.add(G.xf(G.roundBox(Wf, 0.1 * s + 0.03, 0.09 * s + 0.03, 0.015 * s), 0, fv, -(mount + 0.06 * s)), col);
-  // fork carriage bar (tines hang on it)
-  b.add(G.xf(G.cylX(0.045 * s + 0.012, Wf + 0.04 * s, 14), 0, fv - 0.02 * s, -(mount + Hf * 0.32)), 0x3a3a3a);
+  // fork carriage bar (tines hang on it) and the bottom bar the heels bear against
+  b.add(G.xf(G.cylX(0.045 * s + 0.012, Wf + 0.04 * s, 14), 0, fv + 0.02 * s, -(mount + Hf * 0.32)), 0x3a3a3a);
   b.add(G.xf(G.roundBox(Wf, 0.08 * s + 0.02, 0.07 * s + 0.02, 0.015 * s), 0, fv, -(mount + Hf - 0.035 * s)), col);
+  // load backrest: vertical flats on the tine side
   for (let i = 1; i < 5; i++) {
     const x = -Wf / 2 + (i / 5) * Wf;
-    b.add(G.xf(G.roundBox(0.025 * s + 0.01, 0.025 * s + 0.01, Hf * 0.68, 0.006), x, fv + 0.02 * s, -(mount + Hf * 0.62)), col);
+    b.add(G.xf(G.roundBox(0.025 * s + 0.01, 0.025 * s + 0.01, Hf * 0.68, 0.006), x, fv + 0.045 * s + 0.01, -(mount + Hf * 0.62)), col);
   }
-  // tines (L shape): vertical shank on the -v face, blade along -v at the bottom
-  const tineX = [-(Wf * 0.33), Wf * 0.33];
+  // tines (L shape): vertical shank on the +v face, blade along +v at the bottom
+  // set to suit standard 1200 x 1000 four-way pallets (and lifting pipes, blocks and bags)
+  const tx = Math.min(Wf * 0.33, 0.24);
+  const tineX = [-tx, tx];
   const tines = [];
+  const v1 = fv + 0.06 * s + 0.01;
   for (const x of tineX) {
     const shankTop = mount + Hf * 0.26, bottom = mount + Hf + 0.02 * s;
-    const prof = [[shankTop, fv - 0.04 * s], [bottom, fv - 0.04 * s], [bottom, fv - 0.04 * s - Lt], [bottom - tt * 0.35, fv - 0.04 * s - Lt], [bottom - tt, fv - 0.04 * s - Lt * 0.85], [bottom - tt, fv - 0.04 * s - tt], [shankTop, fv - 0.04 * s - tt]];
-    const sh = G.filletShape(prof, [0.01, tt * 1.2, 0.004, 0.006, 0.02, tt * 0.8, 0.01]);
+    const prof = [[shankTop, v1], [shankTop, v1 + tt], [bottom - tt, v1 + tt], [bottom - tt, v1 + Lt * 0.85], [bottom - tt * 0.35, v1 + Lt], [bottom, v1 + Lt], [bottom, v1]];
+    const sh = G.filletShape(prof, [0.01, 0.01, tt * 0.8, 0.02, 0.006, 0.004, tt * 1.2]);
     b.add(G.xf(G.extrudeSide(sh, tw, 0.006 * s), x, 0, 0), 0x3f3e3c, { noise: 0.08 });
     // hook over the carriage bar
-    b.add(G.xf(G.roundBox(tw * 1.02, tt * 1.4, 0.1 * s, 0.01 * s), x, fv - 0.01 * s, -(mount + Hf * 0.3)), 0x3a3a3a);
-    tines.push({ x, top: bottom - tt, v0: fv - 0.04 * s - Lt, v1: fv - 0.04 * s });
+    b.add(G.xf(G.roundBox(tw * 1.02, tt * 1.4, 0.1 * s, 0.01 * s), x, fv + 0.03 * s, -(mount + Hf * 0.3)), 0x3a3a3a);
+    // locking pin on the hook
+    b.add(G.xf(G.cylX(0.012 * s + 0.004, tw * 1.25, 8), x, fv + 0.05 * s, -(mount + Hf * 0.27)), 0x8a8a86);
+    tines.push({ x, top: bottom - tt, v0: v1 + Lt, v1 });
   }
   grp.add(mesh(b.build(), M.paint));
   const colliders = tines.map((t) => ({ obj: grp, type: 'box', center: [t.x, (t.v0 + t.v1) / 2, -(t.top + tt / 2)], half: [tw / 2, Lt / 2, tt / 2] }));
   colliders.push({ obj: grp, type: 'box', center: [0, fv, -(mount + Hf / 2)], half: [Wf / 2, 0.06 * s, Hf / 2] });
   const probes = [];
-  for (const t of tines) for (const f of [0.05, 0.5, 0.95]) probes.push({ obj: grp, p: V(t.x, t.v0 + (t.v1 - t.v0) * f, -(t.top + tt)), r: 0.02 });
-  probes.push({ obj: grp, p: V(0, fv, -(mount + Hf)), r: 0.06 });
+  for (const t of tines) for (const f of [0.05, 0.5, 0.95]) probes.push({ obj: grp, p: V(t.x, t.v0 + (t.v1 - t.v0) * f, -(t.top + tt) + 0.02), r: 0.02 });
+  probes.push({ obj: grp, p: V(0, fv, -(mount + Hf) + 0.06), r: 0.06 });
   return {
     group: grp, kind: 'forks', width: Wf, R: mount + Hf, colliders, probes,
-    meta: { tip: [mount + Hf, fv - Lt], tines, tineLen: Lt, tineT: tt, frameH: Hf, mount },
+    meta: { tip: [mount + Hf, v1 + Lt], tines, tineLen: Lt, tineT: tt, frameH: Hf, mount },
     mass: 420 * s ** 2 + 60,
   };
 }
@@ -711,7 +718,7 @@ function buildGrapple(d, spec, livery) {
   return {
     group: grp, kind: 'grapple', width: headW * 1.4, R: mount + 0.12 * k + 0.07 * s + headH * 0.8 + jawL, rot, jawA, jawB,
     colliders: [{ obj: rot, type: 'box', center: [0, 0, -(0.07 * s + headH / 2)], half: [headW / 2, headD / 2, headH / 2] }, ...jawCol(jawA, 1), ...jawCol(jawB, -1)],
-    probes: [{ obj: jawA, p: V(0, -0.05 * s, -jawL), r: 0.04 }, { obj: jawB, p: V(0, 0.05 * s, -jawL), r: 0.04 }],
+    probes: [{ obj: jawA, p: V(0, -0.05 * s, -jawL + 0.04), r: 0.04 }, { obj: jawB, p: V(0, 0.05 * s, -jawL + 0.04), r: 0.04 }],
     meta: { jawL, open: 0 },
     mass: 1100 * s ** 3 + 40,
     // open: 0 closed .. 1 fully open; rotation about the tool axis
@@ -789,7 +796,7 @@ function buildAuger(d, spec, livery, diam) {
   return {
     group: grp, kind: 'auger', width: diam, R: mount + 0.22 * k + 0.15 * k + dl + fl, hang, spin,
     colliders: [{ obj: spin, type: 'capsule', a: [0, 0, -0.1 * s], b: [0, 0, -fl], r: diam / 2 }, { obj: hang, type: 'box', center: [0, 0, -(0.15 * k + dl / 2)], half: [0.16 * s, 0.16 * s, dl / 2] }],
-    probes: [{ obj: spin, p: tipLocal.clone(), r: diam / 2 }],
+    probes: [{ obj: spin, p: V(0, 0, tipLocal.z + diam / 2), r: diam / 2 }],
     meta: { flight: fl, diam, tipLocal },
     mass: 380 * s ** 2 + 90 * diam,
     hangs: true,
@@ -881,7 +888,7 @@ function buildCompactor(d, spec, livery) {
   return {
     group: grp, kind: 'compactor', width: pw, R: mount + 0.12 * k + 0.05 * s + H, vib,
     colliders: [{ obj: vib, type: 'box', center: [0, 0, -H / 2], half: [pw / 2, pl / 2, H / 2] }],
-    probes: [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([a, c]) => ({ obj: vib, p: V(a * pw * 0.45, c * pl * 0.45, -H), r: 0.02 })),
+    probes: [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([a, c]) => ({ obj: vib, p: V(a * pw * 0.45, c * pl * 0.45, -H + 0.02), r: 0.02 })),
     meta: { plateW: pw, plateL: pl, plateU: mount + 0.12 * k + 0.05 * s + H },
     mass: 600 * s ** 2 + 50,
   };
@@ -935,7 +942,7 @@ function buildMagnet(d, spec, livery) {
   return {
     group: grp, kind: 'magnet', width: D, R: mount + 0.16 * k + chain + Hm, hang, lamp,
     colliders: [{ obj: hang, type: 'cylinder', center: [0, 0, -(chain + Hm / 2)], r: D / 2, h: Hm }],
-    probes: [{ obj: hang, p: V(0, 0, -(chain + Hm)), r: D * 0.4 }],
+    probes: [{ obj: hang, p: V(0, 0, -(chain + Hm) + D * 0.4), r: D * 0.4 }],
     meta: { faceLocal: V(0, 0, -(chain + Hm)), D },
     mass: 900 * s ** 2 + 60,
     hangs: true,

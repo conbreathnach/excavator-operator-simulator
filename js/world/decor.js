@@ -737,6 +737,14 @@ export class Decor {
     this.stats.ms = performance.now() - t0;
   }
 
+  // more footprints to keep clear (things placed after the decor was set up, e.g. props at rest)
+  addSolids(list) {
+    for (const b of list) this.solids.push(b);
+    this.cache.clear();
+    this._needs = true;
+    this._acc = 1;
+  }
+
   update(dt, cam) {
     this.U.time.value += dt;
     if (this.dirty.size) {

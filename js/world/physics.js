@@ -1,0 +1,581 @@
+// Rigid-body physics for the loose things on site (pallets, pipes, logs, boulders, cones, drums...)
+// using Rapier. The ground under each object is a heightfield chunk rebuilt when it is dug;
+// buildings, trunks and boulders are fixed shapes; the machine's parts are kinematic bodies that
+// follow the simulated excavator, and the contact forces on them go back into its base and
+// hydraulics. Grapples and thumbs lock what they squeeze; things float in water if they are light.
+import * as THREE from 'three';
+import * as RAPIER from 'rapier';
+
+const G_PROP = 0x0001, G_MACHINE = 0x0002, G_WORLD = 0x0004;
+const groups = (member, filter) => ((member & 0xffff) << 16) | (filter & 0xffff);
+const GROUPS_PROP = groups(G_PROP, G_PROP | G_MACHINE | G_WORLD);
+const GROUPS_HELD = groups(G_PROP, G_PROP | G_WORLD);
+const GROUPS_MACHINE = groups(G_MACHINE, G_PROP);
+const GROUPS_WORLD = groups(G_WORLD, G_PROP);
+const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
+
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
+const _qi = new THREE.Quaternion();
+
+let rapierReady = null;
+export function loadRapier() {
+  if (!rapierReady) rapierReady = RAPIER.init().then(() => RAPIER);
+  return rapierReady;
+}
+
+export class Physics {
+  constructor(env) {
+    this.env = env;
+    this.t = env.terrain;
+    const world = (this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }));
+    world.timestep = 1 / 60;
+    world.integrationParameters.numSolverIterations = 6;
+    this.events = new RAPIER.EventQueue(true);
+    this.chunks = new Map(); // terrain chunk key -> { collider, t }
+    this.dirty = this.t.subscribe();
+    this.props = [];
+    this.byCollider = new Map(); // collider handle -> prop or machine part
+    this.parts = [];
+    this.machineForces = [];
+    this.holds = [];
+    this.time = 0;
+    this._chunkTimer = 0;
+    this._dirtyTimer = 0;
+    this.stats = { bodies: 0, awake: 0, chunks: 0, ms: 0 };
+    if (env.statics) this._addStatics(env.statics);
+  }
+
+  // ------------------------------------------------------------------ fixed world
+  _addStatics(st) {
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    for (const c of st.items) {
+      let d;
+      if (c.box) {
+        d = RAPIER.ColliderDesc.cuboid(c.hx, c.hy, c.hz).setTranslation(c.x, c.y, c.z);
+        _q.setFromAxisAngle(_v.set(0, 1, 0), Math.atan2(c.s, c.c));
+        d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      } else d = RAPIER.ColliderDesc.cylinder(c.h / 2, c.r).setTranslation(c.x, c.y + c.h / 2, c.z);
+      d.setCollisionGroups(GROUPS_WORLD).setFriction(0.6);
+      this.world.createCollider(d, body);
+    }
+  }
+
+  _chunkCollider(key) {
+    const t = this.t, n = t.chunksPerSide, c = t.chunk, W = t.N + 1;
+    const ci = key % n, cj = (key / n) | 0, i0 = ci * c, j0 = cj * c;
+    const heights = new Float32Array((c + 1) * (c + 1));
+    for (let ix = 0; ix <= c; ix++) for (let iz = 0; iz <= c; iz++) heights[iz + ix * (c + 1)] = t.h[(j0 + iz) * W + i0 + ix];
+    const size = c * t.cell;
+    const d = RAPIER.ColliderDesc.heightfield(c, c, heights, { x: size, y: 1, z: size }, RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES)
+      .setTranslation(t.wx(i0) + size / 2, 0, t.wz(j0) + size / 2)
+      .setCollisionGroups(GROUPS_WORLD).setFriction(0.8);
+    return this.world.createCollider(d);
+  }
+
+  _ensureChunk(key) {
+    let ch = this.chunks.get(key);
+    if (!ch) { ch = { collider: this._chunkCollider(key), t: this.time }; this.chunks.set(key, ch); }
+    ch.t = this.time;
+    return ch;
+  }
+
+  _chunkKeysAround(x, z, r, out) {
+    const t = this.t, n = t.chunksPerSide, c = t.chunk;
+    const ci0 = Math.max(0, Math.floor(t.gx(x - r) / c)), ci1 = Math.min(n - 1, Math.floor(t.gx(x + r) / c));
+    const cj0 = Math.max(0, Math.floor(t.gz(z - r) / c)), cj1 = Math.min(n - 1, Math.floor(t.gz(z + r) / c));
+    for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) out.add(cj * n + ci);
+  }
+
+  _updateChunks(dt) {
+    // rebuild dug chunks (throttled) and wake whatever rests on them
+    this._dirtyTimer += dt;
+    if (this.dirty.size && this._dirtyTimer > 0.15) {
+      this._dirtyTimer = 0;
+      for (const key of this.dirty) {
+        const ch = this.chunks.get(key);
+        if (!ch) continue;
+        this.world.removeCollider(ch.collider, false);
+        ch.collider = this._chunkCollider(key);
+        this._wakeIn(key);
+      }
+      this.dirty.clear();
+    }
+    // keep ground under every object, drop chunks nothing has used for a while
+    this._chunkTimer += dt;
+    if (this._chunkTimer < 0.25) return;
+    this._chunkTimer = 0;
+    const need = this._need || (this._need = new Set());
+    need.clear();
+    for (const pr of this.props) {
+      const p = pr.body.translation();
+      this._chunkKeysAround(p.x, p.z, pr.radius + 1.5, need);
+    }
+    for (const key of need) this._ensureChunk(key);
+    for (const [key, ch] of this.chunks) {
+      if (!need.has(key) && this.time - ch.t > 5) { this.world.removeCollider(ch.collider, false); this.chunks.delete(key); }
+    }
+    this.stats.chunks = this.chunks.size;
+  }
+
+  // Every step, for moving props only: ground must exist under them (a dropped or flung prop can outrun
+  // the 0.25 s refresh) and anything that still tunnelled below the surface is put back on top.
+  _guardProps() {
+    const t = this.t, n = t.chunksPerSide, c = t.chunk, half = (t.N / 2) * t.cell - 1;
+    const keys = this._gKeys || (this._gKeys = new Set());
+    for (const pr of this.props) {
+      const b = pr.body;
+      if (b.isSleeping()) continue;
+      const p = b.translation();
+      const ci = Math.floor(t.gx(p.x) / c), cj = Math.floor(t.gz(p.z) / c);
+      if (ci >= 0 && cj >= 0 && ci < n && cj < n && !this.chunks.has(cj * n + ci)) {
+        keys.clear();
+        this._chunkKeysAround(p.x, p.z, pr.radius + 1.5, keys);
+        for (const k of keys) this._ensureChunk(k);
+      }
+      if (pr.held) continue;
+      const x = Math.max(-half, Math.min(half, p.x)), z = Math.max(-half, Math.min(half, p.z));
+      const gy = t.heightAt(x, z);
+      if (p.y < gy - Math.max(0.6, pr.radius * 0.8) || x !== p.x || z !== p.z) {
+        b.setTranslation({ x, y: gy + 0.3 + (pr.def.bbox ? -pr.def.bbox.min.y : pr.radius * 0.5), z }, true);
+        b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+    }
+  }
+
+  _wakeIn(key) {
+    const t = this.t, n = t.chunksPerSide, c = t.chunk * t.cell;
+    const x0 = t.wx((key % n) * t.chunk), z0 = t.wz(((key / n) | 0) * t.chunk);
+    for (const pr of this.props) {
+      const p = pr.body.translation();
+      if (p.x > x0 - 2 && p.x < x0 + c + 2 && p.z > z0 - 2 && p.z < z0 + c + 2) pr.body.wakeUp();
+    }
+  }
+
+  // ------------------------------------------------------------------ props
+  // def: { mass, shapes: [{ type: 'box', half, pos?, rot? } | { type: 'cyl', r, hh, pos?, rot? } |
+  //        { type: 'ball', r, pos? } | { type: 'hull', points: Float32Array } | { type: 'cone', r, hh, pos?, rot? }],
+  //        friction?, restitution?, volume? (m3, for buoyancy), linDamp?, angDamp? }
+  addProp(def, x, y, z, quat, user) {
+    const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, z).setCanSleep(true)
+      .setLinearDamping(def.linDamp ?? 0.05).setAngularDamping(def.angDamp ?? 0.15);
+    if (quat) bd.setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w });
+    const body = this.world.createRigidBody(bd);
+    // distribute the mass by shape volume
+    const vols = def.shapes.map(shapeVolume);
+    const vTot = vols.reduce((a, b) => a + b, 0) || 1;
+    const prop = { def, body, colliders: [], user, radius: def.radius || 1, mass: def.mass, volume: def.volume ?? vTot, held: false, wet: 0 };
+    def.shapes.forEach((sh, i) => {
+      const d = shapeDesc(sh);
+      if (!d) return;
+      d.setDensity(def.mass / vTot).setFriction(def.friction ?? 0.6).setRestitution(def.restitution ?? 0.05).setCollisionGroups(GROUPS_PROP);
+      const col = this.world.createCollider(d, body);
+      prop.colliders.push(col);
+      this.byCollider.set(col.handle, { prop });
+    });
+    this.props.push(prop);
+    const keys = new Set();
+    this._chunkKeysAround(x, z, prop.radius + 1.5, keys);
+    for (const k of keys) this._ensureChunk(k);
+    return prop;
+  }
+
+  removeProp(prop) {
+    for (const h of this.holds.slice()) if (h.prop === prop) this.release(h);
+    for (const c of prop.colliders) this.byCollider.delete(c.handle);
+    this.world.removeRigidBody(prop.body);
+    this.props.splice(this.props.indexOf(prop), 1);
+  }
+
+  // ------------------------------------------------------------------ machine
+  setMachine(ex) {
+    this.releaseAll();
+    for (const part of this.parts) {
+      for (const c of part.colliders) this.byCollider.delete(c.handle);
+      this.world.removeRigidBody(part.body);
+    }
+    this.parts = [];
+    this.ex = ex;
+    const m = ex.rig.model, s = ex.spec.s, arm = ex.arm;
+    const boxes = ex._houseBox || (ex._houseBox = ex._computeBoxes());
+    const byObj = new Map();
+    const part = (obj, chain, role) => {
+      let p = byObj.get(obj);
+      if (!p) {
+        obj.updateMatrixWorld(true);
+        obj.matrixWorld.decompose(_p, _q, _s);
+        const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(_p.x, _p.y, _p.z).setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }));
+        p = { obj, body, chain, role, colliders: [], last: _p.clone(), fRaw: new THREE.Vector3(), pRaw: new THREE.Vector3(), wRaw: 0, fs: new THREE.Vector3(), ps: new THREE.Vector3(), fMax: 0 };
+        byObj.set(obj, p);
+        this.parts.push(p);
+      }
+      return p;
+    };
+    const attach = (p, desc) => {
+      if (!desc) return;
+      desc.setCollisionGroups(GROUPS_MACHINE).setFriction(0.7).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(0);
+      const col = this.world.createCollider(desc, p.body);
+      p.colliders.push(col);
+      this.byCollider.set(col.handle, { part: p });
+    };
+    const boxDesc = (b) => RAPIER.ColliderDesc.cuboid((b[1] - b[0]) / 2, (b[3] - b[2]) / 2, (b[5] - b[4]) / 2).setTranslation((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2);
+    // undercarriage (base frame) and house
+    const base = part(ex.root, [], 'base');
+    for (const b of boxes.under) attach(base, boxDesc(b));
+    const house = part(m.house.group, ['swing'], 'house');
+    for (const b of boxes.house) attach(house, boxDesc(b));
+    // boom: two convex hulls along its banana profile
+    const bt = m.boom.bot, tp = m.boom.top, N = bt.length - 1, hw = arm.boomW / 2;
+    const boom = part(m.boom.group, ['swing', 'boom'], 'boom');
+    for (const [a, b] of [[0, Math.round(N / 2)], [Math.round(N / 2), N]]) {
+      const pts = [];
+      for (let i = a; i <= b; i++) for (const P of [tp[i], bt[i]]) for (const x of [-hw, hw]) pts.push(x, P[1], -P[0]);
+      attach(boom, RAPIER.ColliderDesc.convexHull(new Float32Array(pts)));
+    }
+    // stick
+    const stick = part(m.stick.group, ['swing', 'boom', 'stick'], 'stick');
+    const sw = arm.stickW / 2, hR = arm.stickH.root / 2, hT = arm.stickH.tip / 2;
+    const spts = [];
+    for (const x of [-sw, sw]) spts.push(x, hR, 0, x, -hR, 0, x, hT, -arm.Ls, x, -hT, -arm.Ls, x, arm.E.y, -arm.E.x);
+    attach(stick, RAPIER.ColliderDesc.convexHull(new Float32Array(spts)));
+    // dozer blade
+    if (m.blade) {
+      const B = m.blade, bl = part(B.pivot, ['blade'], 'blade');
+      attach(bl, RAPIER.ColliderDesc.cuboid(B.width / 2, B.height / 2, 0.08 * s).setTranslation(0, -B.yPivot + B.height / 2, -B.reach + 0.08 * s));
+    }
+    // attachments: coupler, tiltrotator, tool, thumb
+    const tchain = ex.rig.loadout.tilt ? [...CHAIN, 'tilt'] : CHAIN;
+    for (const ap of ex.rig.attachmentParts()) {
+      const isThumb = ap === ex.rig.thumb;
+      for (const c of ap.colliders || []) {
+        const p = part(c.obj, isThumb ? ['swing', 'boom', 'stick', 'thumb'] : tchain, isThumb ? 'thumb' : ap === ex.rig.tool ? 'tool' : 'coupler');
+        attach(p, attachmentDesc(c));
+      }
+    }
+    // grapple jaws are their own parts; remember them for gripping
+    const tool = ex.rig.tool;
+    this.jaws = tool.kind === 'grapple' ? [byObj.get(tool.jawA), byObj.get(tool.jawB)].filter(Boolean) : null;
+    // the most a prop can push on each part: the arm is limited by the hydraulics, the base by its weight
+    const W = ex.mass * 9.81, digF = (ex.spec.maxDigForce || 100) * 1000;
+    for (const p of this.parts) p.fMax = p.role === 'base' || p.role === 'blade' ? W * 0.8 : p.role === 'house' ? W * 0.5 : digF * 1.2;
+    this.toolParts = this.parts.filter((p) => p.role === 'tool');
+    this.thumbParts = this.parts.filter((p) => p.role === 'thumb');
+  }
+
+  _syncMachine() {
+    for (const p of this.parts) {
+      p.obj.matrixWorld.decompose(_p, _q, _s);
+      const jump = _p.distanceToSquared(p.last) > 1;
+      if (jump) {
+        p.body.setTranslation({ x: _p.x, y: _p.y, z: _p.z }, true);
+        p.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
+      }
+      p.body.setNextKinematicTranslation({ x: _p.x, y: _p.y, z: _p.z });
+      p.body.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      p.last.copy(_p);
+    }
+  }
+
+  // forces of the last step on the machine, as external forces in its base frame
+  applyMachineForces(ex) {
+    if (!this.machineForces.length) return;
+    _qi.copy(ex.R).invert();
+    for (const f of this.machineForces) {
+      ex.extForces.push({ pb: _v.copy(f.p).sub(ex.p).applyQuaternion(_qi).clone(), f: _w.copy(f.f).applyQuaternion(_qi).clone(), chain: f.chain });
+    }
+  }
+
+  // ------------------------------------------------------------------ gripping
+  get held() { return this.holds[0] || null; }
+
+  grab(prop, part, kind, at = 0) {
+    const b = prop.body, kb = part.body;
+    const pt = b.translation(), pr = b.rotation(), kt = kb.translation(), kr = kb.rotation();
+    // the prop's pose in the part's frame, kept by a fixed joint
+    _qi.set(kr.x, kr.y, kr.z, kr.w).invert();
+    const lp = _v.set(pt.x - kt.x, pt.y - kt.y, pt.z - kt.z).applyQuaternion(_qi);
+    const lq = _q.set(pr.x, pr.y, pr.z, pr.w).premultiply(_qi);
+    const jd = RAPIER.JointData.fixed({ x: lp.x, y: lp.y, z: lp.z }, { x: lq.x, y: lq.y, z: lq.z, w: lq.w }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 });
+    const joint = this.world.createImpulseJoint(jd, kb, b, true);
+    for (const c of prop.colliders) c.setCollisionGroups(GROUPS_HELD);
+    prop.held = true;
+    const h = { prop, part, joint, kind, at };
+    this.holds.push(h);
+    return h;
+  }
+
+  release(h) {
+    const i = this.holds.indexOf(h);
+    if (i < 0) return;
+    this.holds.splice(i, 1);
+    this.world.removeImpulseJoint(h.joint, true);
+    for (const c of h.prop.colliders) c.setCollisionGroups(GROUPS_PROP);
+    h.prop.held = false;
+    h.prop.body.wakeUp();
+  }
+
+  releaseAll() {
+    for (const h of this.holds.slice()) this.release(h);
+    if (this.ex) this.ex.work.gripStop = null;
+  }
+
+  // Grapple: both jaws squeezing the same thing while closing. Bucket + thumb likewise.
+  // The jaws then stop where they are (the hydraulics stall against the load) until opened.
+  _gripLogic(contacts) {
+    const ex = this.ex;
+    if (!ex) return;
+    const tool = ex.rig.tool, q = ex.q, work = ex.work;
+    for (const h of this.holds.slice()) {
+      if (h.kind === 'magnet') continue;
+      const open = h.kind === 'grip' ? q.grip > h.at + 0.05 : q.thumb < h.at - 0.1;
+      if (open) { this.release(h); work.gripStop = null; }
+    }
+    if (!this.holds.some((h) => h.kind !== 'magnet')) {
+      if (tool.kind === 'grapple' && this.jaws && this.jaws.length === 2 && (this._gripPrev ?? q.grip) >= q.grip - 1e-6) {
+        for (const [prop, set] of contacts) if (set.has(this.jaws[0]) && set.has(this.jaws[1]) && !prop.held) {
+          const head = this.parts.find((p) => p.obj === tool.rot) || this.jaws[0];
+          this.grab(prop, head, 'grip', q.grip);
+          work.gripStop = { joint: 'grip', min: q.grip };
+          break;
+        }
+      } else if (ex.rig.thumb && this.thumbParts.length && this.toolParts.length && (this._thumbPrev ?? q.thumb) <= q.thumb + 1e-6) {
+        for (const [prop, set] of contacts) {
+          if (prop.held) continue;
+          if (this.thumbParts.some((p) => set.has(p)) && this.toolParts.some((p) => set.has(p))) {
+            this.grab(prop, this.toolParts[0], 'thumb', q.thumb);
+            work.gripStop = { joint: 'thumb', max: q.thumb };
+            break;
+          }
+        }
+      }
+    }
+    this._gripPrev = q.grip;
+    this._thumbPrev = q.thumb;
+  }
+
+  // Coulomb-like rolling resistance for round props resting on the terrain (Rapier has no rolling
+  // friction, so a log dropped on a gentle slope would otherwise roll away for ever).
+  _rolling(dt) {
+    const t = this.t;
+    for (const pr of this.props) {
+      const rl = pr.def.roll;
+      if (!rl || pr.held) continue;
+      const b = pr.body;
+      if (b.isSleeping()) continue;
+      const p = b.translation();
+      const g = t.heightAt(p.x, p.z);
+      if (p.y - rl.r > g + 0.07) continue;
+      const r = b.rotation();
+      _q.set(r.x, r.y, r.z, r.w);
+      const ax = rl.axis === 'y' ? _v.set(0, 1, 0) : _v.set(1, 0, 0);
+      ax.applyQuaternion(_q);
+      if (Math.abs(ax.y) > 0.6) continue; // standing on its end: ordinary friction handles it
+      const dv = rl.crr * 9.81 * dt;
+      const v = b.linvel(), w = b.angvel();
+      const sp = Math.hypot(v.x, v.z);
+      if (sp > 1e-5) {
+        const k = Math.max(0, sp - dv) / sp;
+        b.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, false);
+      }
+      const wm = Math.hypot(w.x, w.y, w.z);
+      if (wm > 1e-5) {
+        const k = Math.max(0, wm - dv / rl.r) / wm;
+        b.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, false);
+      }
+    }
+  }
+
+  // Lifting magnet: pulls steel things up to the plate and holds them while it is on.
+  _magnet(contacts) {
+    const ex = this.ex;
+    if (!ex) return;
+    const tool = ex.rig.tool, on = tool.kind === 'magnet' && ex.work.magnetOn;
+    if (!on) {
+      for (const h of this.holds.slice()) if (h.kind === 'magnet') this.release(h);
+      return;
+    }
+    const part = this.toolParts.find((p) => p.obj === tool.hang) || this.toolParts[0];
+    if (!part) return;
+    const s = ex.spec.s, D = tool.width, cap = 2600 * s * s * s + 300; // kg it can hold
+    let load = 0;
+    for (const h of this.holds) if (h.kind === 'magnet') load += h.prop.mass;
+    // the face of the magnet (bottom of the disc)
+    const c0 = tool.colliders[0];
+    const face = _w.set(0, 0, c0.center[2] - c0.h / 2).applyMatrix4(tool.hang.matrixWorld);
+    const axis = _v.set(0, 0, -1).transformDirection(tool.hang.matrixWorld);
+    for (const pr of this.props) {
+      if (!pr.def.steel || pr.held) continue;
+      const p = pr.body.translation();
+      const dx = p.x - face.x, dy = p.y - face.y, dz = p.z - face.z;
+      const along = dx * axis.x + dy * axis.y + dz * axis.z;
+      if (along < -0.3 || along > 1.2 + pr.radius * 0.3) continue;
+      const lat2 = dx * dx + dy * dy + dz * dz - along * along;
+      if (lat2 > (D * 0.5 + pr.radius * 0.6) ** 2) continue;
+      const set = contacts.get(pr);
+      if (set && set.has(part) && load + pr.mass <= cap) {
+        this.grab(pr, part, 'magnet');
+        load += pr.mass;
+        continue;
+      }
+      // attraction falls off with the gap; strong enough to lift what it can hold
+      const gap = Math.max(0.05, along);
+      const f = Math.min(pr.mass * 9.81 * 1.6, (cap * 9.81 * 0.5) / (1 + (gap / 0.25) ** 2));
+      pr.body.wakeUp();
+      pr.body.addForce({ x: -dx / (gap + 0.3) * f * 0.3 - axis.x * f, y: -axis.y * f, z: -dz / (gap + 0.3) * f * 0.3 - axis.z * f }, true);
+      this._magForce.push(pr);
+    }
+  }
+
+  // ------------------------------------------------------------------ step
+  step(dt) {
+    const t0 = performance.now();
+    this.time += dt;
+    this._updateChunks(dt);
+    this._guardProps();
+    if (this.ex) this._syncMachine();
+    // user forces are reset every step (magnet pull, buoyancy)
+    const mf0 = this._magForce || (this._magForce = []);
+    for (const pr of mf0) pr.body.resetForces(false);
+    for (const pr of this._wetSet || []) pr.body.resetForces(false);
+    mf0.length = 0;
+    this._wetSet = [];
+    // buoyancy and drag in water
+    const wl = this.t.waterLevel;
+    if (wl > -50) {
+      for (const pr of this.props) {
+        const b = pr.body;
+        if (b.isSleeping()) continue;
+        const p = b.translation(), r = Math.min(pr.radius * 0.6, 0.8);
+        const sub = Math.min(1, Math.max(0, (wl - (p.y - r)) / (2 * r)));
+        pr.wet = sub;
+        if (sub <= 0) continue;
+        this._wetSet.push(pr);
+        const lift = 1000 * 9.81 * pr.volume * sub;
+        b.addForce({ x: 0, y: lift, z: 0 }, true);
+        const v = b.linvel(), w = b.angvel(), k = pr.mass * 1.2 * sub;
+        b.addForce({ x: -v.x * k, y: -v.y * k, z: -v.z * k }, true);
+        b.addTorque({ x: -w.x * k * 0.3, y: -w.y * k * 0.3, z: -w.z * k * 0.3 }, true);
+      }
+    }
+    // rolling resistance on soil: logs, pipes, bales and tyres sink in a little and stop rolling
+    this._rolling(dt);
+    // the magnet pulls (and picks up what touched it last step) before the world moves
+    this._magnet(this._contacts || new Map());
+    this.world.step(this.events);
+    // contact forces on the machine
+    const mf = this.machineForces;
+    mf.length = 0;
+    const contacts = this._contacts || (this._contacts = new Map());
+    contacts.clear();
+    for (const pt of this.parts) { pt.fRaw.set(0, 0, 0); pt.pRaw.set(0, 0, 0); pt.wRaw = 0; }
+    this.events.drainContactForceEvents((e) => {
+      const h1 = e.collider1(), h2 = e.collider2();
+      const a = this.byCollider.get(h1), b = this.byCollider.get(h2);
+      if (!a || !b) return;
+      const mp = a.part || b.part, prop = a.prop || b.prop;
+      if (!mp || !prop) return;
+      const tf = e.totalForce();
+      // totalForce acts on collider2 (pushed away from collider1): flip it to get the push on the part
+      const sg = a.part ? -1 : 1;
+      _v.set(tf.x * sg, tf.y * sg, tf.z * sg);
+      const fl = _v.length();
+      // where: middle of the contact points
+      let n = 0;
+      _w.set(0, 0, 0);
+      this.world.contactPair(this.world.getCollider(h1), this.world.getCollider(h2), (man) => {
+        for (let i = 0; i < man.numSolverContacts(); i++) { const sp = man.solverContactPoint(i); _w.x += sp.x; _w.y += sp.y; _w.z += sp.z; n++; }
+      });
+      if (n) _w.multiplyScalar(1 / n); else { const tr = mp.body.translation(); _w.set(tr.x, tr.y, tr.z); }
+      mp.fRaw.add(_v);
+      mp.pRaw.addScaledVector(_w, fl + 1e-3);
+      mp.wRaw += fl + 1e-3;
+      let set = contacts.get(prop);
+      if (!set) contacts.set(prop, (set = new Set()));
+      set.add(mp);
+      if (fl > 2000 && this.ex && prop.def.knock) this.ex.work.bump(Math.min(0.6, fl / (this.ex.mass * 9.81)));
+    });
+    // per part: cap at what the hydraulics / weight can resist and smooth out solver spikes (a prop
+    // squeezed between kinematic parts and the ground reports huge, flickering forces)
+    const kS = 1 - Math.exp(-dt / 0.06);
+    for (const pt of this.parts) {
+      const fl = pt.fRaw.length();
+      if (fl > pt.fMax) pt.fRaw.multiplyScalar(pt.fMax / fl);
+      if (pt.wRaw > 0) {
+        pt.pRaw.multiplyScalar(1 / pt.wRaw);
+        if (pt.fs.lengthSq() < 1) pt.ps.copy(pt.pRaw); else pt.ps.lerp(pt.pRaw, 0.5);
+      }
+      pt.fs.lerp(pt.fRaw, kS);
+      if (pt.fs.lengthSq() > 25) mf.push({ p: pt.ps.clone(), f: pt.fs.clone(), chain: pt.chain });
+      else pt.fs.set(0, 0, 0);
+    }
+    // held loads hang on the tool through their joints
+    for (const h of this.holds) {
+      const p = h.prop.body.translation();
+      mf.push({ p: new THREE.Vector3(p.x, p.y, p.z), f: new THREE.Vector3(0, -h.prop.mass * 9.81, 0), chain: h.part.chain });
+    }
+    this._gripLogic(contacts);
+    // stats
+    let awake = 0;
+    for (const pr of this.props) if (!pr.body.isSleeping()) awake++;
+    this.stats.bodies = this.props.length;
+    this.stats.awake = awake;
+    this.stats.ms = this.stats.ms * 0.9 + (performance.now() - t0) * 0.1;
+  }
+
+  dispose() {
+    this.t.unsubscribe(this.dirty);
+    this.world.free();
+    this.events.free();
+  }
+}
+
+// ------------------------------------------------------------------ shape helpers
+function shapeVolume(sh) {
+  switch (sh.type) {
+    case 'box': return 8 * sh.half[0] * sh.half[1] * sh.half[2];
+    case 'cyl': return Math.PI * sh.r * sh.r * 2 * sh.hh;
+    case 'cone': return (Math.PI * sh.r * sh.r * 2 * sh.hh) / 3;
+    case 'ball': return (4 / 3) * Math.PI * sh.r ** 3;
+    case 'hull': return sh.volume || 0.1;
+    default: return 0.01;
+  }
+}
+
+function shapeDesc(sh) {
+  let d;
+  if (sh.type === 'box') d = RAPIER.ColliderDesc.cuboid(sh.half[0], sh.half[1], sh.half[2]);
+  else if (sh.type === 'cyl') d = RAPIER.ColliderDesc.cylinder(sh.hh, sh.r);
+  else if (sh.type === 'cone') d = RAPIER.ColliderDesc.cone(sh.hh, sh.r);
+  else if (sh.type === 'ball') d = RAPIER.ColliderDesc.ball(sh.r);
+  else if (sh.type === 'hull') d = RAPIER.ColliderDesc.convexHull(sh.points);
+  if (!d) return null;
+  if (sh.pos) d.setTranslation(sh.pos[0], sh.pos[1], sh.pos[2]);
+  if (sh.rot) {
+    _q.setFromEuler(new THREE.Euler(sh.rot[0], sh.rot[1], sh.rot[2]));
+    d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+  }
+  return d;
+}
+
+function attachmentDesc(c) {
+  let d = null;
+  if (c.type === 'box') {
+    d = RAPIER.ColliderDesc.cuboid(c.half[0], c.half[1], c.half[2]).setTranslation(c.center[0], c.center[1], c.center[2]);
+    if (c.rotX) { _q.setFromAxisAngle(_v.set(1, 0, 0), c.rotX); d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }); }
+  } else if (c.type === 'hull') {
+    const pts = new Float32Array(c.points.length * 3);
+    c.points.forEach((p, i) => { pts[i * 3] = p[0]; pts[i * 3 + 1] = p[1]; pts[i * 3 + 2] = p[2]; });
+    d = RAPIER.ColliderDesc.convexHull(pts);
+  } else if (c.type === 'capsule') {
+    const a = _v.set(...c.a), b = _w.set(...c.b);
+    const len = a.distanceTo(b);
+    d = RAPIER.ColliderDesc.capsule(len / 2, c.r).setTranslation((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    _q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+  } else if (c.type === 'cylinder') {
+    d = RAPIER.ColliderDesc.cylinder(c.h / 2, c.r).setTranslation(c.center[0], c.center[1], c.center[2]);
+    _q.setFromAxisAngle(_v.set(1, 0, 0), Math.PI / 2);
+    d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+  }
+  return d;
+}
