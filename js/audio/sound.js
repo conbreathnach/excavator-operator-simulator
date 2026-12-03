@@ -87,6 +87,79 @@ function thudBuffer(ctx, f, dur, seed, grit = 0.5) {
   return b;
 }
 
+// wood under strain: a stick-slip train of small resonant clicks that speeds up and slows down
+function creakBuffer(ctx, seed) {
+  const sr = ctx.sampleRate, T = 0.8, len = Math.floor(T * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  const f1 = 240 + r() * 140, f2 = f1 * (2.5 + r() * 0.6);
+  let t = 0.02;
+  while (t < T - 0.03) {
+    const env = Math.sin((Math.PI * t) / T);
+    const i0 = Math.floor(t * sr), a = (0.5 + r() * 0.5) * env;
+    for (let j = 0; j < 0.014 * sr && i0 + j < len; j++) {
+      const tt = j / sr;
+      d[i0 + j] += a * (Math.sin(6.2832 * f1 * tt) * Math.exp(-tt / 0.0045) + 0.45 * Math.sin(6.2832 * f2 * tt) * Math.exp(-tt / 0.0016));
+    }
+    t += 1 / (18 + 75 * env + r() * 14);
+  }
+  return normalized(d, b);
+}
+
+// roots and fibres tearing: crackles that come thick and then die away, over a low rumble of soil
+function rootsBuffer(ctx, seed) {
+  const sr = ctx.sampleRate, T = 1.6, len = Math.floor(T * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  let lp = 0, lp2 = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    lp += ((r() * 2 - 1) - lp) * 0.02;
+    lp2 += (lp - lp2) * 0.05;
+    d[i] = lp2 * 9 * Math.min(1, t / 0.06) * Math.exp(-t / 0.55);
+  }
+  for (let k = 0; k < 80; k++) {
+    const t = Math.pow(r(), 1.7) * T * 0.92;
+    const i0 = Math.floor(t * sr), a = (0.3 + r() * 0.7) * Math.exp(-t / 0.65), dur = 0.0015 + r() * 0.009, f = 500 + r() * 2400;
+    let prev = 0;
+    for (let j = 0; j < dur * sr * 3 && i0 + j < len; j++) {
+      const tt = j / sr, n = r() * 2 - 1;
+      d[i0 + j] += a * ((n - prev) * 0.6 + Math.sin(6.2832 * f * tt) * 0.5) * Math.exp(-tt / dur);
+      prev = n;
+    }
+  }
+  return normalized(d, b);
+}
+
+// a crown hitting the ground: a burst of rustling with twigs snapping in it
+function rustleBuffer(ctx, seed) {
+  const sr = ctx.sampleRate, T = 1.7, len = Math.floor(T * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  let a1 = 0, a2 = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr, n = r() * 2 - 1;
+    a1 += (n - a1) * 0.45;
+    a2 += (n - a2) * 0.06;
+    d[i] = (a1 - a2) * Math.min(1, t / 0.012) * Math.exp(-t / 0.38) * (0.75 + 0.25 * Math.sin(t * 37 + Math.sin(t * 11) * 3));
+  }
+  for (let k = 0; k < 40; k++) {
+    const t = Math.pow(r(), 1.4) * T * 0.8, i0 = Math.floor(t * sr), a = (0.2 + r() * 0.6) * Math.exp(-t / 0.5), dur = 0.001 + r() * 0.004;
+    for (let j = 0; j < dur * sr * 3 && i0 + j < len; j++) d[i0 + j] += a * (r() * 2 - 1) * Math.exp(-j / sr / dur);
+  }
+  return normalized(d, b);
+}
+
+function normalized(d, b) {
+  let m = 0;
+  for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
+  if (m > 0) for (let i = 0; i < d.length; i++) d[i] /= m;
+  return b;
+}
+
 export class Sound {
   constructor() {
     this.ctx = null;
@@ -144,6 +217,10 @@ export class Sound {
       thud: [0, 1, 2].map((i) => thudBuffer(c, 70 + i * 25, 0.3, 41 + i, 0.6)),
       knock: [0, 1].map((i) => thudBuffer(c, 180 + i * 60, 0.14, 51 + i, 0.3)),
       crack: thudBuffer(c, 900, 0.08, 61, 1.5),
+      creak: [0, 1].map((i) => creakBuffer(c, 71 + i)),
+      roots: rootsBuffer(c, 81),
+      rustle: rustleBuffer(c, 91),
+      boom: thudBuffer(c, 42, 0.9, 101, 0.8),
     };
     // continuous noise voices: shared buffer, own start offset, own filter and gain
     this.n = {};
@@ -422,6 +499,7 @@ export class Sound {
     // the tipper lorry, and the quick coupler
     this._truck(dt, game);
     this._coupler(dt, game);
+    this._trees(game);
     // ambience
     if (this.amb) {
       const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
@@ -484,6 +562,51 @@ export class Sound {
       } else if (ev === 'thud') this._play(B.thud[Math.floor(Math.random() * 3)], 0.7 * this.vol.effects, 0.8 + Math.random() * 0.2);
     }
     a.events.length = 0;
+  }
+
+  // trees: creaking under a push, the roots tearing, the crown rushing down, the crash
+  _trees(game) {
+    const a = game.trees && game.trees.audio;
+    if (!a || !a.events.length) return;
+    const B = this.bufs, cam = game.camera.position, fx = this.vol.effects;
+    for (const e of a.events) {
+      const dist = Math.hypot(e.x - cam.x, e.y - cam.y, e.z - cam.z);
+      const g = (clamp(e.g, 0, 1) * fx) / (1 + dist / 30);
+      if (g < 0.01) continue;
+      if (e.type === 'creak') this._play(B.creak[Math.floor(Math.random() * 2)], g * 0.55, 0.8 + Math.random() * 0.4);
+      else if (e.type === 'snap') { this._play(B.crack, g * 0.7, 0.45 + Math.random() * 0.25); this._play(B.knock[0], g * 0.4, 0.6); }
+      else if (e.type === 'roots') {
+        this._play(B.roots, g * 0.9, 0.85 + Math.random() * 0.2);
+        this._play(B.boom, g * 0.5, 1.3);
+      } else if (e.type === 'swish') this._swish(g, e.dur);
+      else if (e.type === 'crash') {
+        this._play(B.boom, g, 0.9 + Math.random() * 0.15);
+        this._play(B.thud[0], g * 0.7, 0.5, this.fxBus, 0.05);
+        this._play(B.rustle, g * 0.75, 0.9 + Math.random() * 0.2);
+        this._play(B.roots, g * 0.4, 1.5, this.fxBus, 0.08);
+      }
+    }
+    a.events.length = 0;
+  }
+
+  // a crown falling through the air: a rising rush of noise, cut off when it lands
+  _swish(g, dur) {
+    const c = this.ctx, t = c.currentTime;
+    const s = c.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 0.7;
+    bp.frequency.setValueAtTime(450, t);
+    bp.frequency.linearRampToValueAtTime(1400, t + dur);
+    const gn = c.createGain();
+    gn.gain.setValueAtTime(0.0001, t);
+    gn.gain.exponentialRampToValueAtTime(Math.max(0.002, g * 0.25), t + dur);
+    gn.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.3);
+    s.connect(bp).connect(gn).connect(this.fxBus);
+    s.start(t, Math.random() * 2);
+    s.stop(t + dur + 0.35);
+    s.onended = () => { s.disconnect(); bp.disconnect(); gn.disconnect(); };
   }
 
   _airBrake() {
@@ -571,7 +694,7 @@ export class Sound {
       const d = game.camera.position.distanceTo(p);
       const k = def.key || '';
       const mat = def.steel ? 'steel' : def.rock ? 'rock'
-        : /^(pallet|bricks|blocks|log|sleeper|bags)/.test(k) ? 'wood'
+        : /^(pallet|bricks|blocks|log|sleeper|bags|tree)/.test(k) ? 'wood'
           : /^(cpipe|lego|jersey|ring)/.test(k) ? 'concrete' : 'soil';
       this.impact(mat, strength, d);
     };

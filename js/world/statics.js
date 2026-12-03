@@ -15,8 +15,15 @@ export class Statics {
   _make(c) {
     const box = c.kind === 'box';
     return box
-      ? { box, x: c.x, y: c.y, z: c.z, hx: c.hx, hy: c.hy, hz: c.hz, c: Math.cos(c.ry || 0), s: Math.sin(c.ry || 0), y0: c.y - c.hy, y1: c.y + c.hy, R: Math.hypot(c.hx, c.hz), tag: c.tag || null }
-      : { box, x: c.x, y: c.y, z: c.z, r: c.r, h: c.h, y0: c.y, y1: c.y + c.h, R: c.r, tag: c.tag || null };
+      ? { box, x: c.x, y: c.y, z: c.z, hx: c.hx, hy: c.hy, hz: c.hz, c: Math.cos(c.ry || 0), s: Math.sin(c.ry || 0), y0: c.y - c.hy, y1: c.y + c.hy, R: Math.hypot(c.hx, c.hz), tag: c.tag || null, ref: c.ref || null, src: c }
+      : { box, x: c.x, y: c.y, z: c.z, r: c.r, h: c.h, y0: c.y, y1: c.y + c.h, R: c.r, tag: c.tag || null, ref: c.ref || null, src: c };
+  }
+
+  // a shape that is no longer there (a felled tree): it stays filed in the grid but never matches
+  disable(it) {
+    it.gone = true;
+    it.y0 = 1e9; it.y1 = -1e9;
+    if (it.src) it.src.gone = true;
   }
 
   addDynamic(c) {

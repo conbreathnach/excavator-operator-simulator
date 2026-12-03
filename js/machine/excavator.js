@@ -575,12 +575,15 @@ export class Excavator {
     const rec = (pr, wall, mu) => {
       let c = pool[n];
       if (!c) c = pool[n] = { pr: null, nW: V(), rW: V(), vrW: V(), d: 0, mn: 0, jn: 0, jt: V(), mu: 0.6, wall: false };
-      c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0);
+      c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0); c.item = null; c.tree = null;
       list[n++] = c;
       return c;
     };
     // a bare coupler has to get right in among a parked tool's ears to pick it up
     const bare = this.rig.tool.kind === 'none';
+    // a tree only pushes back as hard as its roots hold: past that it gives way (felling.js)
+    const trees = this.env.trees, tb = this._treeBud || (this._treeBud = []);
+    tb.length = 0;
     for (const pr of this.probes) {
       pr.on = false;
       const rw = _pw.copy(pr.pb).applyQuaternion(R).add(p);
@@ -600,6 +603,15 @@ export class Excavator {
         if (pen > 0) {
           const c = rec(pr, true, 0.45);
           c.nW.set(_sn.x, _sn.y, _sn.z);
+          c.item = _sn.item;
+          const hn = Math.hypot(_sn.x, _sn.z);
+          if (trees && c.item && c.item.tag === 'tree' && hn > 0.25) {
+            let b = null;
+            for (const e of tb) if (e.item === c.item) { b = e; break; }
+            if (!b) tb.push((b = { item: c.item, cap: trees.yieldMoment(c.item), sum: 0 }));
+            c.tree = b;
+            c.arm = Math.max(0.05, (rw.y - trees.groundOf(c.item)) * hn);
+          }
           c.d = Math.min(pen, 0.15);
         }
       }
@@ -627,6 +639,11 @@ export class Excavator {
         const bias = Math.min(Math.max(0, c.d - 0.004) * 8, 0.2);
         let jNew = Math.max(0, c.jn + c.mn * (bias - vn));
         if (c.wall) {
+          if (c.tree) {
+            const B = c.tree, lim = B.cap * h, used = B.sum - c.jn * c.arm;
+            if (used + jNew * c.arm > lim) jNew = Math.max(0, (lim - used) / c.arm);
+            B.sum = used + jNew * c.arm;
+          }
           if (sumW - c.jn + jNew > capW) jNew = Math.max(0, capW - (sumW - c.jn));
           sumW += jNew - c.jn;
         } else {
@@ -660,6 +677,8 @@ export class Excavator {
       pr.on = true;
       if (c.wall) pr.wall = true;
       if (fn > pr.hit) pr.hit = fn;
+      // a push on a tree trunk: the tree works out whether its roots hold (felling.js)
+      if (c.item && c.item.tag === 'tree' && this.env.trees && c.jn > 0) this.env.trees.push(c.item, c.jn, c.nW.x, c.nW.z, com.y + c.rW.y);
     }
   }
 

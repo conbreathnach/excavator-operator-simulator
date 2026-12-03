@@ -6,12 +6,15 @@
 import * as THREE from 'three';
 import * as RAPIER from 'rapier';
 
-const G_PROP = 0x0001, G_MACHINE = 0x0002, G_WORLD = 0x0004;
+const G_PROP = 0x0001, G_MACHINE = 0x0002, G_WORLD = 0x0004, G_GROUND = 0x0008;
 const groups = (member, filter) => ((member & 0xffff) << 16) | (filter & 0xffff);
 const GROUPS_PROP = groups(G_PROP, G_PROP | G_MACHINE | G_WORLD);
 const GROUPS_HELD = groups(G_PROP, G_PROP | G_WORLD);
 const GROUPS_MACHINE = groups(G_MACHINE, G_PROP);
 const GROUPS_WORLD = groups(G_WORLD, G_PROP);
+const GROUPS_TERRAIN = groups(G_WORLD | G_GROUND, G_PROP);
+// soft parts (a tree's crown) rest on the ground but pass through the machine, buildings and other props
+const GROUPS_SOFT = groups(G_PROP, G_GROUND);
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
 
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -56,7 +59,18 @@ export class Physics {
         d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
       } else d = RAPIER.ColliderDesc.cylinder(c.h / 2, c.r).setTranslation(c.x, c.y + c.h / 2, c.z);
       d.setCollisionGroups(GROUPS_WORLD).setFriction(0.6);
-      this.world.createCollider(d, body);
+      c._col = this.world.createCollider(d, body);
+    }
+  }
+
+  // a fixed shape that has gone (a felled tree): whatever leaned on it wakes up
+  removeStatic(it) {
+    if (!it._col) return;
+    this.world.removeCollider(it._col, true);
+    it._col = null;
+    for (const pr of this.props) {
+      const p = pr.body.translation();
+      if (Math.abs(p.x - it.x) < pr.radius + 3 && Math.abs(p.z - it.z) < pr.radius + 3) pr.body.wakeUp();
     }
   }
 
@@ -68,7 +82,7 @@ export class Physics {
     const size = c * t.cell;
     const d = RAPIER.ColliderDesc.heightfield(c, c, heights, { x: size, y: 1, z: size }, RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES)
       .setTranslation(t.wx(i0) + size / 2, 0, t.wz(j0) + size / 2)
-      .setCollisionGroups(GROUPS_WORLD).setFriction(0.8);
+      .setCollisionGroups(GROUPS_TERRAIN).setFriction(0.8);
     return this.world.createCollider(d);
   }
 
@@ -156,6 +170,8 @@ export class Physics {
   // def: { mass, shapes: [{ type: 'box', half, pos?, rot? } | { type: 'cyl', r, hh, pos?, rot? } |
   //        { type: 'ball', r, pos? } | { type: 'hull', points: Float32Array } | { type: 'cone', r, hh, pos?, rot? }],
   //        friction?, restitution?, volume? (m3, for buoyancy), linDamp?, angDamp? }
+  // A shape may carry massFrac (its share of the mass, instead of by volume) and soft (touches the
+  // ground only).
   addProp(def, x, y, z, quat, user) {
     const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, z).setCanSleep(true)
       .setLinearDamping(def.linDamp ?? 0.05).setAngularDamping(def.angDamp ?? 0.15);
@@ -164,12 +180,16 @@ export class Physics {
     // distribute the mass by shape volume
     const vols = def.shapes.map(shapeVolume);
     const vTot = vols.reduce((a, b) => a + b, 0) || 1;
+    let fixedFrac = 0, vRest = 0;
+    def.shapes.forEach((sh, i) => { if (sh.massFrac != null) fixedFrac += sh.massFrac; else vRest += vols[i]; });
     const prop = { def, body, colliders: [], user, radius: def.radius || 1, mass: def.mass, volume: def.volume ?? vTot, held: false, wet: 0 };
     def.shapes.forEach((sh, i) => {
       const d = shapeDesc(sh);
       if (!d) return;
-      d.setDensity(def.mass / vTot).setFriction(def.friction ?? 0.6).setRestitution(def.restitution ?? 0.05).setCollisionGroups(GROUPS_PROP);
+      const rho = sh.massFrac != null ? (def.mass * sh.massFrac) / (vols[i] || 1) : (def.mass * (1 - fixedFrac)) / (vRest || vTot);
+      d.setDensity(rho).setFriction(def.friction ?? 0.6).setRestitution(def.restitution ?? 0.05).setCollisionGroups(sh.soft ? GROUPS_SOFT : GROUPS_PROP);
       const col = this.world.createCollider(d, body);
+      col._soft = !!sh.soft;
       prop.colliders.push(col);
       this.byCollider.set(col.handle, { prop });
     });
@@ -178,6 +198,12 @@ export class Physics {
     this._chunkKeysAround(x, z, prop.radius + 1.5, keys);
     for (const k of keys) this._ensureChunk(k);
     return prop;
+  }
+
+  // let a prop pass through the machine for a while (or stop doing so)
+  setPropMachineContact(prop, on) {
+    if (prop.held) return;
+    for (const c of prop.colliders) if (!c._soft) c.setCollisionGroups(on ? GROUPS_PROP : GROUPS_HELD);
   }
 
   removeProp(prop) {
@@ -320,7 +346,7 @@ export class Physics {
     const lq = _q.set(pr.x, pr.y, pr.z, pr.w).premultiply(_qi);
     const jd = RAPIER.JointData.fixed({ x: lp.x, y: lp.y, z: lp.z }, { x: lq.x, y: lq.y, z: lq.z, w: lq.w }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 });
     const joint = this.world.createImpulseJoint(jd, kb, b, true);
-    for (const c of prop.colliders) c.setCollisionGroups(GROUPS_HELD);
+    for (const c of prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_HELD);
     prop.held = true;
     const h = { prop, part, joint, kind, at };
     this.holds.push(h);
@@ -332,7 +358,7 @@ export class Physics {
     if (i < 0) return;
     this.holds.splice(i, 1);
     this.world.removeImpulseJoint(h.joint, true);
-    for (const c of h.prop.colliders) c.setCollisionGroups(GROUPS_PROP);
+    for (const c of h.prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_PROP);
     h.prop.held = false;
     h.prop.body.wakeUp();
   }

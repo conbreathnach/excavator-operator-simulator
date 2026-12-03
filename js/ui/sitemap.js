@@ -60,6 +60,8 @@ export class SiteMap {
     this.isOpen = true;
     this.el.classList.remove('hidden');
     if (!this.rendered) { this.renderAll(); this._drawStatic(); }
+    else if (this.game.trees && this._treesV !== this.game.trees.version) this._drawStatic();
+    if (this.game.trees) this._treesV = this.game.trees.version;
     else this._renderDirty();
     this._drawDynamic();
   }
@@ -173,7 +175,7 @@ export class SiteMap {
     const ctx = this.stat.getContext('2d'), T = this.game.terrain, s = RES / T.size;
     ctx.clearRect(0, 0, RES, RES);
     for (const c of this.game.scenery.colliders) {
-      if (!T.inside(c.x, c.z)) continue;
+      if (c.gone || !T.inside(c.x, c.z)) continue;
       const [x, y] = this._m(c.x, c.z);
       if (c.kind === 'box') {
         ctx.save();
@@ -234,6 +236,20 @@ export class SiteMap {
       const [x, y] = this._m(p.x, p.z);
       ctx.fillStyle = def.steel ? '#9fb4c8' : def.rock ? '#b9b2a6' : /^(pallet|log|sleeper)/.test(k) ? '#c9a26b' : /^(cone|barrier|jersey)/.test(k) ? '#ff7a2f' : '#e8d27a';
       ctx.fillRect(x - 1.3, y - 1.3, 2.6, 2.6);
+    }
+    // felled trees, trunk and root plate
+    if (g.trees) {
+      ctx.strokeStyle = '#8a6a44';
+      ctx.fillStyle = '#5a4630';
+      for (const f of g.trees.fallen) {
+        const b = f.prop.body, p = b.translation(), q = b.rotation();
+        // the trunk axis: the body's local Y in the world
+        const ax = 2 * (q.x * q.y - q.w * q.z), az = 2 * (q.y * q.z + q.w * q.x);
+        const [x0, y0] = this._m(p.x, p.z), [x1, y1] = this._m(p.x + ax * f.T.H * 0.85, p.z + az * f.T.H * 0.85);
+        ctx.lineWidth = Math.max(1.5, f.T.r * 2 * s);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x0, y0, Math.max(1.5, f.T.rr * 0.7 * s), 0, Math.PI * 2); ctx.fill();
+      }
     }
     // spare attachments lying about, for the quick coupler
     if (g.yard) {

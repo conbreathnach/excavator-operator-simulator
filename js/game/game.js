@@ -18,6 +18,7 @@ import { Hud } from '../ui/hud.js';
 import { Rain } from '../gfx/rain.js';
 import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
+import { TreeFelling } from '../world/felling.js';
 
 const STEP = 1 / 60;
 
@@ -111,6 +112,9 @@ export class Game {
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
     this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    // trees that can be pushed over
+    this.trees = new TreeFelling(this, o.trees || null);
+    this.env.trees = this.trees;
     const ms = o.machineState;
     this.ex = new Excavator(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,
@@ -208,6 +212,7 @@ export class Game {
     this.rain.update(this.paused ? 0 : dt, this.camera.position, 1 - this.sky.night * 0.85, this._pxH);
     this.scenery.update(dt, this.camera.position);
     this.props.update();
+    this.trees.update();
     this.trucks.frame(dt);
     this.water.update(dt);
     this._pressDecor();
@@ -240,6 +245,7 @@ export class Game {
     if (this.autopilot) this.autopilot(this.time, c);
     this.ex.setLevers(this.input.state);
     this.ex.update(dt, c);
+    this.trees.step(dt);
     this.yard.step(dt);
     this.trucks.step(dt);
     this.physics.step(dt);
@@ -328,7 +334,7 @@ export class Game {
     return {
       v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, timeFlow: this.timeFlow, playTime: this.playTime,
-      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(),
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(),
     };
   }
 
@@ -343,6 +349,7 @@ export class Game {
     this.decor.dispose();
     this.trucks.dispose();
     this.yard.dispose();
+    this.trees.dispose();
     this.props.dispose();
     this.physics.dispose();
     this.rain.dispose();

@@ -1339,7 +1339,8 @@ export class Scenery {
         const kind = conifer && broad ? (nz.fbm2(px / 60 + 3, pz / 60, 2) > -0.1 ? 'conifer' : 'broad') : conifer ? 'conifer' : 'broad';
         const H = kind === 'conifer' ? rng.range(10, 20) : rng.range(8, 14);
         lists[kind].push([px, h - 0.1, pz, H, rng.range(0, TAU), rng.range(0.85, 1.12)]);
-        this.colliders.push({ kind: 'cyl', x: px, y: h - 0.5, z: pz, r: kind === 'conifer' ? H * 0.017 : H * 0.03, h: H * 0.5 });
+        // tagged so a push on the trunk can find its tree (felling.js)
+        this.colliders.push({ kind: 'cyl', x: px, y: h - 0.5, z: pz, r: kind === 'conifer' ? H * 0.017 : H * 0.03, h: H * 0.5, tag: 'tree', ref: { kind, i: lists[kind].length - 1 } });
       }
     if (id === 'city') {
       const lot = this.info.lot || 58, mm = lot + 12.6;
@@ -1362,14 +1363,15 @@ export class Scenery {
       impMat.vertexColors = false;
       const impGeo = impostorGeometry(box);
       if (L.length) {
-        const grp = { kind, n: L.length, mats: new Float32Array(L.length * 16), cols: new Float32Array(L.length * 3), x: new Float32Array(L.length), z: new Float32Array(L.length) };
+        const grp = { kind, n: L.length, mats: new Float32Array(L.length * 16), cols: new Float32Array(L.length * 3), x: new Float32Array(L.length), z: new Float32Array(L.length),
+          y: new Float32Array(L.length), h: new Float32Array(L.length), ry: new Float32Array(L.length), hidden: new Uint8Array(L.length), geo: g };
         const m = new THREE.Matrix4(), qq = new THREE.Quaternion();
         L.forEach((p, i) => {
           m.compose(V(p[0], p[1], p[2]), qq.setFromAxisAngle(V(0, 1, 0), p[4]), V(p[3] * 0.9, p[3], p[3] * 0.9));
           m.toArray(grp.mats, i * 16);
           const v = p[5];
           grp.cols[i * 3] = v * (kind === 'conifer' ? 0.96 : 1.02); grp.cols[i * 3 + 1] = v; grp.cols[i * 3 + 2] = v * 0.95;
-          grp.x[i] = p[0]; grp.z[i] = p[2];
+          grp.x[i] = p[0]; grp.z[i] = p[2]; grp.y[i] = p[1]; grp.h[i] = p[3]; grp.ry[i] = p[4];
         });
         grp.trunk = new THREE.InstancedMesh(g.trunk, this.mats.trunk, L.length);
         grp.fol = new THREE.InstancedMesh(g.foliage, fmat, L.length);
@@ -1528,6 +1530,7 @@ export class Scenery {
       const fC = g.fol.instanceColor.array, iC = g.imp.instanceColor.array;
       let a = 0, b = 0;
       for (let i = 0; i < g.n; i++) {
+        if (g.hidden[i]) continue; // felled, or drawn on its own while it is being pushed
         const dx = g.x[i] - cx, dz = g.z[i] - cz;
         if (dx * dx + dz * dz < R2) {
           for (let k = 0; k < 16; k++) { const v = g.mats[i * 16 + k]; tA[a * 16 + k] = v; fA[a * 16 + k] = v; }
@@ -1547,6 +1550,14 @@ export class Scenery {
         if (im.count) im.computeBoundingSphere();
       }
     }
+  }
+
+  // take one tree out of (or put it back into) the instanced forest
+  setTreeHidden(kind, i, hidden) {
+    const g = this.treeGroups.find((t) => t.kind === kind);
+    if (!g || !!g.hidden[i] === !!hidden) return;
+    g.hidden[i] = hidden ? 1 : 0;
+    if (this._lastPart) this._partition(this._lastPart[0], this._lastPart[1]);
   }
 
   update(dt, camPos) {

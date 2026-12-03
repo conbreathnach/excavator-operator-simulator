@@ -61,6 +61,10 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - lift too much on a slope and it tips;
   - use the arm as a lever, pushing the bucket down to raise the front of the tracks.
 - Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
+- Trees can be pushed over:
+  - push on the trunk with the bucket or the arm; it creaks, leans, and the roots give way bit by bit;
+  - a small machine can't shift a big tree, but digging round the root plate weakens it until it falls on its own;
+  - the tree comes down with its root plate, leaves a pit, and lies as an object you can push, lift and grab.
 
 **The sites**
 - Seven maps, each generated from a seed, so every site is different:
