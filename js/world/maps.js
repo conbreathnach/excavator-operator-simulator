@@ -150,13 +150,19 @@ function finalize(t) {
 const GENS = {
   countryside(t, rng, nz) {
     const pond = { x: rng.range(-70, -45) * rng.pick([1, -1]), z: rng.range(45, 70) * rng.pick([1, -1]), r: rng.range(14, 20) };
+    // water table 1.6 m under the site: deep trenches seep, the pond holds water
+    const wl = -1.6;
     each(t, (k, x, z) => {
       const r = Math.hypot(x, z);
       let h = nz.fbm2(x / 140, z / 140, 4) * 7 + nz.fbm2(x / 45 + 9, z / 45, 3) * 1.4;
       const flat = 0.35 * nz.fbm2(x / 30, z / 30, 2);
       h = lerp(flat, h, smoothstep(28, 85, r));
-      const pd = Math.hypot(x - pond.x, z - pond.z) / pond.r;
-      if (pd < 1.6) h -= 2.6 * Math.pow(Math.max(0, 1 - pd / 1.6), 1.4) * 1.6;
+      // valleys level out into damp meadow above the water table
+      const fl = wl + 0.75;
+      if (h < fl) h = Math.max(wl + 0.3, fl - (fl - h) * 0.1);
+      const pa = Math.atan2(z - pond.z, x - pond.x);
+      const pd = (Math.hypot(x - pond.x, z - pond.z) / pond.r) * (1 + 0.14 * Math.sin(pa * 3 + pond.r) + 0.07 * Math.sin(pa * 5));
+      if (pd < 1.8) h = lerp(h, wl + 0.25 - 2.1 * Math.max(0, 1 - pd * pd), smoothstep(1.8, 1.0, pd));
       t.h[k] = h;
       t.rock[k] = h - (3.2 + nz.fbm2(x / 35 + 40, z / 35, 3) * 1.6) - smoothstep(0, 1, 1 - Math.min(1, pd)) * 2;
     });
@@ -171,11 +177,7 @@ const GENS = {
       const a = rng.range(0, 6.28), d = rng.range(16, 30);
       addPile(t, Math.cos(a) * d, Math.sin(a) * d, rng.range(3.5, 5.5), rng.range(1.4, 2.4), i === 2 ? LOOSE_SUB : LOOSE_SOIL, rng);
     }
-    t.waterLevel = 0;
-    // water level just below the pond rim
-    let rim = 1e9;
-    for (let a = 0; a < 6.28; a += 0.3) rim = Math.min(rim, t.heightAt(pond.x + Math.cos(a) * pond.r * 1.6, pond.z + Math.sin(a) * pond.r * 1.6));
-    t.waterLevel = rim - 0.5;
+    t.waterLevel = wl;
     finalize(t);
     return { pond, track: pts, spawn: { x: 4, z: 6, yaw: rng.range(-0.6, 0.6) }, truckEntry: pts };
   },
@@ -210,6 +212,7 @@ const GENS = {
     const benches = [34, 50, 66, 82];
     const bh = 6.5;
     const ramp = rng.range(0, 6.28);
+    const sump = { x: Math.cos(ramp + Math.PI) * 25, z: Math.sin(ramp + Math.PI) * 25, r: 6.5 };
     each(t, (k, x, z) => {
       const ang = Math.atan2(z, x);
       const r = Math.hypot(x, z) * (1 + nz.noise2(Math.cos(ang) * 1.4 + 3, Math.sin(ang) * 1.4) * 0.12);
@@ -223,6 +226,9 @@ const GENS = {
         if (Math.abs(r - rampR) < 6) h = lerp(h, Math.min(h, target), smoothstep(6, 3, Math.abs(r - rampR)));
       }
       h += nz.fbm2(x / 20, z / 20, 3) * 0.6 * smoothstep(20, 40, r) + nz.fbm2(x / 6, z / 6, 2) * 0.12;
+      // drainage sump against the pit wall, opposite the ramp
+      const sd = Math.hypot(x - sump.x, z - sump.z) / sump.r;
+      if (sd < 1.6) h = lerp(h, -2.4 - 1.3 * Math.max(0, 1 - sd * sd), smoothstep(1.6, 0.9, sd));
       t.h[k] = h;
       const over = Math.max(0.15, 1.1 + nz.fbm2(x / 15 + 7, z / 15, 3) * 1.2) * (r < 36 ? 1 : 0.25);
       t.rock[k] = h - over;
@@ -232,29 +238,30 @@ const GENS = {
       const a = rng.range(0, 6.28), d = rng.range(12, 26);
       addPile(t, Math.cos(a) * d, Math.sin(a) * d, rng.range(4, 6.5), rng.range(2, 3.4), i % 2 ? LOOSE_GRAVEL : LOOSE_RUBBLE, rng);
     }
-    t.waterLevel = -0.6;
+    t.waterLevel = -2.2;
     finalize(t);
-    return { benches, ramp, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[Math.cos(ramp + 1.2) * 92, Math.sin(ramp + 1.2) * 92], [Math.cos(ramp + 0.6) * 58, Math.sin(ramp + 0.6) * 58], [Math.cos(ramp) * 30, Math.sin(ramp) * 30]] };
+    return { benches, ramp, sump, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[Math.cos(ramp + 1.2) * 92, Math.sin(ramp + 1.2) * 92], [Math.cos(ramp + 0.6) * 58, Math.sin(ramp + 0.6) * 58], [Math.cos(ramp) * 30, Math.sin(ramp) * 30]] };
   },
 
   forest(t, rng, nz) {
     const creekA = rng.range(0, 3.14);
     const cdir = [Math.cos(creekA), Math.sin(creekA)];
     const coff = rng.range(30, 45) * rng.pick([1, -1]);
+    const wl = -1.5;
     each(t, (k, x, z) => {
       const r = Math.hypot(x, z);
       let h = nz.fbm2(x / 90, z / 90, 4) * 9 + nz.fbm2(x / 25, z / 25, 3) * 1.2;
       h = lerp(nz.fbm2(x / 30, z / 30, 2) * 0.5, h, smoothstep(22, 70, r));
-      // creek channel
+      // creek: a level channel in a shallow valley (the water table is level)
       const d = Math.abs(-cdir[1] * x + cdir[0] * z - coff + nz.noise2(x / 40, z / 40) * 8);
-      h -= 2.2 * smoothstep(7, 0, d);
+      h = lerp(h, Math.min(h, wl + 0.8 + d * 0.07 + nz.fbm2(x / 12, z / 12, 2) * 0.25), smoothstep(28, 9, d));
+      h = lerp(h, wl - 0.7 + nz.fbm2(x / 9, z / 9, 2) * 0.15, smoothstep(6.5, 2.2, d));
+      if (d > 7 && h < wl + 0.4) h = wl + 0.4 - (wl + 0.4 - h) * 0.1;
       t.h[k] = h;
       t.rock[k] = h - (2.6 + nz.fbm2(x / 25 + 30, z / 25, 3) * 1.4);
     });
     addPile(t, rng.range(-25, -15), rng.range(10, 20), 4, 1.6, LOOSE_SOIL, rng);
-    let lvl = 1e9;
-    each(t, (k) => { lvl = Math.min(lvl, t.h[k]); });
-    t.waterLevel = lvl + 1.4;
+    t.waterLevel = wl;
     finalize(t);
     return { creek: { dir: cdir, off: coff }, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[0, -100], [0, -45], [0, -14]] };
   },
@@ -276,19 +283,21 @@ const GENS = {
 
   winter(t, rng, nz) {
     const tarn = { x: rng.range(45, 65) * rng.pick([1, -1]), z: rng.range(-60, 60), r: rng.range(16, 22) };
+    const wl = -1.8;
     each(t, (k, x, z) => {
       const r = Math.hypot(x, z);
       let h = nz.fbm2(x / 120, z / 120, 5) * 11 + nz.ridged2(x / 50, z / 50, 3) * 3;
       h = lerp(nz.fbm2(x / 30, z / 30, 2) * 0.4, h, smoothstep(26, 85, r));
-      const pd = Math.hypot(x - tarn.x, z - tarn.z) / tarn.r;
-      if (pd < 1.5) h -= 3 * Math.pow(Math.max(0, 1 - pd / 1.5), 1.3) * 1.5;
+      const fl = wl + 0.8;
+      if (h < fl) h = Math.max(wl + 0.3, fl - (fl - h) * 0.1);
+      const pa = Math.atan2(z - tarn.z, x - tarn.x);
+      const pd = (Math.hypot(x - tarn.x, z - tarn.z) / tarn.r) * (1 + 0.16 * Math.sin(pa * 2 + tarn.r) + 0.08 * Math.sin(pa * 5));
+      if (pd < 1.7) h = lerp(h, wl + 0.2 - 2.4 * Math.max(0, 1 - pd * pd), smoothstep(1.7, 0.95, pd));
       t.h[k] = h;
       t.rock[k] = h - (2.4 + nz.fbm2(x / 28 + 5, z / 28, 3) * 1.4);
     });
     addPile(t, rng.range(10, 25), rng.range(-25, -10), 4, 1.8, LOOSE_SOIL, rng);
-    let rim = 1e9;
-    for (let a = 0; a < 6.28; a += 0.3) rim = Math.min(rim, t.heightAt(tarn.x + Math.cos(a) * tarn.r * 1.5, tarn.z + Math.sin(a) * tarn.r * 1.5));
-    t.waterLevel = rim - 0.6;
+    t.waterLevel = wl;
     finalize(t);
     return { tarn, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[-100, 10], [-40, 6], [-14, 4]] };
   },

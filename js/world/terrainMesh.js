@@ -184,7 +184,7 @@ export class TerrainRenderer {
   setQuality(q) {
     // distance thresholds for LOD0..2 (beyond -> LOD3)
     const k = q === 'low' ? 0.6 : q === 'high' ? 1.4 : 1;
-    this.lodDist = [22 * k, 48 * k, 95 * k];
+    this.lodDist = [16 * k, 36 * k, 74 * k];
     this.shadowDist = 30;
   }
 

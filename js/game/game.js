@@ -5,6 +5,8 @@ import { TerrainRenderer, createTerrainMaterial } from '../world/terrainMesh.js'
 import { mapById, generateMap } from '../world/maps.js';
 import { buildGroundTextures, buildMacroTexture } from '../gfx/textures.js';
 import { Sky } from '../gfx/sky.js';
+import { Scenery } from '../world/scenery.js';
+import { Water } from '../world/water.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
@@ -50,10 +52,14 @@ export class Game {
     await tick();
     const terrain = (this.terrain = new Terrain({ N: 1024, cell: 0.2, chunk: 64 }));
     this.info = generateMap(terrain, this.mapDef, this.seed);
+    const q = this.settings.quality || 'medium';
+    progress(0.22, 'Setting up the site…');
+    await tick();
+    // scenery levels its building pads, so it goes before saved edits and the terrain mesh
+    this.scenery = new Scenery(scene, terrain, this.mapDef, this.info, this.seed, { quality: q, renderer: this.renderer });
     if (o.terrainChunks) terrain.importChunks(o.terrainChunks);
     progress(0.35, 'Mixing soils…');
     await tick();
-    const q = this.settings.quality || 'medium';
     const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : 512, 7);
     const macro = buildMacroTexture(256, 5);
     this.terrainMat = createTerrainMaterial(ground, macro);
@@ -67,6 +73,7 @@ export class Game {
     await tick();
     this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
     this.sky.overcast = this.mapDef.sky.overcast;
+    this.water = new Water(scene, terrain, this.mapDef, this.sky);
     // effects
     this.particles = new SoilParticles(scene, terrain, 700);
     this.dust = new Dust(scene, 160);
@@ -77,7 +84,7 @@ export class Game {
     this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
     progress(0.8, 'Fuelling the machine…');
     await tick();
-    this.env = { scene, terrain, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    this.env = { scene, terrain, colliders: this.scenery.colliders, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
     const ms = o.machineState;
     this.ex = new Excavator(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,
@@ -153,6 +160,8 @@ export class Game {
     const ex = this.ex;
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    this.scenery.update(dt, this.camera.position);
+    this.water.update(dt);
     this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
     this.dust.update(dt);
     this.hud.update(dt, this);
@@ -205,6 +214,8 @@ export class Game {
     this.hud.dispose();
     this.ex.dispose();
     this.terrainR.dispose();
+    this.scenery.dispose();
+    this.water.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
     });

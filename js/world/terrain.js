@@ -44,6 +44,7 @@ export class Terrain {
     };
     this.waterLevel = -1000;
     this.listeners = [];
+    this.subs = []; // extra dirty-chunk sets for other consumers (water, decor, physics props)
     this.stats = { dug: 0, dumped: 0 };
   }
 
@@ -129,8 +130,17 @@ export class Terrain {
         this.dirty.add(key);
         this.physDirty.add(key);
         this.everModified.add(key);
+        for (const sub of this.subs) sub.add(key);
       }
   }
+
+  // Returns a Set that receives the key of every chunk modified from now on.
+  subscribe() {
+    const s = new Set();
+    this.subs.push(s);
+    return s;
+  }
+  unsubscribe(s) { this.subs = this.subs.filter((x) => x !== s); }
 
   activateSlump(i0, j0, i1, j1) {
     const t = this.slumpTile, n = Math.ceil(this.N / t);

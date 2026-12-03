@@ -27,6 +27,10 @@ export class Pixmap {
     d[i + 2] += (b - d[i + 2]) * a;
     if (hgt !== undefined) d[i + 3] = Math.max(d[i + 3] * (1 - a), hgt * a + d[i + 3] * (1 - a));
   }
+  set(x, y, r, g, b, a = 1) {
+    const i = this.idx(x | 0, y | 0), d = this.data;
+    d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a;
+  }
   mul(x, y, f) {
     const i = this.idx(x | 0, y | 0), d = this.data;
     d[i] *= f; d[i + 1] *= f; d[i + 2] *= f;

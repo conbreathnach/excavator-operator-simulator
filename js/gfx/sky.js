@@ -69,7 +69,7 @@ export class Sky {
         void main(){
           vec3 d = normalize(vDir);
           float h = clamp(d.y, -0.2, 1.0);
-          vec3 col = mix(uHorizon, uZenith, pow(max(h,0.0), 0.45));
+          vec3 col = mix(uHorizon, uZenith, pow(smoothstep(0.0, 0.65, max(h, 0.0)), 0.75));
           if (d.y < 0.0) col = mix(uHorizon*0.85, uHorizon*0.6, clamp(-d.y*4.0,0.0,1.0));
           float sd = max(dot(d, uSunDir), 0.0);
           col += uSunCol * (pow(sd, 900.0)*6.0 + pow(sd, 12.0)*0.25 + pow(sd,3.0)*0.08) * (1.0 - uNight*0.9);
