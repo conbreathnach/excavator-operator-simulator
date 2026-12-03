@@ -125,6 +125,7 @@ export class Game {
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
     this.hud = new Hud(document.getElementById('ui'));
     this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
+    this.hud.onAction = (ev) => { if (!this.paused) this.handleEvent(ev); };
     if (this.settings.hud) { this.hud.showLevers = this.settings.hud.levers !== false; this.hud.showHelp = this.settings.hud.help !== false; }
     progress(0.95, 'Warming up hydraulics…');
     await tick();
@@ -196,6 +197,13 @@ export class Game {
     }
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
+    if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
+    if (!this._lampHint && this.sky.night > 0.6 && !ex.lights && !this.paused) {
+      this._lampHint = true;
+      const key = input.lastDevice === 'gamepad' ? 'hold View' : input.lastDevice === 'touch' ? 'tap 💡' : 'press 1';
+      this.hud.toast(`It's getting dark: ${key} for the work lights.`, 4200);
+    }
     this.rain.update(this.paused ? 0 : dt, this.camera.position, 1 - this.sky.night * 0.85, this._pxH);
     this.scenery.update(dt, this.camera.position);
     this.props.update();

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#39414a"/>
+      <stop offset="0.62" stop-color="#1f2328"/>
+      <stop offset="1" stop-color="#15171a"/>
+    </linearGradient>
+    <linearGradient id="yl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd23f"/>
+      <stop offset="1" stop-color="#e3a200"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#cdeaf7"/>
+      <stop offset="1" stop-color="#4c7896"/>
+    </linearGradient>
+    <linearGradient id="dirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a0714a"/>
+      <stop offset="1" stop-color="#4e3420"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4a4e53"/>
+      <stop offset="1" stop-color="#2c2f33"/>
+    </linearGradient>
+    <clipPath id="c"><rect width="512" height="512" rx="108"/></clipPath>
+  </defs>
+  <g clip-path="url(#c)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <!-- low sun -->
+    <circle cx="118" cy="150" r="54" fill="#f6b73c" opacity="0.18"/>
+    <!-- ground with the spoil heap being dug -->
+    <path d="M0 414 C90 408 220 410 318 414 C356 392 392 346 440 340 C480 336 506 360 512 372 V512 H0Z" fill="url(#dirt)"/>
+    <path d="M0 414 C90 408 220 410 318 414 C356 392 392 346 440 340 C480 336 506 360 512 372" fill="none" stroke="#c08a5a" stroke-width="5" stroke-linecap="round"/>
+    <g fill="#c9b8a4">
+      <circle cx="36" cy="440" r="5"/><circle cx="96" cy="452" r="3.5"/><circle cx="168" cy="436" r="4"/><circle cx="238" cy="458" r="5.5"/>
+      <circle cx="300" cy="440" r="3.5"/><circle cx="352" cy="416" r="4.5"/><circle cx="410" cy="388" r="4"/><circle cx="470" cy="380" r="5"/>
+      <circle cx="384" cy="452" r="3"/><circle cx="452" cy="430" r="4.5"/><circle cx="130" cy="478" r="4"/><circle cx="20" cy="486" r="3"/>
+    </g>
+    <!-- tracks -->
+    <rect x="58" y="352" width="282" height="62" rx="31" fill="#121314"/>
+    <rect x="70" y="363" width="258" height="40" rx="20" fill="#3b3e42"/>
+    <rect x="58" y="352" width="282" height="62" rx="31" fill="none" stroke="#000" stroke-width="5" stroke-dasharray="7 6"/>
+    <g fill="#1d1f21"><circle cx="90" cy="383" r="17"/><circle cx="308" cy="383" r="17"/></g>
+    <g fill="#6b7076"><circle cx="90" cy="383" r="8"/><circle cx="308" cy="383" r="8"/>
+      <circle cx="136" cy="392" r="8.5"/><circle cx="176" cy="392" r="8.5"/><circle cx="216" cy="392" r="8.5"/><circle cx="256" cy="392" r="8.5"/></g>
+    <rect x="150" y="336" width="112" height="22" rx="5" fill="#26282b"/>
+    <!-- house, counterweight at the back -->
+    <path d="M98 268 H300 Q318 268 318 286 V330 Q318 344 304 344 H94 Q70 344 66 320 L64 296 Q64 268 98 268Z" fill="url(#yl)"/>
+    <path d="M65 318 H318 V330 Q318 344 304 344 H94 Q72 344 67 326Z" fill="#c38c00"/>
+    <g stroke="#b07f00" stroke-width="5.5" stroke-linecap="round"><path d="M100 284 V306 M115 284 V306 M130 284 V306 M145 284 V306 M160 284 V306"/></g>
+    <rect x="186" y="242" width="10" height="30" rx="3" fill="#2a2c2f"/>
+    <rect x="183" y="238" width="16" height="8" rx="2" fill="#1b1c1e"/>
+    <!-- cab -->
+    <path d="M222 272 V190 Q222 174 238 174 H282 Q298 174 302 190 L318 272Z" fill="#1f2226"/>
+    <path d="M233 264 V194 Q233 185 242 185 H278 Q288 185 291 194 L305 264Z" fill="url(#glass)"/>
+    <path d="M244 194 H262 L245 244 H239Z" fill="#fff" opacity="0.38"/>
+    <path d="M222 238 H312" stroke="#1f2226" stroke-width="6"/>
+    <!-- boom with its ram -->
+    <path d="M322 336 L354 252" stroke="#cfd4d9" stroke-width="10" stroke-linecap="round"/>
+    <path d="M320 340 L340 286" stroke="url(#yl)" stroke-width="20" stroke-linecap="round"/>
+    <path d="M292 322 C312 252 346 170 398 122 L430 146 C386 194 352 262 334 330Z" fill="url(#yl)" stroke="#9c7000" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M300 316 C320 252 352 180 398 136" fill="none" stroke="#fff3b8" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+    <!-- stick and bucket ram -->
+    <path d="M398 118 L432 110 L470 316 L444 324Z" fill="url(#yl)" stroke="#9c7000" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M428 156 L452 268" stroke="#cfd4d9" stroke-width="8" stroke-linecap="round"/>
+    <path d="M424 140 L440 206" stroke="url(#yl)" stroke-width="17" stroke-linecap="round"/>
+    <path d="M424 140 L440 206" stroke="#9c7000" stroke-width="17" stroke-linecap="round" opacity="0.25"/>
+    <!-- bucket biting into the heap -->
+    <path d="M444 312 Q504 316 500 374 L474 404 L436 394 Q428 352 444 312Z" fill="url(#steel)" stroke="#16181a" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M448 322 Q490 328 488 370" fill="none" stroke="#7b8087" stroke-width="4" stroke-linecap="round"/>
+    <g fill="#d6dadd" stroke="#16181a" stroke-width="2.5" stroke-linejoin="round">
+      <path d="M438 392 L428 414 L446 404Z"/><path d="M452 398 L444 420 L462 410Z"/><path d="M466 402 L462 424 L478 412Z"/>
+    </g>
+    <!-- pins -->
+    <g fill="#1c1d1f"><circle cx="312" cy="322" r="7"/><circle cx="414" cy="132" r="7"/><circle cx="456" cy="316" r="7"/></g>
+    <g fill="#9aa0a6"><circle cx="312" cy="322" r="3"/><circle cx="414" cy="132" r="3"/><circle cx="456" cy="316" r="3"/></g>
+  </g>
+</svg>

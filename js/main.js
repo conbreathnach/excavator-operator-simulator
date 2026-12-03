@@ -398,3 +398,9 @@ if (params.get('map') || params.has('play')) {
   startMenuLoop();
   menus.showMain().then(() => { window.__menuReady = true; });
 }
+
+// installable and playable offline once loaded (only over https, i.e. on the published site)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const reg = () => navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+}

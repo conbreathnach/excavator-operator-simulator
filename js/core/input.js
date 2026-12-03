@@ -181,7 +181,15 @@ export class Input {
       coupler = coupler || btn(GP.R3);
       // edge events
       const pressed = (i) => btn(i) && !this.prevButtons[i];
-      if (pressed(GP.VIEW)) this.events.push('camera');
+      // View: tap for the next camera, hold for the work lights
+      if (btn(GP.VIEW)) {
+        this._viewHold = (this._viewHold || 0) + dt;
+        if (this._viewHold >= 0.5 && !this._viewFired) { this._viewFired = true; this.events.push('lights'); }
+      } else {
+        if (this._viewHold > 0 && !this._viewFired) this.events.push('camera');
+        this._viewHold = 0;
+        this._viewFired = false;
+      }
       if (pressed(GP.MENU)) this.events.push('pause');
       if (pressed(GP.HOME)) this.events.push('pause');
       if (pressed(GP.R3)) this.events.push('coupler-down');
@@ -272,7 +280,7 @@ export function controlHelp(pattern) {
       ['A / B', 'Aux: close-fire / open (thumb, grapple, breaker, auger, magnet)'],
       ['R3 (hold)', 'Quick coupler: release / pick up tool'],
       ['L3', 'Horn'],
-      ['View', 'Change camera'], ['Menu', 'Pause menu'],
+      ['View', 'Change camera (hold: work lights)'], ['Menu', 'Pause menu'],
     ],
     keyboard: [
       ['W A S D', iso ? 'Left joystick (stick / swing)' : 'Left joystick (boom / swing)'],

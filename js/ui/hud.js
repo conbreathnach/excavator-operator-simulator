@@ -31,6 +31,10 @@ export class Hud {
       <div class="g-row"><span class="g-lab">LOAD</span><div class="g-bar"><i class="g-load"></i></div><span class="g-val g-loadv"></span></div>
       <div class="g-icons"><span class="ic ic-speed" title="Travel speed">🐢</span><span class="ic ic-idle" title="Auto idle">A</span><span class="ic ic-light" title="Work lights">💡</span><span class="ic ic-cam"></span></div>`;
     this.root.appendChild(this.gauges);
+    this.onAction = null;
+    for (const [cls, ev] of [['ic-speed', 'speed'], ['ic-idle', 'idle'], ['ic-light', 'lights'], ['ic-cam', 'camera']]) {
+      this.gauges.querySelector('.' + cls).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.onAction) this.onAction(ev); });
+    }
     // payload
     this.payload = el('div', 'hud-payload');
     this.payload.innerHTML = `<div class="p-title">BUCKET</div><div class="p-fill"><i></i></div><div class="p-text"></div>`;
@@ -216,7 +220,7 @@ function helpRows(dev, pattern, ex) {
     if (aux) rows.push([aux[1] ? 'A · B' : 'A', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
     rows.push(['R3 (hold)', kind === 'none' ? 'pick up a tool' : 'set the tool down']);
     rows.push(['L3 L3', 'call · send off the tipper']);
-    rows.push(['View · Menu', 'camera · pause']);
+    rows.push(['View · Menu', 'camera (hold: lights) · pause']);
   } else {
     rows.push(['W A S D', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);
     rows.push(['I J K L', iso ? 'boom ↕ · bucket ↔' : 'stick ↕ · bucket ↔']);

@@ -5,7 +5,7 @@ const D = Math.PI / 180;
 
 export const LIVERIES = [
   { id: 'yellow', name: 'Construction Yellow', paint: 0xf2b200, trim: 0x2b2b2b, accent: 0x1a1a1a },
-  { id: 'orange', name: 'Hitachi-style Orange', paint: 0xe96f12, trim: 0x2a2a2a, accent: 0x1c1c1c },
+  { id: 'orange', name: 'Earthmover Orange', paint: 0xe96f12, trim: 0x2a2a2a, accent: 0x1c1c1c },
   { id: 'lime', name: 'Lime & Grey', paint: 0x8cbf26, trim: 0x55585a, accent: 0x202020 },
   { id: 'blue', name: 'Steel Blue', paint: 0x2d6fb3, trim: 0xd8d8d0, accent: 0x1d1d1d },
   { id: 'red', name: 'Fire Red', paint: 0xc4241d, trim: 0x2c2c2c, accent: 0x161616 },

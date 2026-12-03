@@ -475,7 +475,7 @@ export class MenuUI {
     const d = dialog('Settings');
     const renders = [
       () => h('div', null,
-        field('Lever pattern', seg([['ISO (Europe)', 'ISO'], ['SAE (John Deere / US)', 'SAE']], s.controls.pattern, (v) => { s.controls.pattern = v; set(); })),
+        field('Lever pattern', seg([['ISO (Europe)', 'ISO'], ['SAE (North America)', 'SAE']], s.controls.pattern, (v) => { s.controls.pattern = v; set(); })),
         h('p', { class: 'note' }, 'ISO: left lever = stick & swing, right lever = boom & bucket. SAE swaps boom and stick between the hands.'),
         range('Stick deadzone', s.controls.deadzone, 0, 0.35, 0.01, (v) => { s.controls.deadzone = v; set(); }, pct),
         range('Response curve (soft centre)', s.controls.expo, 0, 0.9, 0.05, (v) => { s.controls.expo = v; set(); }, pct),
