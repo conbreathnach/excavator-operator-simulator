@@ -490,6 +490,7 @@ export class MenuUI {
         h('p', { class: 'note' }, 'Quality changes texture sizes, draw distance and ground detail. It applies when a site is loaded.'),
         field('Shadows', seg([['Off', 'off'], ['Low', 'low'], ['Medium', 'medium'], ['High', 'high']], s.graphics.shadows, (v) => { s.graphics.shadows = v; set(); })),
         range('Resolution scale', s.graphics.renderScale, 0.5, 1.5, 0.05, (v) => { s.graphics.renderScale = v; set(); }, pct),
+        h('div', { class: 'tog-list' }, toggle('Automatic resolution', s.graphics.dynRes, (v) => { s.graphics.dynRes = v; set(); }, 'Lowers the resolution a little while the frame rate drops, and brings it back when it recovers')),
         range('Cab field of view', s.graphics.fov, 50, 100, 1, (v) => { s.graphics.fov = v; set(); }, (v) => `${Math.round(v)}°`),
         h('div', { class: 'tog-list' },
           toggle('Look at the attachment', s.graphics.autoLook, (v) => { s.graphics.autoLook = v; set(); }, 'The cab view follows the height of the tool'),

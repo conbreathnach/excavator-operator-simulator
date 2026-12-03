@@ -54,17 +54,41 @@ let sitemap = null;
 let starting = false;
 let menuRaf = 0;
 
-function applySettings() {
-  const s = settings;
-  input.applySettings(s.controls);
-  touch.setPattern(s.controls.pattern);
-  touch.setStyle(s.touch.size, s.touch.opacity);
-  const pr = Math.min(devicePixelRatio, 1.5) * s.graphics.renderScale;
+// resolution: the chosen scale, times the automatic one that keeps the frame rate up
+const dynRes = { scale: 1, t: 0, frames: 0 };
+function applyPixelRatio() {
+  const g = settings.graphics;
+  const pr = Math.min(devicePixelRatio, 1.5) * g.renderScale * (g.dynRes ? dynRes.scale : 1);
   if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) {
     renderer.setPixelRatio(pr);
     renderer.setSize(innerWidth, innerHeight);
     if (game) game.onResize();
   }
+}
+
+// every few seconds: drop the resolution a step while the frame rate is poor, raise it again
+// while there is time to spare (a display capped at 30 Hz only ever costs the first steps)
+function dynResUpdate(dt) {
+  if (!settings.graphics.dynRes || !game || game.paused || document.hidden) { dynRes.t = 0; dynRes.frames = 0; return; }
+  dynRes.t += dt;
+  dynRes.frames++;
+  if (dynRes.t < 4) return;
+  const fps = dynRes.frames / dynRes.t;
+  dynRes.t = 0;
+  dynRes.frames = 0;
+  let s = dynRes.scale;
+  if (fps < 24 && s > 0.5) s = Math.max(0.5, s * 0.85);
+  else if (fps < 40 && s > 0.72) s = Math.max(0.72, s * 0.88);
+  else if (fps > 55 && s < 1) s = Math.min(1, s * 1.1);
+  if (s !== dynRes.scale) { dynRes.scale = s; applyPixelRatio(); }
+}
+
+function applySettings() {
+  const s = settings;
+  input.applySettings(s.controls);
+  touch.setPattern(s.controls.pattern);
+  touch.setStyle(s.touch.size, s.touch.opacity);
+  applyPixelRatio();
   sound.setVolumes(s.audio);
   if (game) game.applySettings(s);
   if (showroom) showroom.sky.setShadowQuality(s.graphics.shadows);
@@ -232,6 +256,7 @@ function gameEvent(ev) {
 
 function gameFrame(dt) {
   if (!game.paused) sound.update(dt, game);
+  dynResUpdate(dt);
   if (sitemap) sitemap.update(dt);
   updateTouch();
 }

@@ -888,7 +888,19 @@ export class Props {
 
   // let everything drop and come to rest before the player arrives
   settle(steps = 150) {
+    // at least `steps`, then on until everything sleeps (boulders on a bench take a while to stop
+    // rolling), within a time budget; the last slow movers are put to sleep where they are
+    const t0 = performance.now();
+    const awake = () => this.items.filter((it) => !it.gone && !it.prop.body.isSleeping());
     for (let i = 0; i < steps; i++) this.ph.step(1 / 60);
+    for (let i = steps; steps > 30 && i < 900 && performance.now() - t0 < 2500; i += 30) {
+      if (!awake().length) break;
+      for (let k = 0; k < 30; k++) this.ph.step(1 / 60);
+    }
+    for (const it of awake()) {
+      const v = it.prop.body.linvel();
+      if (Math.hypot(v.x, v.y, v.z) < 0.35) it.prop.body.sleep();
+    }
     for (const it of this.items) {
       const p = it.prop.body.translation(), r = it.prop.body.rotation();
       it.prop.home = { x: p.x, y: p.y, z: p.z, q: new THREE.Quaternion(r.x, r.y, r.z, r.w) };
