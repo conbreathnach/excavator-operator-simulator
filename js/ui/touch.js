@@ -52,9 +52,14 @@ export class TouchControls {
     pause.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('pause'); });
     const map = h('button', { class: 'hud-btn', title: 'Site map' }, '🗺');
     map.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('map'); });
+    const coupler = h('button', { class: 'hud-btn', title: 'Quick coupler (hold)' }, '🔗');
+    coupler.addEventListener('pointerdown', (e) => { e.preventDefault(); this.coupler = true; this.used = true; });
+    coupler.addEventListener('pointerup', () => { this.coupler = false; });
+    coupler.addEventListener('pointercancel', () => { this.coupler = false; });
+    coupler.addEventListener('pointerleave', () => { this.coupler = false; });
     const truck = h('button', { class: 'hud-btn', title: 'Call or send off the tipper' }, '🚚');
     truck.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('truck'); });
-    top.append(truck, horn, map, cam, pause);
+    top.append(coupler, truck, horn, map, cam, pause);
     this.layer.appendChild(top);
     // drag to look on the open screen
     this._lookId = null;

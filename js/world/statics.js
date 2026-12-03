@@ -57,14 +57,15 @@ export class Statics {
   near(x, z) { return this.grid.get(this._key(Math.floor(x / this.cell), Math.floor(z / this.cell))); }
 
   // Deepest penetration of a sphere into any shape. Returns the depth (0 = free) and writes the
-  // push-out normal (pointing from the shape towards the sphere centre) into `out`.
-  sphere(x, y, z, r, out) {
+  // push-out normal (pointing from the shape towards the sphere centre) into `out`. Shapes tagged
+  // `skip` are ignored.
+  sphere(x, y, z, r, out, skip = null) {
     const L = this.near(x, z), nL = L ? L.length : 0, D = this.dyn;
     if (!nL && !D.length) return 0;
     let best = 0;
     for (let n = 0; n < nL + D.length; n++) {
       const c = n < nL ? this.items[L[n]] : D[n - nL];
-      if (y + r < c.y0 || y - r > c.y1) continue;
+      if (y + r < c.y0 || y - r > c.y1 || (skip && c.tag === skip)) continue;
       const dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz > (c.R + r) * (c.R + r)) continue;
       let pen = 0, nx = 0, ny = 0, nz = 0;

@@ -723,7 +723,9 @@ class Planner {
     }
     // big loose things on the ground
     const props = this.relaxed ? null : game.props;
-    if (props) for (const fp of props.footprints()) {
+    const fps = props ? props.footprints() : [];
+    if (game.yard) fps.push(...game.yard.footprints());
+    for (const fp of fps) {
       if (fp.hx < 0.25 && fp.hz < 0.25) continue;
       const rr = Math.hypot(fp.hx, fp.hz) + 0.2;
       const i0 = Math.max(0, Math.floor((fp.x - rr - this.x0) / cell)), i1 = Math.min(nx - 1, Math.ceil((fp.x + rr - this.x0) / cell));

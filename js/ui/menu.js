@@ -553,6 +553,11 @@ function liveryPicker(value, onchange) {
 export function fixLoadout(setup) {
   const m = machineById(setup.machine);
   const lo = setup.loadout;
+  if (lo.tool === 'none') { // the attachment was set down on site: the bare coupler stays bare
+    lo.thumb = false;
+    if (lo.tilt && !TILTROTATOR_CLASSES.includes(m.klass)) lo.tilt = false;
+    return;
+  }
   if (!toolSizes(lo.tool, m.klass)) { lo.tool = 'bucket'; }
   const sizes = toolSizes(lo.tool, m.klass);
   if (!sizes.includes(lo.size)) lo.size = sizes[Math.min(1, sizes.length - 1)];

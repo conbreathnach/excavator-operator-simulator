@@ -338,7 +338,7 @@ export class ToolWork {
   }
   toolMass() {
     const rig = this.ex.rig;
-    let m = rig.tool.mass || 500;
+    let m = rig.tool.mass ?? 500;
     if (rig.coupler) m += rig.coupler.mass || 0;
     if (rig.tilt) m += rig.tilt.mass || 0;
     if (rig.thumb) m += (rig.tool.mass || 500) * 0.25;

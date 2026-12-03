@@ -577,6 +577,8 @@ export class Excavator {
       list[n++] = c;
       return c;
     };
+    // a bare coupler has to get right in among a parked tool's ears to pick it up
+    const bare = this.rig.tool.kind === 'none';
     for (const pr of this.probes) {
       pr.on = false;
       const rw = _pw.copy(pr.pb).applyQuaternion(R).add(p);
@@ -592,7 +594,7 @@ export class Excavator {
         }
       }
       if (st) {
-        const pen = st.sphere(rw.x, rw.y, rw.z, pr.r, _sn);
+        const pen = st.sphere(rw.x, rw.y, rw.z, pr.r, _sn, bare && pr.kind !== 'house' && pr.kind !== 'houseHi' && pr.kind !== 'under' ? 'parked' : null);
         if (pen > 0) {
           const c = rec(pr, true, 0.45);
           c.nW.set(_sn.x, _sn.y, _sn.z);

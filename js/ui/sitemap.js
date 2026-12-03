@@ -235,6 +235,22 @@ export class SiteMap {
       ctx.fillStyle = def.steel ? '#9fb4c8' : def.rock ? '#b9b2a6' : /^(pallet|log|sleeper)/.test(k) ? '#c9a26b' : /^(cone|barrier|jersey)/.test(k) ? '#ff7a2f' : '#e8d27a';
       ctx.fillRect(x - 1.3, y - 1.3, 2.6, 2.6);
     }
+    // spare attachments lying about, for the quick coupler
+    if (g.yard) {
+      ctx.fillStyle = '#f08a24';
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1;
+      for (const it of g.yard.items) {
+        const b = it.box, [x, y] = this._m(b ? b.x : it.pos.x, b ? b.z : it.pos.z);
+        const hx = Math.max(1.8, (b ? b.hx : 0.5) * s), hz = Math.max(1.8, (b ? b.hz : 0.5) * s);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-(b ? b.ry : 0));
+        ctx.fillRect(-hx, -hz, hx * 2, hz * 2);
+        ctx.strokeRect(-hx, -hz, hx * 2, hz * 2);
+        ctx.restore();
+      }
+    }
     const ex = g.ex, P = ex.p, yaw = ex.yaw, sw = ex.q.swing;
     const [mx, my] = this._m(P.x, P.z);
     const spec = ex.spec, Tr = spec.track;
@@ -292,7 +308,7 @@ export class SiteMap {
 
   _legendHtml() {
     if (this.mode === 'cutfill') return '<span class="lg-cf"><i></i></span><small>cut 2.5 m</small><small>0</small><small>fill 2.5 m</small>';
-    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
+    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#f08a24"></i>spare tools</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
   }
 
   dispose() {

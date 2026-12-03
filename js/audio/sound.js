@@ -264,6 +264,7 @@ export class Sound {
     for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep]) v.g.gain.setTargetAtTime(0, t, 0.05);
     this.hornG.gain.setTargetAtTime(0, t, 0.05);
     if (this.tk) { this.tk.g.gain.setTargetAtTime(0, t, 0.1); this.tk.beepG.gain.setTargetAtTime(0, t, 0.02); }
+    if (this.cq) this.cq.g.gain.setTargetAtTime(0, t, 0.02);
   }
 
   _play(buf, gain, rate = 1, dest = this.fxBus, when = 0) {
@@ -418,8 +419,9 @@ export class Sound {
     S(this.beep.g.gain, beepOn ? 0.06 : 0, 0.008);
     // horn
     S(this.hornG.gain, game.input.state.horn ? 0.11 : 0, 0.015);
-    // the tipper lorry
+    // the tipper lorry, and the quick coupler
     this._truck(dt, game);
+    this._coupler(dt, game);
     // ambience
     if (this.amb) {
       const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
@@ -456,6 +458,32 @@ export class Sound {
     this._tkBeep = 0;
     this._tkLatch = 0;
     this._tkAcc = 0;
+  }
+
+  // quick coupler: the unlock alarm while it is open, clunks as it latches and lets go
+  _coupler(dt, game) {
+    const a = game.yard && game.yard.audio;
+    if (!a) return;
+    const c = this.ctx, t = c.currentTime;
+    if (!this.cq) {
+      const o = c.createOscillator(); o.type = 'square'; o.frequency.value = 2350;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2350; bp.Q.value = 6;
+      const g = c.createGain(); g.gain.value = 0;
+      o.connect(bp).connect(g).connect(this.cabLP);
+      o.start();
+      this.cq = { g, t: 0 };
+    }
+    this.cq.t = a.unlock ? this.cq.t + dt : 0;
+    const on = a.unlock && this.cq.t % 0.36 < 0.18;
+    this.cq.g.gain.setTargetAtTime(on ? 0.05 * this.vol.alarms : 0, t, 0.004);
+    const B = this.bufs;
+    for (const ev of a.events) {
+      if (ev === 'latch' || ev === 'unlatch') {
+        this._play(B.clang[1], 0.5 * this.vol.effects, ev === 'latch' ? 0.75 : 0.6);
+        this._play(B.thud[0], 0.6 * this.vol.effects, 1.2, this.fxBus, 0.05);
+      } else if (ev === 'thud') this._play(B.thud[Math.floor(Math.random() * 3)], 0.7 * this.vol.effects, 0.8 + Math.random() * 0.2);
+    }
+    a.events.length = 0;
   }
 
   _airBrake() {

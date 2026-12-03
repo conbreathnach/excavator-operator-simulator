@@ -950,6 +950,13 @@ function buildMagnet(d, spec, livery) {
 }
 
 // ------------------------------------------------------------------ factory
+// nothing on the quick coupler (the tool has been set down): just its lower pins
+function buildNone(d) {
+  const grp = new THREE.Group();
+  grp.name = 'no-tool';
+  return { group: grp, kind: 'none', width: 0.1 * d.k, R: 0.12 * d.k, colliders: [], probes: [], meta: { tip: [0.06 * d.k, 0], cutPts: [] }, mass: 0 };
+}
+
 export function buildTool(loadout, spec, arm, livery) {
   const d = toolDims(spec, arm);
   const t = loadout.tool;
@@ -962,6 +969,7 @@ export function buildTool(loadout, spec, arm, livery) {
   else if (t === 'ripper') tool = buildRipper(d, spec, livery);
   else if (t === 'compactor') tool = buildCompactor(d, spec, livery);
   else if (t === 'magnet') tool = buildMagnet(d, spec, livery);
+  else if (t === 'none') tool = buildNone(d);
   else tool = buildBucket('bucket', d, spec, loadout.size || 0.9, livery);
   tool.dims = d;
   return tool;

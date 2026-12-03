@@ -115,6 +115,7 @@ export const toolTypeById = (id) => TOOL_TYPES.find((t) => t.id === id) || TOOL_
 
 export function toolSizes(typeId, klass) {
   const t = toolTypeById(typeId);
+  if (!t) return null; // 'none': the bare coupler
   if (t.sizes.auto) return t.sizes.auto;
   return t.sizes[klass] || null;
 }
@@ -129,6 +130,7 @@ export function defaultLoadout(machine) {
 }
 
 export function describeLoadout(lo) {
+  if (lo.tool === 'none') return lo.tilt ? 'Tiltrotator, no attachment' : 'Quick coupler, no attachment';
   const t = toolTypeById(lo.tool);
   let s = t.name;
   if (['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger'].includes(lo.tool)) s += ` ${Math.round(lo.size * 1000)} mm`;

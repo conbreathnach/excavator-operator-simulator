@@ -64,6 +64,9 @@ export class Hud {
     // tipper lorry status
     this.truck = el('div', 'hud-truck');
     this.root.appendChild(this.truck);
+    this.hint = el('div', 'hud-hint');
+    this.hint.style.display = 'none';
+    this.root.appendChild(this.hint);
     this.q = (sel) => this.root.querySelector(sel);
     this._t = 0;
     this._lastInfo = '';
@@ -171,6 +174,8 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
+    const ht = game.yard ? game.yard.hint : '';
+    if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
     const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${tool.kind}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}`;
@@ -209,6 +214,7 @@ function helpRows(dev, pattern, ex) {
     if (tilt || ex.spec.boom.swing) rows.push(['D-pad ↔', tilt ? 'tilt' : 'boom offset']);
     if (tilt || kind === 'grapple') rows.push(['X · Y', 'rotate']);
     if (aux) rows.push([aux[1] ? 'A · B' : 'A', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
+    rows.push(['R3 (hold)', kind === 'none' ? 'pick up a tool' : 'set the tool down']);
     rows.push(['L3 L3', 'call · send off the tipper']);
     rows.push(['View · Menu', 'camera · pause']);
   } else {
@@ -222,6 +228,7 @@ function helpRows(dev, pattern, ex) {
     if (ex.spec.boom.swing) rows.push(['[ · ]', 'boom offset']);
     if (aux) rows.push([aux[1] ? 'Space · N' : 'Space', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
     rows.push(['Shift', 'fine control']);
+    rows.push(['X (hold)', kind === 'none' ? 'pick up a tool' : 'set the tool down']);
     rows.push(['H H · 7', 'call · send off the tipper']);
     rows.push(['Tab · Esc', 'camera · pause']);
     rows.push(['F1', 'hide hints']);

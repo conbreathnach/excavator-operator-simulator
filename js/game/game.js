@@ -17,6 +17,7 @@ import { CameraRig } from './camera.js';
 import { Hud } from '../ui/hud.js';
 import { Rain } from '../gfx/rain.js';
 import { TruckSystem } from '../world/truck.js';
+import { ToolYard } from '../world/toolyard.js';
 
 const STEP = 1 / 60;
 
@@ -117,6 +118,8 @@ export class Game {
     });
     if (ms) this.ex.restore(ms);
     this.physics.setMachine(this.ex);
+    // spare attachments on site and the quick coupler that swaps them
+    this.yard = new ToolYard(this, o.yard || null);
     this.camRig = new CameraRig(this.camera);
     if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
@@ -228,6 +231,7 @@ export class Game {
     if (this.autopilot) this.autopilot(this.time, c);
     this.ex.setLevers(this.input.state);
     this.ex.update(dt, c);
+    this.yard.step(dt);
     this.trucks.step(dt);
     this.physics.step(dt);
     this.particles.update(dt);
@@ -307,6 +311,7 @@ export class Game {
     this.ex = new Excavator(this.env, { machine: setup.machine, livery: setup.livery, loadout: setup.loadout, x, z, yaw });
     this.ex.engine.hours = engine.hours;
     this.physics.setMachine(this.ex);
+    this.yard.onMachine();
     this.emit('machine', this.ex);
   }
 
@@ -314,7 +319,7 @@ export class Game {
     return {
       v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, timeFlow: this.timeFlow, playTime: this.playTime,
-      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(),
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(),
     };
   }
 
@@ -328,6 +333,7 @@ export class Game {
     this.water.dispose();
     this.decor.dispose();
     this.trucks.dispose();
+    this.yard.dispose();
     this.props.dispose();
     this.physics.dispose();
     this.rain.dispose();

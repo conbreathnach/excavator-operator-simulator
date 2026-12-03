@@ -287,7 +287,7 @@ async function continueSave(slot) {
   const ms = d.machine || {};
   await startGame({
     map: d.map, seed: d.seed, machine: ms.machine, livery: ms.livery, loadout: ms.loadout,
-    machineState: d.machine, terrainChunks: d.terrain, props: d.props, trucks: d.trucks, hours: d.hours, overcast: d.overcast, rain: d.rain, timeFlow: d.timeFlow, playTime: d.playTime,
+    machineState: d.machine, terrainChunks: d.terrain, props: d.props, trucks: d.trucks, yard: d.yard, hours: d.hours, overcast: d.overcast, rain: d.rain, timeFlow: d.timeFlow, playTime: d.playTime,
   });
 }
 
