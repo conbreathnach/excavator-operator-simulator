@@ -206,6 +206,8 @@ async function startGame(opts, setup) {
     g.on('event', gameEvent);
     g.on('frame', gameFrame);
     g.on('machine', (ex) => { sound.setMachine(ex); touch.configure(ex); });
+    // the machine set down on its tracks: a heavy thump and the clank of the running gear
+    g.on('recovered', () => { sound.impact('earth', 1); sound.impact('steel', 0.6); });
     g.on('weather', (r) => sound.setAmbient(g.mapDef.id, r));
     sound.bindPhysics(g.physics, g);
     sound.setMachine(g.ex);
@@ -363,6 +365,11 @@ const menus = new MenuUI(ui, input, {
     game.swapMachine(setup);
     resume();
     game.hud.toast(`${game.ex.spec.name} delivered`, 2000);
+  },
+  overturned: () => !!game && game.ex.tilt > 0.87,
+  recover: () => {
+    resume();
+    game.recoverMachine();
   },
   truckLabel: () => (game && game.trucks ? game.trucks.actionLabel() : ''),
   callTruck: () => {

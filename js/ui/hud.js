@@ -57,6 +57,13 @@ export class Hud {
     this.root.appendChild(this.stats);
     this.warn = el('div', 'hud-warn');
     this.root.appendChild(this.warn);
+    // overturned: call the recovery crane
+    this.recover = el('div', 'hud-recover');
+    this.recover.innerHTML = '<b>Machine overturned</b><button class="btn primary">🏗 Call the recovery crane</button><small></small>';
+    this.recover.style.display = 'none';
+    this.recover.querySelector('button').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.onAction) this.onAction('recover'); });
+    this.root.appendChild(this.recover);
+    this._recKey = '';
     // control hints for the device in use
     this.help = el('div', 'hud-help');
     this.root.appendChild(this.help);
@@ -152,8 +159,16 @@ export class Hud {
       this.incl.classList.toggle('danger', deg > 20);
     } else this.incl.style.display = 'none';
     // warnings
+    const over = (game.overturnT || 0) > 2;
+    const rk = over ? input.lastDevice || 'keyboard' : '';
+    if (rk !== this._recKey) {
+      this._recKey = rk;
+      this.recover.style.display = over ? '' : 'none';
+      this.recover.querySelector('small').textContent = rk === 'gamepad' ? 'or press ☰ and pick Recover machine' : rk === 'touch' ? '' : 'or press Esc and pick Recover machine';
+    }
     let warn = '';
-    if (deg > 24) warn = '⚠ TIP-OVER RISK';
+    if (over) warn = '';
+    else if (deg > 24) warn = '⚠ TIP-OVER RISK';
     else if (ex.engine.fuel < 0.08) warn = '⛽ LOW FUEL';
     else if (Math.max(ex.press.boom, ex.press.stick, ex.press.bucket) > 1) warn = 'RELIEF';
     if (this.warn.textContent !== warn) this.warn.textContent = warn;

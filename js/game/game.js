@@ -251,7 +251,77 @@ export class Game {
     this.physics.step(dt);
     this.particles.update(dt);
     this.terrain.relax(10);
+    // on its side or roof for a while: the HUD offers the recovery crane
+    this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
     this.emit('step', dt);
+  }
+
+  // ---------------------------------------------------------------- recovery
+  // A recovery crane lifts the machine and sets it back on its tracks on firm, level, open
+  // ground nearby, house straight and arm tucked. Whatever was in the bucket spills first.
+  recoverMachine() {
+    const ex = this.ex, from = ex.p.clone();
+    this.physics.releaseAll();
+    ex.work.dropLoad();
+    ex.tuck();
+    const spot = this._recoverySpot(ex.planBounds());
+    ex.place(spot.x, spot.z, spot.yaw);
+    this.physics.teleportMachine();
+    this.physics.wakeNear(from.x, from.z, 8 * ex.spec.s + 4);
+    this.overturnT = 0;
+    this.hud.toast('🏗 The recovery crane set the machine back on its tracks', 3000);
+    this.emit('recovered', spot);
+    return spot;
+  }
+
+  _recoverySpot(b) {
+    const ex = this.ex, t = this.terrain, st = this.statics, s = ex.spec.s;
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(ex.R);
+    const yaw0 = Math.hypot(f.x, f.z) > 0.25 ? Math.atan2(-f.x, -f.z) : 0;
+    const m = 0.35, x0 = b.x0 - m, x1 = b.x1 + m, z0 = b.z0 - m, z1 = b.z1 + m;
+    const R = Math.hypot(Math.max(-x0, x1), Math.max(-z0, z1));
+    const maxSpread = 0.09 * (b.tz1 - b.tz0) + 0.06; // about 5 degrees along the tracks
+    const nx = Math.ceil((x1 - x0) / 0.9), nz = Math.ceil((z1 - z0) / 0.9);
+    const wet = this.water && this.water.enabled;
+    const test = (cx, cz, yaw) => {
+      if (!t.inside(cx, cz, R + 3)) return -1;
+      const c = Math.cos(yaw), sn = Math.sin(yaw);
+      let lo = Infinity, hi = -Infinity;
+      for (const k of ex.contacts) {
+        const h = t.heightAt(cx + k.pb.x * c + k.pb.z * sn, cz - k.pb.x * sn + k.pb.z * c);
+        if (h < lo) lo = h;
+        if (h > hi) hi = h;
+      }
+      if (hi - lo > maxSpread) return -1;
+      if (wet && lo < t.waterLevel + 0.15) return -1;
+      // nothing built, standing or parked in the way, and no bank for the house or arm to sit in
+      for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+        const lx = x0 + ((x1 - x0) * i) / nx, lz = z0 + ((z1 - z0) * j) / nz;
+        const px = cx + lx * c + lz * sn, pz = cz - lx * sn + lz * c;
+        if (t.heightAt(px, pz) > hi + 0.75 * s) return -1;
+        if (st.inside(px, hi + 0.4 * s, pz, 0.15) || st.inside(px, hi + b.y1 * 0.5, pz, 0.15) || st.inside(px, hi + b.y1 * 0.9, pz, 0.15)) return -1;
+      }
+      // and no loose objects
+      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+      if (this.physics.propsInBox(cx + mx * c + mz * sn, hi + b.y1 / 2 + 0.15, cz - mx * sn + mz * c, (x1 - x0) / 2, b.y1 / 2, (z1 - z0) / 2, yaw)) return -1;
+      return hi - lo;
+    };
+    const yaws = [yaw0, yaw0 + Math.PI, yaw0 + Math.PI / 2, yaw0 - Math.PI / 2];
+    for (const r of [0, 1.5, 3, 4.5, 6, 8, 10, 13, 16, 20, 25, 30, 36, 44, 52, 62, 75]) {
+      const n = r === 0 ? 1 : Math.max(8, Math.ceil((2 * Math.PI * r) / 2.2));
+      let best = null;
+      for (let a = 0; a < n; a++) {
+        const ang = yaw0 + (a / n) * 2 * Math.PI, cx = ex.p.x + Math.sin(ang) * r, cz = ex.p.z + Math.cos(ang) * r;
+        for (const yaw of yaws) {
+          const sc = test(cx, cz, yaw);
+          if (sc >= 0 && (!best || sc < best.sc)) best = { x: cx, z: cz, yaw, sc };
+        }
+      }
+      if (best) return best;
+    }
+    // nowhere near: back to where the machine was delivered
+    const sp = this.info.spawn;
+    return { x: sp.x, z: sp.z, yaw: sp.yaw || 0, sc: 0 };
   }
 
   handleEvent(ev) {
@@ -272,6 +342,7 @@ export class Game {
       case 'hud': hud.showLevers = !hud.showLevers; break;
       case 'help': hud.showHelp = !hud.showHelp; break;
       case 'truck': this.trucks.call(); break;
+      case 'recover': this.recoverMachine(); break;
       case 'stats': hud.showStats = !hud.showStats; break;
       default: this.emit('event', ev);
     }

@@ -213,6 +213,35 @@ export class Excavator {
     }
   }
 
+  // the pose a machine is delivered in (house straight, arm tucked), ready to be lifted by a
+  // recovery crane; leaves the rig posed in the base frame so planBounds() can be read
+  tuck() {
+    const q = this.q, L = this.limits;
+    for (const k in this.qd) this.qd[k] = 0;
+    q.swing = 0; q.offset = 0; q.tilt = 0;
+    q.boom = clamp(0.3, L.boom[0], L.boom[1]);
+    q.stick = clamp(-1.75, L.stick[0], L.stick[1]);
+    q.bucket = clamp(-0.9, L.bucket[0], L.bucket[1]);
+    this.v.set(0, 0, 0); this.w.set(0, 0, 0);
+    for (const c of this.contacts) { c.dt = c.dl = 0; c.on = false; c.fn = 0; }
+    this._poseLocal();
+  }
+
+  // the machine's plan in its own frame (x across, z along, forward is -z) after _poseLocal:
+  // tracks, house and arm with their probe radii, plus the height of its top and the track span
+  planBounds() {
+    const T = this.spec.track, hw = (T.gauge + T.shoe) / 2, s = this.spec.s;
+    const b = { x0: -hw, x1: hw, z0: Infinity, z1: -Infinity, y1: 2.4 * s, tz0: Infinity, tz1: -Infinity };
+    for (const c of this.contacts) { b.tz0 = Math.min(b.tz0, c.pb.z); b.tz1 = Math.max(b.tz1, c.pb.z); }
+    b.z0 = b.tz0 - 0.35 * s; b.z1 = b.tz1 + 0.35 * s;
+    for (const p of this.probes) {
+      b.x0 = Math.min(b.x0, p.pb.x - p.r); b.x1 = Math.max(b.x1, p.pb.x + p.r);
+      b.z0 = Math.min(b.z0, p.pb.z - p.r); b.z1 = Math.max(b.z1, p.pb.z + p.r);
+      b.y1 = Math.max(b.y1, p.pb.y + p.r);
+    }
+    return b;
+  }
+
   get yaw() {
     _tmp.set(0, 0, -1).applyQuaternion(this.R);
     return Math.atan2(-_tmp.x, -_tmp.z);

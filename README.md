@@ -58,7 +58,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - Collisions between every part of the machine (house, tracks, boom, stick, tool) and the ground, buildings, cabins, fences and loose objects.
 - Real loads on the machine:
   - press down hard enough and the tracks lift off the ground;
-  - lift too much on a slope and it tips;
+  - lift too much on a slope and it tips. If it goes right over, a recovery crane sets it back on its tracks on level ground nearby (pause menu → **Recover machine**, which also gets you out of a hole you can't climb out of);
   - use the arm as a lever, pushing the bucket down to raise the front of the tracks.
 - Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
 - Trees can be pushed over:

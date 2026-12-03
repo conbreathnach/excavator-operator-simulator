@@ -15,6 +15,8 @@ const GROUPS_WORLD = groups(G_WORLD, G_PROP);
 const GROUPS_TERRAIN = groups(G_WORLD | G_GROUND, G_PROP);
 // soft parts (a tree's crown) rest on the ground but pass through the machine, buildings and other props
 const GROUPS_SOFT = groups(G_PROP, G_GROUND);
+// a query that meets every prop shape (soft ones too) and nothing else
+const QUERY_PROPS = groups(G_MACHINE | G_GROUND, G_PROP);
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
 
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -73,6 +75,27 @@ export class Physics {
       if (Math.abs(p.x - it.x) < pr.radius + 3 && Math.abs(p.z - it.z) < pr.radius + 3) pr.body.wakeUp();
     }
   }
+
+  // wake whatever rests within r of a point (the machine was lifted away from it)
+  wakeNear(x, z, r) {
+    for (const pr of this.props) {
+      const p = pr.body.translation();
+      if (Math.abs(p.x - x) < r + pr.radius && Math.abs(p.z - z) < r + pr.radius) pr.body.wakeUp();
+    }
+  }
+
+  // does a loose object (soft crowns included) overlap a box turned by yaw about Y? Used to find
+  // room to set the machine down.
+  propsInBox(x, y, z, hx, hy, hz, yaw) {
+    let hit = false;
+    this.world.intersectionsWithShape({ x, y, z }, { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, new RAPIER.Cuboid(hx, hy, hz),
+      () => { hit = true; return false; }, undefined, QUERY_PROPS);
+    return hit;
+  }
+
+  // the machine jumped (set down by the recovery crane): its kinematic bodies move straight there
+  // instead of sweeping across the site and through everything in between
+  teleportMachine() { for (const p of this.parts) p.last.set(1e9, 1e9, 1e9); }
 
   _chunkCollider(key) {
     const t = this.t, n = t.chunksPerSide, c = t.chunk, W = t.N + 1;

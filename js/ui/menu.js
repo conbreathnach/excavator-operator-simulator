@@ -384,13 +384,18 @@ export class MenuUI {
     this.inGame = true;
     this.closeAll();
     const info = this.ctx.gameInfo();
+    // on its side, on its roof or stuck: a recovery crane sets it back on its tracks nearby
+    const over = !!(this.ctx.overturned && this.ctx.overturned());
+    const recover = btn('Recover machine', over ? 'primary' : '', () => this.ctx.recover(), over ? { 'data-first': '' } : {});
     const el = h('div', { class: 'screen dim pause-screen' },
       h('div', { class: 'menu-main pause' },
-        h('div', { class: 'pause-title' }, 'Paused'),
+        h('div', { class: 'pause-title' }, over ? 'Machine overturned' : 'Paused'),
         h('div', { class: 'pause-info' }, info),
-        btn('Resume', 'primary', () => this.ctx.resume(), { 'data-first': '' }),
+        ...(over ? [recover] : []),
+        btn('Resume', over ? '' : 'primary', () => this.ctx.resume(), over ? {} : { 'data-first': '' }),
         btn('Change attachment', '', () => this.showToolSwap()),
         btn('Change machine', '', () => this.showMachineSwap()),
+        ...(over ? [] : [recover]),
         btn('Site map', '', () => this.ctx.showMap()),
         ...(this.ctx.truckLabel && this.ctx.truckLabel() ? [btn(this.ctx.truckLabel(), '', () => this.ctx.callTruck())] : []),
         btn('Time & weather', '', () => this.showTime()),
