@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1b1d1f" />
+  <meta name="description" content="GROUNDWORK - a realistic excavator operator simulator in your browser. Dig, load trucks, break rock and move material on huge procedurally generated building sites." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>GROUNDWORK — Excavator Operator Simulator</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./js/lib/three.module.min.js",
+        "rapier": "./js/lib/rapier.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="ui"></div>
+  <div id="loading">
+    <div class="load-inner">
+      <div class="logo">GROUND<span>WORK</span></div>
+      <div class="sub">Excavator Operator Simulator</div>
+      <div class="bar"><div id="load-fill"></div></div>
+      <div id="load-text">Starting engine…</div>
+    </div>
+  </div>
+  <noscript>This game needs JavaScript and WebGL 2.</noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

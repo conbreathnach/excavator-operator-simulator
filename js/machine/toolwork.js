@@ -1,0 +1,997 @@
+// Tool <-> world interaction.
+//  * Cutters: the bucket teeth / blade edge / ripper tip sweep through the heightfield and
+//    cut every column they pass under. The cut material goes into the bucket (collect),
+//    is pushed ahead (push) or is loosened in place (loosen). Cutting resistance comes
+//    from the engaged section ahead of the edge and the soil hardness.
+//  * Displacers: sample points on the bucket shell / blade face push loose material aside.
+//  * Payload: the bucket's real inner profile is clipped by a gravity-level free surface to
+//    find how much it can hold in its current orientation; the excess spills as clods.
+//  * Auxiliary hydraulics: thumb, grapple, hammer, auger, compaction plate, magnet, shake.
+import * as THREE from 'three';
+import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
+import { clamp, damp, smoothstep } from '../core/util.js';
+import { offsetPath } from './attachments.js';
+import { soilClumpTexture } from '../gfx/textures.js';
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
+const K_CUT = 150000; // Pa: cutting resistance of an engaged section at hardness 1
+const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+
+// ------------------------------------------------------------------ 2D polygon helpers
+function polyArea(p) {
+  let a = 0;
+  for (let i = 0, n = p.length; i < n; i++) {
+    const q = p[i], r = p[(i + 1) % n];
+    a += q[0] * r[1] - r[0] * q[1];
+  }
+  return Math.abs(a) / 2;
+}
+// keep the part of the polygon with n.p <= L; intersection points are tagged with [2] = 1
+function clipBelow(poly, nx, ny, L) {
+  const out = [];
+  for (let i = 0, n = poly.length; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const da = a[0] * nx + a[1] * ny - L, db = b[0] * nx + b[1] * ny - L;
+    if (da <= 0) out.push(a);
+    if ((da <= 0) !== (db <= 0)) {
+      const t = da / (da - db);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 1]);
+    }
+  }
+  return out;
+}
+function resample(path, step) {
+  const out = [path[0]];
+  let acc = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    let L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let t0 = 0;
+    while (acc + L - t0 * 0 >= step && L > 1e-9) {
+      const need = step - acc;
+      if (need > L) break;
+      t0 += need / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      out.push([a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0]);
+      L -= need;
+      acc = 0;
+    }
+    acc += L;
+  }
+  out.push(path[path.length - 1]);
+  return out;
+}
+
+let fillMat = null;
+function getFillMaterial() {
+  if (!fillMat) fillMat = new THREE.MeshLambertMaterial({ map: soilClumpTexture(128, 66), vertexColors: true });
+  return fillMat;
+}
+
+// ------------------------------------------------------------------ payload mesh inside a bucket
+class FillMesh {
+  constructor(parent, innerW, R) {
+    this.max = 720;
+    this.pos = new Float32Array(this.max * 3);
+    this.nor = new Float32Array(this.max * 3);
+    this.col = new Float32Array(this.max * 3);
+    this.uv = new Float32Array(this.max * 2);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage));
+    g.setDrawRange(0, 0);
+    this.geo = g;
+    this.mesh = new THREE.Mesh(g, getFillMaterial());
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    parent.add(this.mesh);
+    this.w = innerW / 2 - 0.006;
+    this.R = R;
+    this.n = 0;
+    this.seed = Math.random() * 100;
+  }
+  _v(x, u, v, nx, ny, nz, r, g, b) {
+    const i = this.n++;
+    if (i >= this.max) { this.n = this.max; return; }
+    this.pos[i * 3] = x; this.pos[i * 3 + 1] = v; this.pos[i * 3 + 2] = -u;
+    this.nor[i * 3] = nx; this.nor[i * 3 + 1] = ny; this.nor[i * 3 + 2] = nz;
+    this.col[i * 3] = r; this.col[i * 3 + 1] = g; this.col[i * 3 + 2] = b;
+    this.uv[i * 2] = x * 1.6 + u * 0.3; this.uv[i * 2 + 1] = v * 1.6 + u * 1.3;
+  }
+  // triangle in (x,u,v) with the wanted facing (3D vector), flat shaded
+  _tri(A, B, C, want, col) {
+    const ax = A[0], ay = A[2], az = -A[1];
+    const bx = B[0] - ax, by = B[2] - ay, bz = -B[1] - az;
+    const cx = C[0] - ax, cy = C[2] - ay, cz = -C[1] - az;
+    let nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+    const l = Math.hypot(nx, ny, nz);
+    if (l < 1e-10) return;
+    nx /= l; ny /= l; nz /= l;
+    if (nx * want[0] + ny * want[1] + nz * want[2] < 0) { const t = B; B = C; C = t; nx = -nx; ny = -ny; nz = -nz; }
+    for (const P of [A, B, C]) {
+      const k = 0.92 + 0.16 * Math.abs(Math.sin(P[0] * 37.1 + P[1] * 21.7 + P[2] * 13.3 + this.seed));
+      this._v(P[0], P[1], P[2], nx, ny, nz, col[0] * k, col[1] * k, col[2] * k);
+    }
+  }
+  update(poly, up, heapH, col) {
+    this.n = 0;
+    if (!poly || poly.length < 3) { this.mesh.visible = false; return; }
+    const w = this.w;
+    // side caps
+    for (const sx of [-1, 1]) {
+      const want = [sx, 0, 0];
+      for (let i = 1; i < poly.length - 1; i++) {
+        this._tri([sx * w, poly[0][0], poly[0][1]], [sx * w, poly[i][0], poly[i][1]], [sx * w, poly[i + 1][0], poly[i + 1][1]], want, col);
+      }
+    }
+    // free surface (two tagged points)
+    const sp = poly.filter((p) => p[2] === 1);
+    if (sp.length >= 2) {
+      const S1 = sp[0], S2 = sp[1];
+      const nu = up[0], nv = up[1];
+      const want = [0, nv, -nu];
+      const NA = 5, NX = 4;
+      const bump = 0.035 * this.R;
+      const P = [];
+      for (let a = 0; a <= NA; a++) {
+        const t = a / NA;
+        const row = [];
+        for (let b = 0; b <= NX; b++) {
+          const xf = b / NX * 2 - 1;
+          const x = xf * w;
+          const edge = a === 0 || a === NA;
+          const hh = edge ? 0 : heapH * 4 * t * (1 - t) * (1 - 0.55 * xf ** 4)
+            + bump * Math.sin(x * 9.1 + t * 7.3 + this.seed) * Math.sin(t * Math.PI);
+          row.push([x, S1[0] + (S2[0] - S1[0]) * t + nu * hh, S1[1] + (S2[1] - S1[1]) * t + nv * hh]);
+        }
+        P.push(row);
+      }
+      for (let a = 0; a < NA; a++)
+        for (let b = 0; b < NX; b++) {
+          this._tri(P[a][b], P[a + 1][b], P[a + 1][b + 1], want, col);
+          this._tri(P[a][b], P[a + 1][b + 1], P[a][b + 1], want, col);
+        }
+      // close the heap ends
+      if (heapH > 0.005) for (const [bi, sx] of [[0, -1], [NX, 1]]) {
+        for (let a = 1; a < NA - 1; a++) this._tri(P[0][bi], P[a][bi], P[a + 1][bi], [sx, 0, 0], col);
+      }
+    }
+    const g = this.geo;
+    g.setDrawRange(0, this.n);
+    g.attributes.position.needsUpdate = true;
+    g.attributes.normal.needsUpdate = true;
+    g.attributes.color.needsUpdate = true;
+    g.attributes.uv.needsUpdate = true;
+    this.mesh.visible = this.n > 0;
+  }
+  dispose() {
+    this.mesh.parent && this.mesh.parent.remove(this.mesh);
+    this.geo.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ cutting edge
+class Cutter {
+  constructor(obj, pts, dirLocal, opts) {
+    this.obj = obj;
+    this.pts = pts;
+    this.dirLocal = dirLocal.clone().normalize();
+    this.mode = opts.mode;
+    this.chain = opts.chain;
+    this.width = opts.width;
+    this.hardMul = opts.hardMul ?? 1;
+    this.E0 = pts.map(() => V());
+    this.E1 = pts.map(() => V());
+    this.valid = false;
+    this.force = V(); // world, resistance applied next frame
+    this.at = V();
+    this.dirW = V();
+    this.motion = V();
+    this.engaged = 0;
+    this.cutting = false;
+  }
+}
+
+class Displacer {
+  constructor(obj, pts, area, chain) {
+    this.obj = obj;
+    this.pts = pts;
+    this.area = area;
+    this.chain = chain;
+    this.cur = pts.map(() => V());
+    this.prev = pts.map(() => V());
+    this.valid = false;
+    this.force = V();
+    this.at = V();
+    this.n = 0;
+  }
+}
+
+// ------------------------------------------------------------------ main class
+export class ToolWork {
+  constructor(ex, env) {
+    this.ex = ex;
+    this.env = env;
+    this.t = env.terrain;
+    this.load = [0, 0, 0, 0]; // loose m^3 by type in the bucket
+    this.flight = 0; // auger flights load
+    this.hangSwing = V();
+    this._hangVel = V();
+    this._hangP = [V(), V()];
+    this._hangInit = 0;
+    this.fx = { cut: 0, scrape: 0, spill: 0, blows: 0, rock: 0, auger: 0, vibe: 0, scoop: 0, dozer: 0, magnet: 0, hit: 0 };
+    this.shake = 0; this.shakeOffset = 0; this._shakePh = 0;
+    this.hammerPh = 0;
+    this.augerSpin = 0;
+    this.vibeOn = false;
+    this.magnetOn = false;
+    this.capNow = 0;
+    this.capacity = 0;
+    this.fill = 0;
+    this.reach = 5;
+    this.cutForce = 0;
+    this.edit = { i0: 1e9, j0: 1e9, i1: -1, j1: -1 };
+    this.out = { soil: 0, sub: 0, loose: 0, rubble: 0, gravel: 0, bank: 0, hitRock: false, hitCrust: false };
+    this.bladeCutter = null;
+    this.onToolChanged();
+  }
+
+  // ---------------------------------------------------------------- setup per tool
+  onToolChanged() {
+    const ex = this.ex, rig = ex.rig, tool = rig.tool, s = ex.spec.s;
+    if (this.fillMesh) { this.fillMesh.dispose(); this.fillMesh = null; }
+    this.cutters = [];
+    this.displacers = [];
+    const tchain = rig.loadout.tilt ? ['swing', 'boom', 'stick', 'bucket', 'tilt'] : ['swing', 'boom', 'stick', 'bucket'];
+    this.tchain = tchain;
+    const m = tool.meta || {};
+    this.capacity = 0;
+    if (tool.kind === 'bucket') {
+      const tip = m.tip, lip = m.lip;
+      let du = tip[0] - lip[0], dv = tip[1] - lip[1];
+      if (Math.hypot(du, dv) < 1e-4) { const p = m.path, a = p[p.length - 2], b = p[p.length - 1]; du = b[0] - a[0]; dv = b[1] - a[1]; }
+      const dirLocal = V(0, dv, -du);
+      this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), dirLocal, { mode: 'collect', chain: tchain, width: tool.width, hardMul: m.heavy ? 0.85 : m.smooth ? 1.1 : 1 }));
+      // shell samples (slightly outside the outer surface), across the width
+      const outer = offsetPath(m.path, -(m.shellT || 0.02) - 0.012);
+      const rs = resample(outer, 0.13 * Math.max(0.7, s));
+      const nx = Math.max(2, Math.ceil(tool.width / 0.17)) + 1;
+      const pts = [];
+      for (const p of rs) for (let i = 0; i < nx; i++) pts.push(V(-tool.width / 2 + 0.02 + (i / (nx - 1)) * (tool.width - 0.04), p[1], -p[0]));
+      this.displacers.push(new Displacer(tool.group, pts, (0.13 * 0.17), tchain));
+      this.capacity = m.capacity;
+      this.innerW = m.innerW;
+      this.interior = m.interior;
+      this.mouth = m.mouth;
+      // interior centroid and mouth width
+      let cu = 0, cv = 0;
+      for (const p of m.interior) { cu += p[0]; cv += p[1]; }
+      this.centroid = [cu / m.interior.length, cv / m.interior.length];
+      this.mouthW = Math.hypot(m.mouth[1][0] - m.mouth[0][0], m.mouth[1][1] - m.mouth[0][1]);
+      this.fillMesh = new FillMesh(tool.group, m.innerW, tool.R);
+    } else if (tool.kind === 'ripper') {
+      const tip = m.tip;
+      this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), V(0, -0.9, -0.45), { mode: 'loosen', chain: tchain, width: 0.12 * s + 0.05, hardMul: 0.35 }));
+      void tip;
+    } else if (tool.kind === 'forks') {
+      // tine tips push loose material
+      const pts = [];
+      for (const tn of m.tines) for (const f of [0, 0.5, 1]) pts.push(V(tn.x, tn.v0 + (tn.v1 - tn.v0) * f * 0.6, -(tn.top + m.tineT)));
+      this.displacers.push(new Displacer(tool.group, pts, 0.03, tchain));
+    } else if (tool.kind === 'compactor') {
+      const pts = [];
+      for (const a of [-0.45, -0.15, 0.15, 0.45]) for (const c of [-0.45, -0.15, 0.15, 0.45]) pts.push(V(a * m.plateW, c * m.plateL, -(m.plateU - (m.plateU - tool.R) - (tool.R - m.plateU)) - 0.02));
+      // plate face is at -H in the vib frame; use the tool group: plate bottom at -R
+      for (const p of pts) p.z = -tool.R + 0.01;
+      this.displacers.push(new Displacer(tool.group, pts, (m.plateW * m.plateL) / 16, tchain));
+    }
+    // dozer blade
+    const B = ex.rig.model.blade;
+    if (B && !this.bladeCutter) {
+      const edge = [], face = [];
+      const n = Math.max(3, Math.ceil(B.width / 0.18)) + 1;
+      for (let i = 0; i < n; i++) {
+        const x = -B.width / 2 + 0.03 + (i / (n - 1)) * (B.width - 0.06);
+        edge.push(V(x, -B.yPivot + 0.015 * s, -(B.reach + 0.05 * s)));
+        for (const f of [0.25, 0.55, 0.85]) face.push(V(x, -B.yPivot + B.height * f, -(B.reach - 0.04 * s - Math.sin(f * 2) * B.height * 0.12)));
+      }
+      this.bladeCutter = new Cutter(B.pivot, edge, V(0, -0.15, -1), { mode: 'push', chain: ['blade'], width: B.width, hardMul: 1.2 });
+      this.bladeDisp = new Displacer(B.pivot, face, 0.18 * B.height * 0.3, ['blade']);
+    }
+    if (this.bladeCutter) { this.cutters.push(this.bladeCutter); this.displacers.push(this.bladeDisp); this.bladeCutter.valid = false; this.bladeDisp.valid = false; }
+    this.flight = 0;
+    this.load = [0, 0, 0, 0];
+    this._hangInit = 0;
+    this.hangSwing.set(0, 0, 0);
+    this._hangVel.set(0, 0, 0);
+  }
+
+  dropLoad() {
+    // empty the bucket onto the ground below it (used when swapping tools)
+    const v = this.loadVolume();
+    if (v > 0.001 && this.ex.rig.tool.kind === 'bucket') {
+      const p = this.ex.rig.tool.group.getWorldPosition(_a);
+      const type = this.mainType();
+      if (this.t.inside(p.x, p.z, 2)) this.t.deposit(p.x, p.z, v, type, 0.6);
+    }
+    this.load = [0, 0, 0, 0];
+  }
+
+  loadVolume() { return this.load[0] + this.load[1] + this.load[2] + this.load[3]; }
+  loadMass() {
+    let m = 0;
+    for (let i = 0; i < 4; i++) m += this.load[i] * DENSITY[i];
+    return m + this.flight * 1600;
+  }
+  mainType() {
+    let best = 0;
+    for (let i = 1; i < 4; i++) if (this.load[i] > this.load[best]) best = i;
+    return best;
+  }
+  toolMass() {
+    const rig = this.ex.rig;
+    let m = rig.tool.mass || 500;
+    if (rig.coupler) m += rig.coupler.mass || 0;
+    if (rig.tilt) m += rig.tilt.mass || 0;
+    if (rig.thumb) m += (rig.tool.mass || 500) * 0.25;
+    return m;
+  }
+  // position of the tool + payload centre of mass in the current matrix frame
+  toolCOM(out) {
+    const tool = this.ex.rig.tool;
+    if (tool.kind === 'bucket' && this.centroid) out.set(0, this.centroid[1], -this.centroid[0]);
+    else out.set(0, 0, -(tool.R || 1) * 0.45);
+    return tool.group.localToWorld(out);
+  }
+  toolReach() { return this.reach; }
+
+  auxFlow() {
+    const k = this.ex.rig.tool.kind;
+    if (k === 'breaker') return this.hammering ? 0.85 : 0;
+    if (k === 'auger') return Math.min(1, Math.abs(this.augerSpin) / 6) * 0.7;
+    if (k === 'compactor') return this.vibeOn ? 0.5 : 0;
+    return this._auxMoving ? 0.35 : 0;
+  }
+
+  bump(v) { this.fx.hit = Math.max(this.fx.hit, v); }
+
+  // what each kind of probe collides with
+  probeSurface(pr, x, z) {
+    const t = this.t;
+    const h = t.heightAt(x, z);
+    if (pr.kind === 'edge') {
+      const lo = t.sample(t.loose, x, z);
+      if (t.sample(t.crust, x, z) > 0.005) return h - lo;
+      return Math.min(h, t.sample(t.rock, x, z));
+    }
+    if (pr.kind === 'tool' || pr.kind === 'thumb' || pr.kind === 'blade') {
+      if (pr.drill && this.augerSpin !== 0) return h - t.sample(t.loose, x, z) - 0.02;
+      return h - t.sample(t.loose, x, z);
+    }
+    return h - 0.6 * t.sample(t.loose, x, z);
+  }
+
+  groundGrip(x, z) {
+    const t = this.t;
+    let g = 1;
+    const h = t.heightAt(x, z);
+    if (h < t.waterLevel + 0.1) g *= 0.62;
+    const lo = t.sample(t.loose, x, z);
+    if (lo > 0.04) g *= 0.86;
+    if (this.env.snow) g *= 0.82;
+    return g;
+  }
+
+  // ---------------------------------------------------------------- auxiliary hydraulics
+  updateAux(dt, c, fl) {
+    const ex = this.ex, q = ex.q, qd = ex.qd, tool = ex.rig.tool, s = ex.spec.s;
+    const a1 = c.aux1, a2 = c.aux2;
+    this._auxMoving = false;
+    this.hammering = false;
+    // thumb: aux1 closes, aux2 opens (on machines with a thumb; otherwise aux on the tool)
+    const thumbHere = !!ex.rig.thumb;
+    const auxTool = tool.kind === 'grapple' || tool.kind === 'breaker' || tool.kind === 'auger' || tool.kind === 'compactor' || tool.kind === 'magnet';
+    if (thumbHere && !auxTool) {
+      const cmd = (a1 - a2) * 0.9 * Math.min(1, fl * 1.2);
+      qd.thumb += (cmd - qd.thumb) * Math.min(1, dt * 10);
+      q.thumb = clamp(q.thumb + qd.thumb * dt, 0, 2.75);
+      if (Math.abs(cmd) > 0.05) this._auxMoving = true;
+    }
+    // shake the bucket (aux on buckets): small fast curl oscillation to free sticky soil
+    if (tool.kind === 'bucket' && !thumbHere) this.shake = damp(this.shake, a1 > 0.3 ? 1 : 0, 14, dt);
+    else if (tool.kind === 'bucket' && thumbHere) this.shake = damp(this.shake, 0, 14, dt);
+    else this.shake = 0;
+    if (this.shake > 0.01) { this._shakePh += dt * 2 * Math.PI * 6.5; this.shakeOffset = Math.sin(this._shakePh) * 0.055 * this.shake; }
+    else this.shakeOffset = 0;
+    if (tool.kind === 'grapple') {
+      const cmd = (a2 - a1) * 1.4 * Math.min(1, fl * 1.2);
+      q.grip = clamp(q.grip + cmd * dt, 0, 1);
+      if (Math.abs(cmd) > 0.05) this._auxMoving = true;
+    }
+    if (tool.kind === 'breaker') {
+      const on = a1 > 0.3 || a2 > 0.3;
+      const tipPr = this._tipProbe;
+      const loaded = tipPr && tipPr.on && tipPr.hit > ex.mass * 9.81 * 0.025;
+      if (on) {
+        this.hammering = true;
+        // anti blank-firing: only strikes properly with down pressure
+        const f = (loaded ? 10.5 : 3) / Math.max(0.8, Math.pow(s, 0.6));
+        const prev = this.hammerPh;
+        this.hammerPh += dt * f * Math.min(1, fl * 1.25);
+        q.hammer = 0.5 - 0.5 * Math.cos((this.hammerPh % 1) * Math.PI * 2);
+        if (Math.floor(this.hammerPh) !== Math.floor(prev)) this._blow(loaded);
+      } else {
+        q.hammer = damp(q.hammer, 0, 10, dt);
+      }
+    }
+    if (tool.kind === 'auger') {
+      const target = (a1 - a2) * 7.5 * Math.min(1, fl * 1.2);
+      this.augerSpin = damp(this.augerSpin, target, 4, dt);
+      if (Math.abs(this.augerSpin) < 0.05 && target === 0) this.augerSpin = 0;
+      q.augerAngle += this.augerSpin * dt;
+    }
+    if (tool.kind === 'compactor') {
+      this.vibeOn = a1 > 0.3 || a2 > 0.3;
+      q.vibe = this.vibeOn ? Math.sin(performance.now() * 0.25) : 0;
+    }
+    if (tool.kind === 'magnet') {
+      if (a1 > 0.5 && !this._magLatch) { this.magnetOn = !this.magnetOn; this._magLatch = true; }
+      if (a1 < 0.2) this._magLatch = false;
+      if (a2 > 0.5) this.magnetOn = false;
+      if (tool.lamp) tool.lamp.material.emissive && tool.lamp.material.emissive.setRGB(this.magnetOn ? 1 : 0, this.magnetOn ? 0.45 : 0, 0);
+    }
+  }
+
+  _blow(loaded) {
+    const tool = this.ex.rig.tool, t = this.t, s = this.ex.spec.s;
+    this.fx.blows++;
+    if (!loaded) return;
+    const tip = this.ex.rig.toolTipWorld(_a);
+    const h = t.heightAt(tip.x, tip.z);
+    if (tip.y > h + 0.08) return;
+    const rock = t.sample(t.rock, tip.x, tip.z);
+    const crust = t.sample(t.crust, tip.x, tip.z);
+    const lo = t.sample(t.loose, tip.x, tip.z);
+    let broke = 0;
+    if (crust > 0.005 || tip.y < rock + 0.12) {
+      broke = t.breakRock(tip.x, tip.z, 0.35 * s + 0.1, 0.07 * s + 0.02);
+      this.fx.rock = 1;
+    } else {
+      // natural soil: the chisel punches in and loosens it
+      const out = this._resetOut();
+      const v = t.excavateDisc(tip.x, tip.z, 0.12 * s + 0.05, Math.max(tip.y - 0.06, h - lo - 0.08), out);
+      if (v > 0) t.deposit(tip.x + 0.2, tip.z, v, LOOSE_SUB, 0.35);
+      broke = v;
+    }
+    if (broke > 0 && this.env.particles) {
+      const n = 2 + (Math.random() * 2) | 0;
+      for (let i = 0; i < n; i++) {
+        _b.set((Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3);
+        this.env.particles.emit(_c.set(tip.x, h + 0.05, tip.z), _b, 0.0004, LOOSE_RUBBLE, 1, 0.05);
+      }
+    }
+    if (this.env.dust) this.env.dust.puff(tip.x, h + 0.1, tip.z, 0.6 + s * 0.4, 0.35, 0.6);
+    void tool;
+  }
+
+  // ---------------------------------------------------------------- before physics: forces
+  preStep(dt) {
+    const ex = this.ex;
+    _qi.copy(ex.R).invert();
+    const addForce = (at, f, chain) => {
+      if (f.lengthSq() < 1) return;
+      const pb = _a.copy(at).sub(ex.p).applyQuaternion(_qi);
+      const fb = _b.copy(f).applyQuaternion(_qi);
+      ex.extForces.push({ pb: pb.clone(), f: fb.clone(), chain });
+    };
+    for (const c of this.cutters) addForce(c.at, c.force, c.chain);
+    for (const d of this.displacers) addForce(d.at, d.force, d.chain);
+    // the tip probe of a breaker (for anti-blank-fire)
+    if (ex.rig.tool.kind === 'breaker') this._tipProbe = ex.probes.find((p) => p.kind === 'tool');
+    else this._tipProbe = null;
+    void dt;
+  }
+
+  _resetOut() {
+    const o = this.out;
+    o.soil = o.sub = o.loose = o.rubble = o.gravel = o.bank = 0;
+    o.hitRock = false; o.hitCrust = false;
+    return o;
+  }
+
+  _touch(i, j) {
+    const e = this.edit;
+    if (i < e.i0) e.i0 = i; if (i > e.i1) e.i1 = i;
+    if (j < e.j0) e.j0 = j; if (j > e.j1) e.j1 = j;
+  }
+
+  _flush() {
+    const e = this.edit;
+    if (e.i1 >= 0) {
+      this.t.markDirty(e.i0, e.j0, e.i1, e.j1);
+      this.t.activateSlump(e.i0, e.j0, e.i1, e.j1);
+    }
+    e.i0 = e.j0 = 1e9; e.i1 = e.j1 = -1;
+  }
+
+  // add loose material spread bilinearly over the 4 vertices around (x,z)
+  _addLoose(x, z, vol, type) {
+    const t = this.t, N = t.N, W = N + 1;
+    const fx = clamp(t.gx(x), 0, N - 1e-3), fz = clamp(t.gz(z), 0, N - 1e-3);
+    const i = fx | 0, j = fz | 0, tx = fx - i, tz = fz - j;
+    const ws = [(1 - tx) * (1 - tz), tx * (1 - tz), (1 - tx) * tz, tx * tz];
+    const ks = [j * W + i, j * W + i + 1, (j + 1) * W + i, (j + 1) * W + i + 1];
+    for (let n = 0; n < 4; n++) if (ws[n] > 0.01) t.addVertex(ks[n], vol * ws[n], type);
+    this._touch(i, j); this._touch(i + 1, j + 1);
+  }
+
+  // ---------------------------------------------------------------- after physics: terrain work
+  postStep(dt) {
+    const ex = this.ex, t = this.t, rig = ex.rig, tool = rig.tool;
+    const fx = this.fx;
+    fx.cut = damp(fx.cut, 0, 6, dt); fx.scrape = damp(fx.scrape, 0, 8, dt); fx.spill = damp(fx.spill, 0, 5, dt);
+    fx.rock = damp(fx.rock, 0, 8, dt); fx.hit = damp(fx.hit, 0, 10, dt); fx.scoop = 0; fx.dozer = damp(fx.dozer, 0, 5, dt);
+    // reach for swing inertia
+    rig.tool.group.getWorldPosition(_a);
+    rig.model.houseG.getWorldPosition(_b);
+    this.reach = Math.hypot(_a.x - _b.x, _a.z - _b.z);
+    for (const c of this.cutters) this._cut(c, dt);
+    for (const d of this.displacers) this._displace(d, dt);
+    if (tool.kind === 'bucket') this._payload(dt);
+    else if (this.fillMesh) this.fillMesh.update(null);
+    if (tool.kind === 'auger') this._drill(dt);
+    if (tool.kind === 'compactor') this._compact(dt);
+    if (tool.hangs) this._pendulum(dt);
+    // rock contact on the teeth: scraping sound
+    let scr = 0;
+    for (const p of ex.probes) if (p.on && p.kind === 'edge') scr = Math.max(scr, Math.min(1, p.hit / (ex.mass * 9.81 * 0.15)));
+    fx.scrape = Math.max(fx.scrape, scr);
+    this._flush();
+  }
+
+  _cut(c, dt) {
+    const t = this.t, ex = this.ex;
+    const n = c.pts.length;
+    for (let i = 0; i < n; i++) c.obj.localToWorld(c.E1[i].copy(c.pts[i]));
+    c.dirW.copy(c.dirLocal).transformDirection(c.obj.matrixWorld);
+    if (!c.valid) {
+      for (let i = 0; i < n; i++) c.E0[i].copy(c.E1[i]);
+      c.valid = true;
+      c.force.set(0, 0, 0);
+      return;
+    }
+    // edge motion
+    const mot = c.motion.set(0, 0, 0);
+    for (let i = 0; i < n; i++) mot.add(_a.subVectors(c.E1[i], c.E0[i]));
+    mot.multiplyScalar(1 / n);
+    const ml = mot.length();
+    const md = ml > 1e-6 ? _d.copy(mot).multiplyScalar(1 / ml) : _d.set(0, 0, 0);
+    const leading = ml > 1e-5 && md.dot(c.dirW) > -0.25;
+    // centre for force application
+    c.at.set(0, 0, 0);
+    for (let i = 0; i < n; i++) c.at.add(c.E1[i]);
+    c.at.multiplyScalar(1 / n);
+    // ---- engagement ahead of the edge (continuous, used for resistance)
+    let eng = 0;
+    const wEach = c.width / Math.max(1, n - 1);
+    const ax = md.x + c.dirW.x * 0.3, az = md.z + c.dirW.z * 0.3;
+    let al = Math.hypot(ax, az);
+    let hx = 0, hz = 0;
+    if (al > 0.08) { hx = ax / al; hz = az / al; } else { al = Math.hypot(c.dirW.x, c.dirW.z); if (al > 0.05) { hx = c.dirW.x / al; hz = c.dirW.z / al; } }
+    const N = t.N, W = N + 1;
+    for (let i = 0; i < n; i++) {
+      const E = c.E1[i];
+      const px = E.x + hx * 0.15, pz = E.z + hz * 0.15;
+      const hA = t.heightAt(px, pz);
+      const d = clamp(hA - E.y, 0, 1.5);
+      if (d <= 0) continue;
+      const k = clamp(Math.round(t.gz(pz)), 0, N) * W + clamp(Math.round(t.gx(px)), 0, N);
+      eng += t.hardnessAt(k, E.y) * d * (i === 0 || i === n - 1 ? wEach / 2 : wEach);
+    }
+    c.engaged = eng;
+    // ---- sweep: cut every column the edge passed under
+    let removed = 0;
+    if (leading || c.mode === 'push') {
+      const out = this._resetOut();
+      const cell = t.cell;
+      for (let s = 0; s < n - 1; s++) {
+        const a0 = c.E0[s], b0 = c.E0[s + 1], a1 = c.E1[s], b1 = c.E1[s + 1];
+        const minX = Math.min(a0.x, b0.x, a1.x, b1.x) - cell, maxX = Math.max(a0.x, b0.x, a1.x, b1.x) + cell;
+        const minZ = Math.min(a0.z, b0.z, a1.z, b1.z) - cell, maxZ = Math.max(a0.z, b0.z, a1.z, b1.z) + cell;
+        const i0 = Math.max(0, Math.ceil(t.gx(minX))), i1 = Math.min(N, Math.floor(t.gx(maxX)));
+        const j0 = Math.max(0, Math.ceil(t.gz(minZ))), j1 = Math.min(N, Math.floor(t.gz(maxZ)));
+        if (i1 - i0 > 40 || j1 - j0 > 40) continue; // teleport guard
+        const minY = Math.min(a0.y, b0.y, a1.y, b1.y);
+        for (let j = j0; j <= j1; j++) {
+          const z = t.wz(j);
+          for (let i = i0; i <= i1; i++) {
+            const k = j * W + i;
+            const h = t.h[k];
+            if (h <= minY) continue;
+            const x = t.wx(i);
+            let y = triY(a0, b0, b1, x, z);
+            const y2 = triY(a0, b1, a1, x, z);
+            if (y2 < y) y = y2;
+            const y3 = segY(a1, b1, x, z, cell * 0.6);
+            if (y3 < y) y = y3;
+            if (y >= h) continue;
+            const v = t.cutVertex(k, y, out);
+            if (v > 0) { removed += v; this._touch(i, j); }
+          }
+        }
+      }
+      if (out.hitRock) { this.fx.rock = Math.max(this.fx.rock, 0.6); }
+      if (removed > 0) {
+        t.stats.dug += out.bank;
+        this._takeCut(c, out, removed, md);
+      }
+    }
+    // ---- resistance (world force for the next frame)
+    let fill = 0;
+    if (c.mode === 'collect') fill = this.capacity > 0 ? this.loadVolume() / this.capacity : 0;
+    const over = c.mode === 'collect' && this.loadVolume() > this.capNow + 0.02 ? 1 : 0;
+    const F = (leading || c.mode === 'push') ? K_CUT * c.hardMul * eng * (1 + 1.6 * fill * fill + over * 1.5) : 0;
+    const dir = ml > 1e-5 ? md : (c._lastDir || md);
+    if (ml > 1e-5) c._lastDir = (c._lastDir || V()).copy(md);
+    const cur = c.force.length();
+    const target = Math.min(F, ex.mass * 9.81 * 3);
+    const mag = damp(cur, target, target > cur ? 30 : 12, dt);
+    c.force.copy(dir).multiplyScalar(-mag);
+    c.cutting = mag > 50;
+    if (c.mode === 'collect') this.cutForce = mag;
+    if (c === this.bladeCutter) this.fx.dozer = Math.max(this.fx.dozer, Math.min(1, mag / (ex.mass * 9.81 * 0.3)));
+    else this.fx.cut = Math.max(this.fx.cut, Math.min(1, mag / (ex.spec.maxDigForce * 1000)));
+    for (let i = 0; i < n; i++) c.E0[i].copy(c.E1[i]);
+  }
+
+  _takeCut(c, out, removed, md) {
+    const t = this.t;
+    const parts = [out.soil, out.sub, out.rubble, out.gravel];
+    if (c.mode === 'collect') {
+      const room = Math.max(0, this.capNow + 0.25 * this.capacity - this.loadVolume());
+      const take = Math.min(removed, room);
+      const f = take / removed;
+      for (let i = 0; i < 4; i++) this.load[i] += parts[i] * f;
+      this.fx.scoop += take;
+      const rest = removed - take;
+      if (rest > 1e-5) {
+        // bucket full: material is bulldozed ahead of the edge
+        const type = parts.indexOf(Math.max(...parts));
+        const ax = c.at.x + md.x * 0.35, az = c.at.z + md.z * 0.35;
+        if (t.inside(ax, az, 2)) this._addLoose(ax, az, rest, type);
+      }
+    } else if (c.mode === 'push') {
+      const type = parts.indexOf(Math.max(...parts));
+      // the blade rolls material ahead of the moldboard
+      const fwd = _c.copy(c.dirW);
+      fwd.y = 0;
+      if (fwd.lengthSq() < 1e-6) fwd.set(md.x, 0, md.z);
+      fwd.normalize();
+      const n = c.pts.length;
+      for (let i = 0; i < n; i += 2) {
+        const E = c.E1[i];
+        const ax = E.x + fwd.x * 0.45, az = E.z + fwd.z * 0.45;
+        if (t.inside(ax, az, 2)) this._addLoose(ax, az, removed / Math.ceil(n / 2), type);
+      }
+    } else {
+      // loosen in place (ripper): swell the cut material back into the furrow sides
+      const type = out.rubble > 0 ? LOOSE_RUBBLE : LOOSE_SUB;
+      const side = _c.set(-md.z, 0, md.x).normalize();
+      for (const sgn of [-1, 1]) {
+        const x = c.at.x + side.x * 0.3 * sgn, z = c.at.z + side.z * 0.3 * sgn;
+        if (t.inside(x, z, 2)) this._addLoose(x, z, removed / 2, type);
+      }
+    }
+    // ripping through crust/rock (ripper or heavy push)
+    if (out.hitRock && c.mode === 'loosen') {
+      const E = c.E1[0];
+      t.breakRock(E.x, E.z, 0.3 * this.ex.spec.s + 0.1, 0.12 * this.ex.spec.s + 0.03);
+      this.fx.rock = 1;
+    }
+  }
+
+  _displace(d, dt) {
+    const t = this.t, N = t.N, W = N + 1, cell = t.cell;
+    const n = d.pts.length;
+    for (let i = 0; i < n; i++) d.obj.localToWorld(d.cur[i].copy(d.pts[i]));
+    d.force.set(0, 0, 0);
+    if (!d.valid) {
+      for (let i = 0; i < n; i++) d.prev[i].copy(d.cur[i]);
+      d.valid = true;
+      return;
+    }
+    // tool centre for radial pushes
+    const ctr = _c.set(0, 0, 0);
+    for (let i = 0; i < n; i++) ctr.add(d.cur[i]);
+    ctr.multiplyScalar(1 / n);
+    let cnt = 0;
+    d.at.set(0, 0, 0);
+    for (let s = 0; s < n; s++) {
+      const P = d.cur[s];
+      const i = Math.round(t.gx(P.x)), j = Math.round(t.gz(P.z));
+      if (i < 1 || j < 1 || i >= N || j >= N) continue;
+      const k = j * W + i;
+      const h = t.h[k];
+      if (P.y >= h - 0.004) continue;
+      const lo = t.loose[k];
+      if (lo < 0.002) continue;
+      const nat = h - lo;
+      const newH = Math.max(P.y, nat);
+      const dh = h - newH;
+      if (dh < 0.002) continue;
+      const vx = (P.x - d.prev[s].x) / dt, vz = (P.z - d.prev[s].z) / dt;
+      let sp = Math.hypot(vx, vz);
+      let ux, uz;
+      if (sp > 0.06) { ux = vx / sp; uz = vz / sp; }
+      else {
+        ux = P.x - ctr.x; uz = P.z - ctr.z;
+        const l = Math.hypot(ux, uz);
+        if (l < 1e-4) { ux = 1; uz = 0; } else { ux /= l; uz /= l; }
+        sp = 0.06;
+      }
+      const vol = dh * cell * cell;
+      const type = t.ltype[k];
+      t.h[k] = newH;
+      t.loose[k] = lo - dh;
+      t.dist[k] = 255;
+      this._touch(i, j);
+      const push = 0.32 + Math.min(0.3, sp * 0.15);
+      const tx = P.x + ux * push, tz = P.z + uz * push;
+      if (t.inside(tx, tz, 2)) this._addLoose(tx, tz, vol, type);
+      // resistance proportional to the displaced section
+      const f = 35000 * dh * Math.sqrt(d.area);
+      d.force.x -= ux * f; d.force.z -= uz * f;
+      d.at.add(P);
+      cnt++;
+    }
+    if (cnt) {
+      d.at.multiplyScalar(1 / cnt);
+      d.n = cnt;
+      if (d === this.bladeDisp) this.fx.dozer = Math.max(this.fx.dozer, Math.min(1, cnt / 12));
+    }
+    for (let i = 0; i < n; i++) d.prev[i].copy(d.cur[i]);
+  }
+
+  // ---------------------------------------------------------------- bucket payload
+  _payload(dt) {
+    const ex = this.ex, tool = ex.rig.tool, t = this.t, m = tool.meta;
+    const fm = this.fillMesh;
+    // gravity in the profile plane
+    tool.group.getWorldQuaternion(_q);
+    _qi.copy(_q).invert();
+    const up = _a.set(0, 1, 0).applyQuaternion(_qi);
+    const sideTilt = Math.abs(up.x);
+    let nu = -up.z, nv = up.y;
+    const nl = Math.hypot(nu, nv) || 1;
+    nu /= nl; nv /= nl;
+    const poly = this.interior;
+    const m0 = this.mouth[0], m1 = this.mouth[1];
+    const h0 = m0[0] * nu + m0[1] * nv, h1 = m1[0] * nu + m1[1] * nv;
+    const Lm = Math.min(h0, h1);
+    let hmin = 1e9;
+    for (const p of poly) hmin = Math.min(hmin, p[0] * nu + p[1] * nv);
+    const below = Lm > hmin ? clipBelow(poly, nu, nv, Lm) : [];
+    const Aret = below.length >= 3 ? polyArea(below) : 0;
+    // heap above the mouth when it faces up
+    let mx = -(m1[1] - m0[1]), my = m1[0] - m0[0];
+    const ml = Math.hypot(mx, my) || 1;
+    mx /= ml; my /= ml;
+    if ((m0[0] - this.centroid[0]) * mx + (m0[1] - this.centroid[1]) * my < 0) { mx = -mx; my = -my; }
+    const mouthUp = mx * nu + my * nv;
+    const Aheap = 0.16 * this.mouthW * this.mouthW * smoothstep(0.15, 0.75, mouthUp);
+    const side = 1 - smoothstep(0.35, 0.85, sideTilt);
+    const iw = this.innerW;
+    this.capNow = (Aret + Aheap) * iw * side;
+    // sticky clay carry-back
+    const sticky = this.load[1] * 0.07 * (1 - this.shake) * (this.env.sticky ?? 1);
+    const V0 = this.loadVolume();
+    let excess = V0 - Math.max(this.capNow, Math.min(V0, sticky));
+    if (this.shake > 0.05) excess = Math.max(excess, V0 - this.capNow * (1 - 0.15 * this.shake));
+    // spill point: lowest mouth corner
+    const sp = h0 < h1 ? m0 : m1;
+    const spW = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, sp[1], -sp[0]));
+    const ground = t.heightAt(spW.x, spW.z);
+    const buried = spW.y < ground + 0.03;
+    // velocity of the spill point from the cutter motion
+    const cutter = this.cutters[0];
+    const vel = _c.copy(cutter ? cutter.motion : _c.set(0, 0, 0)).multiplyScalar(1 / Math.max(dt, 1e-3));
+    if (excess > 1e-4 && !buried) {
+      const rate = excess * (1 - Math.exp(-dt / (0.2 - 0.08 * this.shake))) + Math.min(excess, 0.02 * dt);
+      this._spill(rate, spW, vel, [mx, my]);
+    }
+    // riddle bucket: fines fall through the ribs
+    if (m.sieve) {
+      const fines = this.load[0] + this.load[1];
+      if (fines > 1e-4) {
+        const agit = 0.1 + 2.2 * this.shake + Math.min(1.5, vel.length() * 0.4);
+        const dv = Math.min(fines, fines * agit * dt);
+        const low = this._lowestShell();
+        if (low && low.y > t.heightAt(low.x, low.z) + 0.02) {
+          const f0 = this.load[0] / fines;
+          this.load[0] -= dv * f0; this.load[1] -= dv * (1 - f0);
+          if (this.env.particles) this.env.particles.emit(low, _d.set(vel.x * 0.5, -0.5, vel.z * 0.5), dv, f0 > 0.5 ? LOOSE_SOIL : LOOSE_SUB, Math.max(1, Math.min(4, Math.round(dv / 0.0008))), 0.25 * tool.width);
+        }
+      }
+    }
+    for (let i = 0; i < 4; i++) if (this.load[i] < 1e-6) this.load[i] = 0;
+    // ---- fill mesh
+    const Vn = this.loadVolume();
+    this.fill = this.capacity > 0 ? Vn / this.capacity : 0;
+    if (Vn < 0.0015 || !fm) { if (fm) fm.update(null); return; }
+    const A = Vn / iw;
+    let polyF, heapH = 0;
+    if (A <= Aret && Aret > 0) {
+      let lo = hmin, hi = Lm;
+      for (let it = 0; it < 22; it++) {
+        const mid = (lo + hi) / 2;
+        const c = clipBelow(poly, nu, nv, mid);
+        if ((c.length >= 3 ? polyArea(c) : 0) < A) lo = mid; else hi = mid;
+      }
+      polyF = clipBelow(poly, nu, nv, (lo + hi) / 2);
+    } else {
+      polyF = below.length >= 3 ? below : clipBelow(poly, nu, nv, hmin + 0.6 * (Lm - hmin));
+      const sp2 = polyF.filter((p) => p[2] === 1);
+      const base = sp2.length >= 2 ? Math.hypot(sp2[1][0] - sp2[0][0], sp2[1][1] - sp2[0][1]) : this.mouthW;
+      heapH = Math.min(base * 0.45, (1.5 * Math.max(0, A - Aret)) / Math.max(0.05, base));
+    }
+    fm.update(polyF, [nu, nv], heapH, this._loadColor());
+  }
+
+  _loadColor() {
+    const cols = this.env.soilColors;
+    const out = [0, 0, 0];
+    const V0 = this.loadVolume() || 1;
+    for (let i = 0; i < 4; i++) {
+      const w = this.load[i] / V0;
+      const c = cols ? cols[i] : [0.3, 0.22, 0.14];
+      out[0] += c[0] * w; out[1] += c[1] * w; out[2] += c[2] * w;
+    }
+    return out;
+  }
+
+  _lowestShell() {
+    const d = this.displacers[0];
+    if (!d || !d.valid) return null;
+    let best = null;
+    for (const p of d.cur) if (!best || p.y < best.y) best = p;
+    return best ? _d.copy(best) : null;
+  }
+
+  _spill(vol, at, vel, mouthN) {
+    const V0 = this.loadVolume();
+    if (V0 <= 0) return;
+    vol = Math.min(vol, V0);
+    const tool = this.ex.rig.tool;
+    const f = 1 - vol / V0;
+    // spill proportionally from every type
+    const types = [];
+    for (let i = 0; i < 4; i++) { const dv = this.load[i] * (1 - f); this.load[i] *= f; types.push(dv); }
+    this.fx.spill = Math.max(this.fx.spill, Math.min(1, vol / Math.max(0.01, this.capacity) * 20));
+    const P = this.env.particles;
+    if (!P) {
+      for (let i = 0; i < 4; i++) if (types[i] > 0) this.t.deposit(at.x, at.z, types[i], i, 0.4);
+      return;
+    }
+    // outward push along the mouth normal (world)
+    const n = _a.set(0, mouthN[1], -mouthN[0]).transformDirection(tool.group.matrixWorld);
+    const R = tool.R;
+    const clod = 0.0035 * R * R * R + 0.0002;
+    for (let i = 0; i < 4; i++) {
+      const dv = types[i];
+      if (dv < 1e-6) continue;
+      const cnt = Math.max(1, Math.min(6, Math.round(dv / clod)));
+      for (let c = 0; c < cnt; c++) {
+        const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * this.innerW * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_c)).add(at);
+        const v = _d.copy(vel).multiplyScalar(0.8).addScaledVector(n, 0.35 + Math.random() * 0.4);
+        P.emit(p, v, dv / cnt, i, 1, 0.06 * R);
+      }
+    }
+    if (this.env.dust && Math.random() < vol * 12) this.env.dust.puff(at.x, at.y - 0.5, at.z, 0.6 + R * 0.4, 0.22, -0.3);
+  }
+
+  // ---------------------------------------------------------------- auger / compactor / pendulum
+  _drill(dt) {
+    const tool = this.ex.rig.tool, t = this.t, s = this.ex.spec.s;
+    const m = tool.meta;
+    const spin = Math.abs(this.augerSpin);
+    this.fx.auger = Math.min(1, spin / 7);
+    const tip = tool.spin.localToWorld(_a.copy(m.tipLocal));
+    const h = t.heightAt(tip.x, tip.z);
+    const r = m.diam / 2;
+    const cap = Math.PI * r * r * m.flight * 0.55;
+    if (spin > 0.8 && tip.y < h + 0.05) {
+      const out = this._resetOut();
+      // feed rate limited by spin and ground hardness
+      const k = clamp(Math.round(t.gz(tip.z)), 0, t.N) * (t.N + 1) + clamp(Math.round(t.gx(tip.x)), 0, t.N);
+      const hard = Math.max(0.3, t.hardnessAt(k, tip.y));
+      const target = Math.max(tip.y - 0.03, h - (0.35 * (spin / 7)) / hard * dt);
+      const v = t.excavateDisc(tip.x, tip.z, r, target, out);
+      if (v > 0) {
+        this.flight += v;
+        t.stats.dug += out.bank;
+        this.fx.cut = Math.max(this.fx.cut, 0.6);
+      }
+      if (out.hitRock) this.fx.rock = 1;
+    }
+    // spoil spins off the flights: when full, or when lifted out while spinning
+    const above = tip.y > h + 0.1;
+    if (this.flight > 0 && (this.flight > cap || (above && spin > 1.5))) {
+      const dv = above ? Math.min(this.flight, this.flight * 3 * dt + 0.002) : this.flight - cap;
+      this.flight -= dv;
+      const P = this.env.particles;
+      const ang = Math.random() * Math.PI * 2;
+      const gy = t.heightAt(tip.x, tip.z);
+      const p = _b.set(tip.x + Math.cos(ang) * r, Math.max(gy + 0.15, Math.min(tip.y + m.flight * 0.6, gy + 1.2)), tip.z + Math.sin(ang) * r);
+      const v = _c.set(Math.cos(ang) * (1 + spin * 0.25), 0.4, Math.sin(ang) * (1 + spin * 0.25));
+      if (P) P.emit(p, v, dv, LOOSE_SUB, Math.max(1, Math.min(4, Math.round(dv / 0.001))), 0.05);
+      else t.deposit(p.x, p.z, dv, LOOSE_SUB, 0.4);
+    }
+    void s; void dt;
+  }
+
+  _compact(dt) {
+    const tool = this.ex.rig.tool, t = this.t;
+    this.fx.vibe = this.vibeOn ? 1 : 0;
+    if (!this.vibeOn) return;
+    const d = this.displacers[0];
+    if (!d || !d.valid) return;
+    let pressed = 0;
+    for (const p of this.ex.probes) if (p.kind === 'tool' && p.on) pressed++;
+    if (!pressed) return;
+    const m = tool.meta;
+    const c = tool.group.localToWorld(_a.set(0, 0, -tool.R));
+    t.compact(c.x, c.z, Math.max(m.plateW, m.plateL) * 0.55, Math.min(1, 1.4 * dt), 1);
+    if (this.env.dust && Math.random() < dt * 6) this.env.dust.puff(c.x, c.y, c.z, 0.5, 0.25, 0.3);
+  }
+
+  _pendulum(dt) {
+    // hanging tools swing when the arm accelerates
+    const tool = this.ex.rig.tool;
+    const pivot = tool.hang.parent.localToWorld(_a.copy(tool.hang.position));
+    const [p1, p2] = this._hangP;
+    if (this._hangInit < 2) { p2.copy(p1); p1.copy(pivot); this._hangInit++; return; }
+    const ax = (pivot.x - 2 * p1.x + p2.x) / (dt * dt), az = (pivot.z - 2 * p1.z + p2.z) / (dt * dt);
+    p2.copy(p1); p1.copy(pivot);
+    const L = Math.max(0.6, (tool.R || 1) * 0.6);
+    const w2 = 9.81 / L;
+    const hs = this.hangSwing, hv = this._hangVel;
+    const damping = tool.kind === 'auger' ? 3.5 : 1.2;
+    hv.x += (-w2 * hs.x - damping * hv.x - clamp(ax, -30, 30) / L) * dt;
+    hv.z += (-w2 * hs.z - damping * hv.z - clamp(az, -30, 30) / L) * dt;
+    hs.x = clamp(hs.x + hv.x * dt, -0.6, 0.6);
+    hs.z = clamp(hs.z + hv.z * dt, -0.6, 0.6);
+    // touching the ground damps the swing hard
+    if (this.ex.probes.some((p) => p.on && p.kind === 'tool')) { hv.multiplyScalar(0.8); hs.multiplyScalar(0.97); }
+  }
+
+  serialize() { return { load: this.load.slice(), flight: this.flight }; }
+  restore(d) { if (d.load) this.load = d.load.slice(); this.flight = d.flight || 0; }
+  dispose() { if (this.fillMesh) this.fillMesh.dispose(); }
+}
+
+// barycentric height of triangle (a,b,c) at (x,z), +inf when outside
+function triY(a, b, c, x, z) {
+  const v0x = b.x - a.x, v0z = b.z - a.z, v1x = c.x - a.x, v1z = c.z - a.z;
+  const den = v0x * v1z - v1x * v0z;
+  if (Math.abs(den) < 1e-8) return Infinity;
+  const px = x - a.x, pz = z - a.z;
+  const u = (px * v1z - v1x * pz) / den;
+  const v = (v0x * pz - px * v0z) / den;
+  const e = -0.02;
+  if (u < e || v < e || u + v > 1 - e) return Infinity;
+  return a.y + (b.y - a.y) * u + (c.y - a.y) * v;
+}
+// height along segment a-b at (x,z) if within `rad` of the segment (XZ), else +inf
+function segY(a, b, x, z, rad) {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const L2 = dx * dx + dz * dz;
+  let u = L2 > 1e-9 ? ((x - a.x) * dx + (z - a.z) * dz) / L2 : 0;
+  u = clamp(u, 0, 1);
+  const px = a.x + dx * u, pz = a.z + dz * u;
+  if ((x - px) ** 2 + (z - pz) ** 2 > rad * rad) return Infinity;
+  return a.y + (b.y - a.y) * u;
+}

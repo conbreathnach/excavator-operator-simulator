@@ -1,0 +1,215 @@
+// Falling soil clods (carry real volume that is deposited where they land) and dust puffs.
+import * as THREE from 'three';
+import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
+
+const TYPE_COLORS = {
+  [LOOSE_SOIL]: [0.30, 0.22, 0.14],
+  [LOOSE_SUB]: [0.50, 0.38, 0.25],
+  [LOOSE_RUBBLE]: [0.52, 0.5, 0.47],
+  [LOOSE_GRAVEL]: [0.55, 0.52, 0.47],
+};
+
+function clodGeometry() {
+  const g = new THREE.IcosahedronGeometry(1, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const k = 0.75 + ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * 0.45;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.8, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+export class SoilParticles {
+  constructor(scene, terrain, max = 700) {
+    this.terrain = terrain;
+    this.max = max;
+    this.n = 0;
+    this.pos = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.vol = new Float32Array(max);
+    this.size = new Float32Array(max);
+    this.type = new Uint8Array(max);
+    this.rot = new Float32Array(max * 2);
+    this.receivers = []; // objects with catch(x,y,z,vol,type) -> true if consumed (truck beds etc.)
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    this.mesh = new THREE.InstancedMesh(clodGeometry(), mat, max);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = true;
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
+    scene.add(this.mesh);
+    this._m = new THREE.Matrix4();
+    this._q = new THREE.Quaternion();
+    this._e = new THREE.Euler();
+    this._s = new THREE.Vector3();
+    this._p = new THREE.Vector3();
+    this._c = new THREE.Color();
+    this.landed = 0; // volume landed this frame (for sound)
+    this.dust = null;
+  }
+
+  // emit total volume `vol` spread over `count` clods around point p with velocity v and jitter
+  emit(p, v, vol, type = LOOSE_SOIL, count = 3, spread = 0.15) {
+    if (vol <= 0) return;
+    count = Math.max(1, count);
+    const each = vol / count;
+    for (let c = 0; c < count; c++) {
+      if (this.n >= this.max) {
+        // pool exhausted: deposit directly
+        this.terrain.deposit(p.x, p.z, each, type, 0.3);
+        continue;
+      }
+      const i = this.n++;
+      this.pos[i * 3] = p.x + (Math.random() - 0.5) * spread * 2;
+      this.pos[i * 3 + 1] = p.y + (Math.random() - 0.5) * spread;
+      this.pos[i * 3 + 2] = p.z + (Math.random() - 0.5) * spread * 2;
+      this.vel[i * 3] = v.x + (Math.random() - 0.5) * 0.6;
+      this.vel[i * 3 + 1] = v.y + (Math.random() - 0.5) * 0.3;
+      this.vel[i * 3 + 2] = v.z + (Math.random() - 0.5) * 0.6;
+      this.vol[i] = each;
+      // visual size: clods look like ~1/4 of the cube root of their volume, clamped
+      this.size[i] = Math.min(0.16, Math.max(0.035, Math.cbrt(each) * 0.55)) * (0.7 + Math.random() * 0.6);
+      this.type[i] = type;
+      this.rot[i * 2] = Math.random() * 6.3;
+      this.rot[i * 2 + 1] = Math.random() * 6.3;
+      const col = TYPE_COLORS[type] || TYPE_COLORS[0];
+      const k = 0.8 + Math.random() * 0.35;
+      this.mesh.instanceColor.setXYZ(i, col[0] * k, col[1] * k, col[2] * k);
+    }
+  }
+
+  update(dt) {
+    const T = this.terrain;
+    this.landed = 0;
+    let i = 0;
+    const g = 9.81;
+    while (i < this.n) {
+      const o = i * 3;
+      this.vel[o + 1] -= g * dt;
+      // light air drag
+      this.vel[o] *= 1 - 0.3 * dt; this.vel[o + 2] *= 1 - 0.3 * dt;
+      this.pos[o] += this.vel[o] * dt;
+      this.pos[o + 1] += this.vel[o + 1] * dt;
+      this.pos[o + 2] += this.vel[o + 2] * dt;
+      const x = this.pos[o], y = this.pos[o + 1], z = this.pos[o + 2];
+      let consumed = false;
+      for (const r of this.receivers) if (r.catch(x, y, z, this.vol[i], this.type[i])) { consumed = true; break; }
+      if (!consumed) {
+        const h = T.heightAt(x, z);
+        if (y <= h + this.size[i] * 0.3 || !T.inside(x, z, 1)) {
+          if (T.inside(x, z, 1)) T.deposit(x, z, this.vol[i], this.type[i], 0.22 + Math.min(0.3, this.vol[i] * 4));
+          consumed = true;
+          this.landed += this.vol[i];
+          if (this.dust && Math.random() < 0.25) this.dust.puff(x, h, z, 0.5, 0.6);
+        }
+      }
+      if (consumed) {
+        // swap-remove
+        const last = --this.n;
+        if (i !== last) {
+          const l = last * 3;
+          for (let a = 0; a < 3; a++) { this.pos[o + a] = this.pos[l + a]; this.vel[o + a] = this.vel[l + a]; }
+          this.vol[i] = this.vol[last]; this.size[i] = this.size[last]; this.type[i] = this.type[last];
+          this.rot[i * 2] = this.rot[last * 2]; this.rot[i * 2 + 1] = this.rot[last * 2 + 1];
+          const c = this.mesh.instanceColor;
+          c.setXYZ(i, c.getX(last), c.getY(last), c.getZ(last));
+        }
+        continue;
+      }
+      this.rot[i * 2] += dt * 3; this.rot[i * 2 + 1] += dt * 2;
+      i++;
+    }
+    // write instances
+    const m = this._m, q = this._q, e = this._e, s = this._s, p = this._p;
+    for (let k = 0; k < this.n; k++) {
+      e.set(this.rot[k * 2], this.rot[k * 2 + 1], 0);
+      q.setFromEuler(e);
+      const sz = this.size[k];
+      s.set(sz, sz, sz);
+      p.set(this.pos[k * 3], this.pos[k * 3 + 1], this.pos[k * 3 + 2]);
+      m.compose(p, q, s);
+      this.mesh.setMatrixAt(k, m);
+    }
+    this.mesh.count = this.n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.n) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  clear() { this.n = 0; this.mesh.count = 0; }
+}
+
+// Soft dust puffs: camera-facing sprites with additive-free alpha blending
+export class Dust {
+  constructor(scene, max = 160) {
+    this.max = max;
+    this.list = [];
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d');
+    const gr = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+    gr.addColorStop(0.5, 'rgba(255,255,255,0.35)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr;
+    x.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    this.geo = new THREE.BufferGeometry();
+    this.posA = new Float32Array(max * 3);
+    this.sizeA = new Float32Array(max);
+    this.alphaA = new Float32Array(max);
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.posA, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('size', new THREE.BufferAttribute(this.sizeA, 1).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('alpha', new THREE.BufferAttribute(this.alphaA, 1).setUsage(THREE.DynamicDrawUsage));
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: tex }, color: { value: new THREE.Color(0.62, 0.55, 0.45) }, scale: { value: 600 } },
+      vertexShader: `attribute float size; attribute float alpha; varying float vA;
+        uniform float scale;
+        void main(){ vA = alpha; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * mv; gl_PointSize = size * scale / max(0.5, -mv.z); }`,
+      fragmentShader: `uniform sampler2D map; uniform vec3 color; varying float vA;
+        void main(){ vec4 t = texture2D(map, gl_PointCoord); gl_FragColor = vec4(color, t.a * vA);
+        #include <colorspace_fragment>
+        }`,
+      transparent: true, depthWrite: false,
+    });
+    this.points = new THREE.Points(this.geo, this.mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 10;
+    scene.add(this.points);
+  }
+
+  setColor(r, g, b) { this.mat.uniforms.color.value.setRGB(r, g, b); }
+
+  puff(x, y, z, size = 1, alpha = 0.5, vy = 0.4) {
+    if (this.list.length >= this.max) this.list.shift();
+    this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: vy * (0.6 + Math.random() * 0.8), vz: (Math.random() - 0.5) * 0.5, s: size * (0.6 + Math.random() * 0.5), a: alpha, age: 0, life: 1.6 + Math.random() * 1.4 });
+  }
+
+  update(dt, wind) {
+    const L = this.list;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const p = L[i];
+      p.age += dt;
+      if (p.age > p.life) { L.splice(i, 1); continue; }
+      p.x += (p.vx + (wind ? wind.x : 0.3)) * dt;
+      p.y += p.vy * dt;
+      p.z += (p.vz + (wind ? wind.z : 0.1)) * dt;
+      p.vy *= 1 - 0.8 * dt;
+      p.s += dt * 0.9;
+    }
+    for (let i = 0; i < L.length; i++) {
+      const p = L[i];
+      this.posA[i * 3] = p.x; this.posA[i * 3 + 1] = p.y; this.posA[i * 3 + 2] = p.z;
+      this.sizeA[i] = p.s;
+      const t = p.age / p.life;
+      this.alphaA[i] = p.a * Math.min(1, t * 6) * (1 - t);
+    }
+    this.geo.setDrawRange(0, L.length);
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.size.needsUpdate = true;
+    this.geo.attributes.alpha.needsUpdate = true;
+  }
+
+  setPixelScale(h) { this.mat.uniforms.scale.value = h * 0.6; }
+}
