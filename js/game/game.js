@@ -8,6 +8,7 @@ import { Sky } from '../gfx/sky.js';
 import { Scenery } from '../world/scenery.js';
 import { Water } from '../world/water.js';
 import { Decor } from '../world/decor.js';
+import { Statics } from '../world/statics.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
@@ -86,7 +87,8 @@ export class Game {
     this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
     progress(0.8, 'Fuelling the machine…');
     await tick();
-    this.env = { scene, terrain, colliders: this.scenery.colliders, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    this.statics = new Statics(this.scenery.colliders);
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
     const ms = o.machineState;
     this.ex = new Excavator(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,

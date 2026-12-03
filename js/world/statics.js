@@ -1,0 +1,119 @@
+// Static collision shapes of the site - buildings, cabins, containers, fences, tree trunks and
+// boulders - as oriented boxes (rotated about Y) and vertical cylinders in a uniform grid.
+// The machine's contact probes query it as spheres; the camera uses the segment test.
+const MARGIN = 0.8; // largest probe radius we expect; shapes are filed into every cell they could touch
+
+export class Statics {
+  constructor(list = [], cell = 8) {
+    this.cell = cell;
+    this.items = [];
+    this.grid = new Map();
+    for (const c of list) this.add(c);
+  }
+
+  _key(ix, iz) { return (ix + 32768) * 65536 + (iz + 32768); }
+
+  add(c) {
+    const box = c.kind === 'box';
+    const it = box
+      ? { box, x: c.x, y: c.y, z: c.z, hx: c.hx, hy: c.hy, hz: c.hz, c: Math.cos(c.ry || 0), s: Math.sin(c.ry || 0), y0: c.y - c.hy, y1: c.y + c.hy, R: Math.hypot(c.hx, c.hz), tag: c.tag || null }
+      : { box, x: c.x, y: c.y, z: c.z, r: c.r, h: c.h, y0: c.y, y1: c.y + c.h, R: c.r, tag: c.tag || null };
+    const idx = this.items.length;
+    this.items.push(it);
+    const e = it.R + MARGIN, s = this.cell;
+    for (let ix = Math.floor((it.x - e) / s); ix <= Math.floor((it.x + e) / s); ix++)
+      for (let iz = Math.floor((it.z - e) / s); iz <= Math.floor((it.z + e) / s); iz++) {
+        const k = this._key(ix, iz);
+        let L = this.grid.get(k);
+        if (!L) this.grid.set(k, (L = []));
+        L.push(idx);
+      }
+    return it;
+  }
+
+  near(x, z) { return this.grid.get(this._key(Math.floor(x / this.cell), Math.floor(z / this.cell))); }
+
+  // Deepest penetration of a sphere into any shape. Returns the depth (0 = free) and writes the
+  // push-out normal (pointing from the shape towards the sphere centre) into `out`.
+  sphere(x, y, z, r, out) {
+    const L = this.near(x, z);
+    if (!L) return 0;
+    let best = 0;
+    for (let n = 0; n < L.length; n++) {
+      const c = this.items[L[n]];
+      if (y + r < c.y0 || y - r > c.y1) continue;
+      const dx = x - c.x, dz = z - c.z;
+      if (dx * dx + dz * dz > (c.R + r) * (c.R + r)) continue;
+      let pen = 0, nx = 0, ny = 0, nz = 0;
+      if (c.box) {
+        // into the box frame
+        const lx = dx * c.c - dz * c.s, lz = dx * c.s + dz * c.c, ly = y - c.y;
+        const qx = lx < -c.hx ? -c.hx : lx > c.hx ? c.hx : lx;
+        const qy = ly < -c.hy ? -c.hy : ly > c.hy ? c.hy : ly;
+        const qz = lz < -c.hz ? -c.hz : lz > c.hz ? c.hz : lz;
+        const ex = lx - qx, ey = ly - qy, ez = lz - qz, d2 = ex * ex + ey * ey + ez * ez;
+        let ax, ay, az;
+        if (d2 > 1e-10) {
+          const d = Math.sqrt(d2);
+          if (d >= r) continue;
+          pen = r - d;
+          ax = ex / d; ay = ey / d; az = ez / d;
+        } else {
+          // centre inside: leave through the nearest face
+          const px = c.hx - Math.abs(lx), py = c.hy - Math.abs(ly), pz = c.hz - Math.abs(lz);
+          ax = ay = az = 0;
+          if (px <= py && px <= pz) { ax = lx < 0 ? -1 : 1; pen = r + px; }
+          else if (py <= pz) { ay = ly < 0 ? -1 : 1; pen = r + py; }
+          else { az = lz < 0 ? -1 : 1; pen = r + pz; }
+        }
+        // back to world
+        nx = ax * c.c + az * c.s; ny = ay; nz = -ax * c.s + az * c.c;
+      } else {
+        const dr = Math.sqrt(dx * dx + dz * dz);
+        const rx = dr > 1e-6 ? dx / dr : 1, rz = dr > 1e-6 ? dz / dr : 0;
+        if (y > c.y1 || y < c.y0) {
+          // above the top / below the bottom: nearest point on the cap disc
+          const cr = Math.min(dr, c.r), cy = y > c.y1 ? c.y1 : c.y0;
+          const ex = dx - rx * cr, ey = y - cy, ez = dz - rz * cr;
+          const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
+          if (d >= r || d < 1e-6) continue;
+          pen = r - d; nx = ex / d; ny = ey / d; nz = ez / d;
+        } else {
+          if (dr >= c.r + r) continue;
+          pen = c.r + r - dr;
+          // deep inside near the top: push up instead
+          const up = c.y1 - y;
+          if (dr < c.r && up < pen) { pen = up + r; nx = 0; ny = 1; nz = 0; } else { nx = rx; ny = 0; nz = rz; }
+        }
+      }
+      if (pen > best) { best = pen; out.x = nx; out.y = ny; out.z = nz; out.item = c; }
+    }
+    return best;
+  }
+
+  // Is a point inside any shape (with a margin)? Used for keeping things like the free camera out.
+  inside(x, y, z, m = 0) {
+    const L = this.near(x, z);
+    if (!L) return false;
+    for (const i of L) {
+      const c = this.items[i];
+      if (y < c.y0 - m || y > c.y1 + m) continue;
+      const dx = x - c.x, dz = z - c.z;
+      if (c.box) {
+        if (Math.abs(dx * c.c - dz * c.s) < c.hx + m && Math.abs(dx * c.s + dz * c.c) < c.hz + m) return true;
+      } else if (dx * dx + dz * dz < (c.r + m) * (c.r + m)) return true;
+    }
+    return false;
+  }
+
+  // Fraction [0..1] along the segment a->b before it enters a shape (1 = clear). Marched in steps.
+  segment(ax, ay, az, bx, by, bz, m = 0.25) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const n = Math.max(2, Math.ceil(len / 0.25));
+    for (let i = 1; i <= n; i++) {
+      const f = i / n;
+      if (this.inside(ax + dx * f, ay + dy * f, az + dz * f, m)) return (i - 1) / n;
+    }
+    return 1;
+  }
+}

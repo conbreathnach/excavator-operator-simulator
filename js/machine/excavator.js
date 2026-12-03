@@ -14,6 +14,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const _n = V(), _t = V(), _l = V(), _f = V(), _r = V(), _vp = V(), _arm = V(), _tmp = V(), _tmp2 = V();
 const _F = V(), _T = V(), _com = V(), _fwd = V(), _vc = V();
 const _pw = V(), _pv = V(), _pj = V(), _pt = V(), _po = V(), _pk = V(), _pk2 = V();
+const _sn = { x: 0, y: 1, z: 0, item: null };
 const _q1 = new THREE.Quaternion(), _qInv = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
@@ -125,6 +126,14 @@ export class Excavator {
       if (Math.abs(x) <= Wh / 2) add(hg, V(x, 0.25 * s, z), 0.12 * s, ['swing'], 'house');
     }
     for (const sx of [-1, 1]) add(hg, V(sx * Wh * 0.5, 0.2 * s, m.house.zFront + 0.2 * s), 0.1 * s, ['swing'], 'house');
+    // counterweight top and cab roof: only meet structures (walls, cabins) when slewing or reversing
+    for (const a of [-0.55, 0, 0.55]) add(hg, V(Math.sin(a) * R * 0.93, Math.max(0.5 * s, m.house.hoodY - 0.18 * s), Math.cos(a) * R * 0.93), 0.16 * s, ['swing'], 'houseHi');
+    const cb = m.cab.box;
+    for (const x of [cb.x0 + 0.1 * s, cb.x1 - 0.1 * s]) add(hg, V(x, cb.yr - 0.08 * s, cb.zf + 0.12 * s), 0.1 * s, ['swing'], 'houseHi');
+    // undercarriage sides and idler ends against structures (the track contacts handle the ground)
+    const T = this.spec.track, ur = Math.max(T.shoe * 0.55, T.height * 0.42);
+    for (const sx of [-1, 1])
+      for (let i = 0; i < 5; i++) add(m.under, V(sx * T.gauge / 2, T.height * 0.5, -T.length / 2 + ur * 0.85 + (T.length - ur * 1.7) * (i / 4)), ur, [], 'under');
     // boom underside & top
     const bt = m.boom.bot, tp = m.boom.top, N = bt.length - 1;
     for (const f of [0.35, 0.55, 0.75, 0.92]) {
@@ -324,7 +333,7 @@ export class Excavator {
     this.work.preStep(dt);
     // ---- base physics substeps
     const nsub = dt > 0.02 ? 12 : 8, h = dt / nsub;
-    for (const p of this.probes) { p.fAcc.set(0, 0, 0); p.hit = 0; }
+    for (const p of this.probes) { p.fAcc.set(0, 0, 0); p.hit = 0; p.wall = false; }
     for (let i = 0; i < nsub; i++) this._stepBase(h, false);
     for (const p of this.probes) p.fAcc.multiplyScalar(1 / nsub);
     this._jointLoads(dt);
@@ -553,65 +562,96 @@ export class Excavator {
   // Probe contacts as a few projected Gauss-Seidel passes: unconditionally stable however many
   // probes touch, and the arm (driven by the hydraulics) pushes the base exactly as much as needed
   // to stay out of the ground - the hydraulics stall when that needs more force than they have.
+  // Structures (walls, cabins, trunks, boulders) are rigid contacts of the same kind.
   _probeImpulses(h, com, vc, w, M) {
-    const t = this.env.terrain, R = this.R, p = this.p;
-    const list = this._pcList;
+    const t = this.env.terrain, R = this.R, p = this.p, st = this.env.statics;
+    const list = this._pcList, pool = this._pcPool || (this._pcPool = []);
     let n = 0;
+    const rec = (pr, wall, mu) => {
+      let c = pool[n];
+      if (!c) c = pool[n] = { pr: null, nW: V(), rW: V(), vrW: V(), d: 0, mn: 0, jn: 0, jt: V(), mu: 0.6, wall: false };
+      c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0);
+      list[n++] = c;
+      return c;
+    };
     for (const pr of this.probes) {
+      pr.on = false;
       const rw = _pw.copy(pr.pb).applyQuaternion(R).add(p);
-      const surf = this.work.probeSurface(pr, rw.x, rw.z);
-      const pen0 = surf - (rw.y - pr.r);
-      if (pen0 <= 0) { pr.on = false; continue; }
-      // a heightfield has no overhangs: a tool deep under the surface is working inside the soil
-      // (cutters and displacers handle that), unless it is sitting in rock
-      if (pen0 > 0.2 && (pr.kind === 'tool' || pr.kind === 'thumb') && rw.y - pr.r > t.sample(t.rock, rw.x, rw.z)) { pr.on = false; continue; }
-      t.normalAt(rw.x, rw.z, pr.nW);
-      pr.rW.subVectors(rw, com);
-      pr.vrW.copy(pr.vRel).applyQuaternion(R);
-      pr.d = Math.min(pen0 * pr.nW.y, 0.1);
-      pr.mn = 1 / this._kEff(pr.rW, pr.nW, M);
-      pr.jn = 0;
-      pr.jt.set(0, 0, 0);
-      list[n++] = pr;
+      if (pr.kind !== 'under' && pr.kind !== 'houseHi') {
+        const surf = this.work.probeSurface(pr, rw.x, rw.z);
+        const pen0 = surf - (rw.y - pr.r);
+        // a heightfield has no overhangs: a tool deep under the surface is working inside the soil
+        // (cutters and displacers handle that), unless it is sitting in rock
+        if (pen0 > 0 && !(pen0 > 0.2 && (pr.kind === 'tool' || pr.kind === 'thumb') && rw.y - pr.r > t.sample(t.rock, rw.x, rw.z))) {
+          const c = rec(pr, false, pr.kind === 'edge' ? 0.5 : 0.62);
+          t.normalAt(rw.x, rw.z, c.nW);
+          c.d = Math.min(pen0 * c.nW.y, 0.1);
+        }
+      }
+      if (st) {
+        const pen = st.sphere(rw.x, rw.y, rw.z, pr.r, _sn);
+        if (pen > 0) {
+          const c = rec(pr, true, 0.45);
+          c.nW.set(_sn.x, _sn.y, _sn.z);
+          c.d = Math.min(pen, 0.15);
+        }
+      }
     }
     if (!n) return;
-    const capJ = 1.8 * M * GRAV * h;
-    let sumJ = 0;
+    for (let k = 0; k < n; k++) {
+      const c = list[k];
+      c.rW.copy(c.pr.pb).applyQuaternion(R).add(p).sub(com);
+      c.vrW.copy(c.pr.vRel).applyQuaternion(R);
+      c.mn = 1 / this._kEff(c.rW, c.nW, M);
+      if (c.wall) {
+        // knocks for the camera and the sound
+        const vn = _pv.crossVectors(w, c.rW).add(vc).add(c.vrW).dot(c.nW);
+        if (vn < -0.25) this.work.bump(Math.min(1, -vn * 0.8));
+      }
+    }
+    const capJ = 1.8 * M * GRAV * h, capW = 4 * M * GRAV * h;
+    let sumJ = 0, sumW = 0;
     for (let it = 0; it < 4; it++) {
       for (let k = 0; k < n; k++) {
-        const pr = list[k], nn = pr.nW, r = pr.rW;
-        const vp = _pv.crossVectors(w, r).add(vc).add(pr.vrW);
+        const c = list[k], nn = c.nW, r = c.rW;
+        const vp = _pv.crossVectors(w, r).add(vc).add(c.vrW);
         const vn = vp.dot(nn);
         // push out of the surface at a limited rate (no pop-up)
-        const bias = Math.min(Math.max(0, pr.d - 0.004) * 8, 0.2);
-        let jNew = Math.max(0, pr.jn + pr.mn * (bias - vn));
-        if (sumJ - pr.jn + jNew > capJ) jNew = Math.max(0, capJ - (sumJ - pr.jn));
-        const dj = jNew - pr.jn;
-        sumJ += dj;
-        pr.jn = jNew;
+        const bias = Math.min(Math.max(0, c.d - 0.004) * 8, 0.2);
+        let jNew = Math.max(0, c.jn + c.mn * (bias - vn));
+        if (c.wall) {
+          if (sumW - c.jn + jNew > capW) jNew = Math.max(0, capW - (sumW - c.jn));
+          sumW += jNew - c.jn;
+        } else {
+          if (sumJ - c.jn + jNew > capJ) jNew = Math.max(0, capJ - (sumJ - c.jn));
+          sumJ += jNew - c.jn;
+        }
+        const dj = jNew - c.jn;
+        c.jn = jNew;
         if (dj !== 0) this._applyImpulse(vc, w, r, _pj.copy(nn).multiplyScalar(dj), M);
         // friction: stop the sliding, limited by the normal impulse
-        vp.crossVectors(w, r).add(vc).add(pr.vrW);
+        vp.crossVectors(w, r).add(vc).add(c.vrW);
         const vt = _pt.copy(vp).addScaledVector(nn, -vp.dot(nn));
         const vtl = vt.length();
         if (vtl > 1e-6) {
           vt.multiplyScalar(1 / vtl);
           const mt = 1 / this._kEff(r, vt, M);
-          const old = _po.copy(pr.jt);
-          pr.jt.addScaledVector(vt, -mt * vtl);
-          const lim = (pr.kind === 'edge' ? 0.5 : 0.62) * pr.jn, jl = pr.jt.length();
-          if (jl > lim) pr.jt.multiplyScalar(lim / jl);
-          this._applyImpulse(vc, w, r, old.subVectors(pr.jt, old), M);
+          const old = _po.copy(c.jt);
+          c.jt.addScaledVector(vt, -mt * vtl);
+          const lim = c.mu * c.jn, jl = c.jt.length();
+          if (jl > lim) c.jt.multiplyScalar(lim / jl);
+          this._applyImpulse(vc, w, r, old.subVectors(c.jt, old), M);
         }
       }
     }
     // contact forces for the hydraulics (base frame; averaged over the substeps in update)
     for (let k = 0; k < n; k++) {
-      const pr = list[k];
-      const fn = pr.jn / h;
-      _pj.copy(pr.nW).multiplyScalar(pr.jn).add(pr.jt).multiplyScalar(1 / h).applyQuaternion(this._Rinv);
+      const c = list[k], pr = c.pr;
+      const fn = c.jn / h;
+      _pj.copy(c.nW).multiplyScalar(c.jn).add(c.jt).multiplyScalar(1 / h).applyQuaternion(this._Rinv);
       pr.fAcc.add(_pj);
       pr.on = true;
+      if (c.wall) pr.wall = true;
       if (fn > pr.hit) pr.hit = fn;
     }
   }
