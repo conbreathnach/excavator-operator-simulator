@@ -7,6 +7,7 @@ import { buildGroundTextures, buildMacroTexture } from '../gfx/textures.js';
 import { Sky } from '../gfx/sky.js';
 import { Scenery } from '../world/scenery.js';
 import { Water } from '../world/water.js';
+import { Decor } from '../world/decor.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
@@ -74,6 +75,7 @@ export class Game {
     this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
     this.sky.overcast = this.mapDef.sky.overcast;
     this.water = new Water(scene, terrain, this.mapDef, this.sky);
+    this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders });
     // effects
     this.particles = new SoilParticles(scene, terrain, 700);
     this.dust = new Dust(scene, 160);
@@ -162,11 +164,23 @@ export class Game {
     this.sky.update(dt, ex.root.position);
     this.scenery.update(dt, this.camera.position);
     this.water.update(dt);
+    this._pressDecor();
+    this.decor.update(dt, this.camera.position);
     this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
     this.dust.update(dt);
     this.hud.update(dt, this);
     this.emit('frame', dt);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // grass and stones under the tracks and the bucket are pressed flat
+  _pressDecor() {
+    const ex = this.ex, T = ex.spec.track, p = ex.root.position, tool = ex.rig.tool;
+    const v = this._dv || (this._dv = [new THREE.Vector3(), new THREE.Vector3()]);
+    const tip = ex.rig.toolTipWorld(v[0]);
+    const piv = tool.group.getWorldPosition(v[1]);
+    const r = Math.max((tool.width || 1) * 0.6, tip.distanceTo(piv) * 0.6);
+    this.decor.setHide(p.x, p.z, ex.yaw, (T.gauge + T.shoe) / 2 + 0.08, T.length / 2 + 0.15, piv.add(tip).multiplyScalar(0.5), r);
   }
 
   step(dt) {
@@ -216,6 +230,7 @@ export class Game {
     this.terrainR.dispose();
     this.scenery.dispose();
     this.water.dispose();
+    this.decor.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
     });
