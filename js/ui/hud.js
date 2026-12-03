@@ -53,6 +53,14 @@ export class Hud {
     this.root.appendChild(this.stats);
     this.warn = el('div', 'hud-warn');
     this.root.appendChild(this.warn);
+    // control hints for the device in use
+    this.help = el('div', 'hud-help');
+    this.root.appendChild(this.help);
+    this.showHelp = true;
+    this._helpKey = '';
+    // clock
+    this.clock = el('div', 'hud-clock');
+    this.root.appendChild(this.clock);
     this.q = (sel) => this.root.querySelector(sel);
     this._t = 0;
     this._lastInfo = '';
@@ -153,6 +161,20 @@ export class Hud {
       this.q('.lv-labL').textContent = iso ? 'stick · swing' : 'boom · swing';
       this.q('.lv-labR').textContent = iso ? 'boom · bucket' : 'stick · bucket';
     }
+    // clock and weather
+    const hrs = game.sky.hours, hh = Math.floor(hrs), mm = Math.floor((hrs - hh) * 60);
+    const wx = game.rainAmount > 0 ? (game.mapDef.snow ? '🌨' : game.rainAmount > 0.6 ? '🌧' : '🌦') : game.sky.night > 0.5 ? '🌙' : game.overcast > 0.6 ? '☁' : game.overcast > 0.25 ? '⛅' : '☀';
+    const ct = `${wx} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    if (this.clock.textContent !== ct) this.clock.textContent = ct;
+    // control hints
+    const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
+    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${tool.kind}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}`;
+    if (hk !== this._helpKey) {
+      this._helpKey = hk;
+      const rows = this.showHelp && dev !== 'touch' ? helpRows(dev, input.settings.pattern, ex) : [];
+      this.help.innerHTML = rows.map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
+      this.help.style.display = rows.length ? '' : 'none';
+    }
     if (this.showStats) {
       this.stats.style.display = '';
       const r = game.renderer.info.render;
@@ -167,4 +189,35 @@ export class Hud {
   }
 
   dispose() { this.root.remove(); }
+}
+
+// a compact reminder of the controls that matter for the fitted tools
+function helpRows(dev, pattern, ex) {
+  const iso = pattern !== 'SAE', kind = ex.rig.tool.kind, thumb = !!ex.rig.thumb, tilt = !!ex.rig.tilt;
+  const aux = thumb ? ['close thumb', 'open thumb'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? ['magnet on', 'magnet off'] : kind === 'compactor' ? ['vibrate', ''] : null;
+  const rows = [];
+  if (dev === 'gamepad') {
+    rows.push(['L stick', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);
+    rows.push(['R stick', iso ? 'boom ↕ · bucket ↔' : 'stick ↕ · bucket ↔']);
+    rows.push(['LT · RT', 'tracks (LB · RB reverse)']);
+    if (ex.spec.blade) rows.push(['D-pad ↕', 'dozer blade']);
+    if (tilt || ex.spec.boom.swing) rows.push(['D-pad ↔', tilt ? 'tilt' : 'boom offset']);
+    if (tilt || kind === 'grapple') rows.push(['X · Y', 'rotate']);
+    if (aux) rows.push([aux[1] ? 'A · B' : 'A', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
+    rows.push(['View · Menu', 'camera · pause']);
+  } else {
+    rows.push(['W A S D', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);
+    rows.push(['I J K L', iso ? 'boom ↕ · bucket ↔' : 'stick ↕ · bucket ↔']);
+    rows.push(['Q Z · E C', 'left · right track']);
+    rows.push(['T · B', 'both tracks']);
+    if (ex.spec.blade) rows.push(['R · F', 'dozer blade']);
+    if (tilt) rows.push([', · .  U · O', 'tilt · rotate']);
+    else if (kind === 'grapple') rows.push(['U · O', 'rotate']);
+    if (ex.spec.boom.swing) rows.push(['[ · ]', 'boom offset']);
+    if (aux) rows.push([aux[1] ? 'Space · N' : 'Space', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
+    rows.push(['Shift', 'fine control']);
+    rows.push(['Tab · Esc', 'camera · pause']);
+    rows.push(['F1', 'hide hints']);
+  }
+  return rows;
 }

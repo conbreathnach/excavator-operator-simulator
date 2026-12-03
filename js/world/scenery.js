@@ -788,6 +788,96 @@ function impostorGeometry(bb) {
 }
 
 // --------------------------------------------------------------------------- main class
+export function sceneryMaterials(pal, snow = false) {
+  const L = (o) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
+  const steel = steelTexture(128, 8, [0.85, 0.85, 0.85]);
+  const corr = corrugatedTexture(128);
+  const wood = woodTexture(128, 4, [0.85, 0.8, 0.72]);
+  const bark = barkTexture(128, 6, [0.5, 0.42, 0.33]);
+  const brick = brickTexture(256, 9, [0.62, 0.32, 0.22]);
+  const tiles = corrugatedTexture(128, [0.8, 0.8, 0.8]);
+  const ply = woodTexture(128, 21, [0.9, 0.9, 0.9]);
+  const leafCols = [[0.24, 0.38, 0.13], [0.3, 0.45, 0.16], [0.2, 0.33, 0.1]];
+  const leaf = leafTexture(256, 31, leafCols, false);
+  const needle = coniferTierTexture(256, 35);
+  const fence = wireMeshTexture(128);
+  const mats = {
+    walls: L({ map: corr }), metal: L({ map: steel }), plastic: L({}), paint: L({ map: steel }), crane: L({}),
+    paintds: L({ map: steel, side: THREE.DoubleSide }),
+    carpaint: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x555555, shininess: 60 }),
+    carpaintds: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x555555, shininess: 60, side: THREE.DoubleSide }),
+    glass: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x888888, shininess: 90 }),
+    fence: new THREE.MeshLambertMaterial({ map: fence, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true }),
+    wood: L({ map: wood }), bark: L({ map: bark }), logend: L({ map: logEndTexture(128, 7) }),
+    brick: L({ map: brick }), roof: L({ map: corr }), tiles: L({ map: tiles }), ply: L({ map: ply }),
+    facade: L({ map: facadeTexture(256, 41, [0.62, 0.6, 0.57], [0.22, 0.3, 0.38], 6, 8) }),
+    rubber: L({}), pipe: L({ map: steel }), pipein: L({ side: THREE.BackSide }), asphalt: L({ map: asphaltTexture(256, 15) }),
+    straw: L({ map: strawTexture(128) }),
+    lamp: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    rock: L({ map: rockTexture(pal, 77) }),
+    trunk: new THREE.MeshLambertMaterial({ map: bark, vertexColors: true }),
+    leaf: foliageMaterial(leaf, { noFlip: true }),
+    needle: foliageMaterial(needle, { snow }),
+    sign: (text) => new THREE.MeshLambertMaterial({ map: textTexture(text, { color: '#1a1a1a', bg: '#f2c200', w: 512, h: 128, size: 40 }) }),
+  };
+  for (const k of ['walls', 'metal', 'paint', 'paintds', 'wood', 'bark', 'brick', 'roof', 'tiles', 'ply', 'facade', 'pipe', 'asphalt', 'straw', 'rock']) {
+    const m = mats[k].map;
+    if (m) m.wrapS = m.wrapT = THREE.RepeatWrapping;
+  }
+  fence.wrapS = fence.wrapT = THREE.RepeatWrapping;
+  return mats;
+}
+
+
+// A tidy plant-hire yard for the menu backdrop: site offices, containers, fencing and trees.
+export function yardDecor(parent) {
+  const pal = { rock: [0.52, 0.5, 0.47], dirt: [0.36, 0.3, 0.22], dirtDark: [0.26, 0.21, 0.15] };
+  const mats = sceneryMaterials(pal, false);
+  const B = new Batch([]);
+  const T = (x, z, ry = 0) => M4(x, 0.06, z, ry);
+  siteCabin(B, T(-13, -15, 0.25), { w: 9, d: 3 });
+  siteCabin(B, T(-2.2, -18.6, 0.25), { w: 6, door: false });
+  container(B, T(13.5, -14.5, -0.45), 0x1f5f9e);
+  container(B, T(16.2, -12.1, -0.4), 0x7d2b22);
+  portaloo(B, T(-21, -9.5, 0.7));
+  bowser(B, T(7.5, -11.5, 2.3));
+  herasRun(B, T(0, -27, 0), 56);
+  herasRun(B, T(-28, -8, Math.PI / 2), 38);
+  herasRun(B, T(28, -8, Math.PI / 2), 38);
+  const group = new THREE.Group();
+  group.name = 'yard';
+  B.build(mats, group, true);
+  // a belt of trees behind the yard
+  const rng = new RNG(1234);
+  const tg = broadleafGeometry(rng);
+  const pos = [];
+  for (let i = 0; i < 46; i++) {
+    const a = -Math.PI * 0.95 + (i / 45) * Math.PI * 1.9 + rng.range(-0.04, 0.04);
+    const r = rng.range(44, 80);
+    const x = Math.sin(a) * r, z = -Math.cos(a) * r;
+    if (z > 30) continue;
+    pos.push([x, z, rng.range(8, 14), rng.range(0, TAU), rng.range(0.85, 1.1)]);
+  }
+  const trunk = new THREE.InstancedMesh(tg.trunk, mats.trunk, pos.length);
+  const fol = new THREE.InstancedMesh(tg.foliage, mats.leaf, pos.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+  pos.forEach((p, i) => {
+    m.compose(V(p[0], 0, p[1]), q.setFromAxisAngle(V(0, 1, 0), p[3]), V(p[2] * 0.9, p[2], p[2] * 0.9));
+    trunk.setMatrixAt(i, m); fol.setMatrixAt(i, m);
+    fol.setColorAt(i, c.setRGB(p[4] * 1.02, p[4], p[4] * 0.95));
+  });
+  for (const im of [trunk, fol]) { im.castShadow = true; im.receiveShadow = true; group.add(im); }
+  parent.add(group);
+  return {
+    group,
+    dispose() {
+      parent.remove(group);
+      group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      for (const k in mats) if (mats[k] && mats[k].dispose) { if (mats[k].map) mats[k].map.dispose(); mats[k].dispose(); }
+    },
+  };
+}
+
 export class Scenery {
   // Construct after the map generator and before the terrain mesh is built (pads are levelled).
   constructor(scene, terrain, mapDef, info, seed, opts = {}) {
@@ -817,43 +907,7 @@ export class Scenery {
   }
 
   _materials() {
-    const pal = this.map.palette;
-    const L = (o) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
-    const steel = steelTexture(128, 8, [0.85, 0.85, 0.85]);
-    const corr = corrugatedTexture(128);
-    const wood = woodTexture(128, 4, [0.85, 0.8, 0.72]);
-    const bark = barkTexture(128, 6, [0.5, 0.42, 0.33]);
-    const brick = brickTexture(256, 9, [0.62, 0.32, 0.22]);
-    const tiles = corrugatedTexture(128, [0.8, 0.8, 0.8]);
-    const ply = woodTexture(128, 21, [0.9, 0.9, 0.9]);
-    const leafCols = [[0.24, 0.38, 0.13], [0.3, 0.45, 0.16], [0.2, 0.33, 0.1]];
-    const leaf = leafTexture(256, 31, leafCols, false);
-    const needle = coniferTierTexture(256, 35);
-    const fence = wireMeshTexture(128);
-    this.mats = {
-      walls: L({ map: corr }), metal: L({ map: steel }), plastic: L({}), paint: L({ map: steel }), crane: L({}),
-      paintds: L({ map: steel, side: THREE.DoubleSide }),
-      carpaint: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x555555, shininess: 60 }),
-      carpaintds: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x555555, shininess: 60, side: THREE.DoubleSide }),
-      glass: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x888888, shininess: 90 }),
-      fence: new THREE.MeshLambertMaterial({ map: fence, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true }),
-      wood: L({ map: wood }), bark: L({ map: bark }), logend: L({ map: logEndTexture(128, 7) }),
-      brick: L({ map: brick }), roof: L({ map: corr }), tiles: L({ map: tiles }), ply: L({ map: ply }),
-      facade: L({ map: facadeTexture(256, 41, [0.62, 0.6, 0.57], [0.22, 0.3, 0.38], 6, 8) }),
-      rubber: L({}), pipe: L({ map: steel }), pipein: L({ side: THREE.BackSide }), asphalt: L({ map: asphaltTexture(256, 15) }),
-      straw: L({ map: strawTexture(128) }),
-      lamp: new THREE.MeshBasicMaterial({ vertexColors: true }),
-      rock: L({ map: rockTexture(pal, 77) }),
-      trunk: new THREE.MeshLambertMaterial({ map: bark, vertexColors: true }),
-      leaf: foliageMaterial(leaf, { noFlip: true }),
-      needle: foliageMaterial(needle, { snow: !!this.map.snow }),
-      sign: (text) => new THREE.MeshLambertMaterial({ map: textTexture(text, { color: '#1a1a1a', bg: '#f2c200', w: 512, h: 128, size: 40 }) }),
-    };
-    for (const k of ['walls', 'metal', 'paint', 'paintds', 'wood', 'bark', 'brick', 'roof', 'tiles', 'ply', 'facade', 'pipe', 'asphalt', 'straw', 'rock']) {
-      const m = this.mats[k].map;
-      if (m) m.wrapS = m.wrapT = THREE.RepeatWrapping;
-    }
-    fence.wrapS = fence.wrapT = THREE.RepeatWrapping;
+    this.mats = sceneryMaterials(this.map.palette, !!this.map.snow);
   }
 
   // ------------------------------------------------------------------ helpers

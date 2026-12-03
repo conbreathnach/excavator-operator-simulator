@@ -119,9 +119,12 @@ export class CameraRig {
     void wrapAngle;
   }
 
+  // f is the vertical field of view on a 16:9 screen; wider screens (phones in landscape) keep
+  // the same horizontal view instead of showing more cab roof and floor
   _fov(f, near) {
-    const cam = this.cam;
-    if (cam.fov !== f || cam.near !== near) {
+    const cam = this.cam, ref = 16 / 9;
+    if (cam.aspect > ref) f = (2 * Math.atan(Math.tan((f * Math.PI) / 360) * (ref / cam.aspect)) * 180) / Math.PI;
+    if (Math.abs(cam.fov - f) > 1e-4 || cam.near !== near) {
       cam.fov = f;
       cam.near = near;
       cam.updateProjectionMatrix();

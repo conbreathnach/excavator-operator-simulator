@@ -15,6 +15,7 @@ import { SoilParticles, Dust } from '../gfx/particles.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
 import { Hud } from '../ui/hud.js';
+import { Rain } from '../gfx/rain.js';
 
 const STEP = 1 / 60;
 
@@ -76,7 +77,14 @@ export class Game {
     progress(0.7, 'Lighting…');
     await tick();
     this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
-    this.sky.overcast = this.mapDef.sky.overcast;
+    this.overcast = o.overcast ?? this.mapDef.sky.overcast;
+    this.sky.overcast = this.overcast;
+    this.timeFlow = !!o.timeFlow;
+    this.playTime = o.playTime || 0;
+    // rain, or snowfall on the winter site
+    this.rain = new Rain(scene, { count: q === 'low' ? 1500 : q === 'high' ? 3600 : 2600, snow: !!this.mapDef.snow });
+    this.rainAmount = 0;
+    this.setRain(o.rain || 0);
     this.water = new Water(scene, terrain, this.mapDef, this.sky);
     this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders });
     // effects
@@ -110,6 +118,7 @@ export class Game {
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
     this.hud = new Hud(document.getElementById('ui'));
     this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
+    if (this.settings.hud) { this.hud.showLevers = this.settings.hud.levers !== false; this.hud.showHelp = this.settings.hud.help !== false; }
     progress(0.95, 'Warming up hydraulics…');
     await tick();
     this.onResize();
@@ -126,6 +135,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.dust.setPixelScale(h * this.renderer.getPixelRatio());
+    this._pxH = h * this.renderer.getPixelRatio();
   }
 
   start() {
@@ -172,8 +182,14 @@ export class Game {
       this.simMs = this.simMs * 0.9 + (performance.now() - t0) * 0.1;
     }
     const ex = this.ex;
+    if (!this.paused) {
+      this.playTime += dt;
+      // one game hour every two real minutes
+      if (this.timeFlow) this.sky.hours = (this.sky.hours + dt / 120) % 24;
+    }
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    this.rain.update(this.paused ? 0 : dt, this.camera.position, 1 - this.sky.night * 0.85, this._pxH);
     this.scenery.update(dt, this.camera.position);
     this.props.update();
     this.water.update(dt);
@@ -199,6 +215,11 @@ export class Game {
   step(dt) {
     this.time += dt;
     const c = this.input.functions(this.ctrl);
+    // D-pad / touch side buttons: tilt the tiltrotator, or swing the offset boom without one
+    if (c.side) {
+      if (this.ex.rig.tilt) c.tilt = Math.max(-1, Math.min(1, c.tilt + c.side));
+      else c.offset = Math.max(-1, Math.min(1, c.offset + c.side));
+    }
     if (this.autopilot) this.autopilot(this.time, c);
     this.ex.setLevers(this.input.state);
     this.ex.update(dt, c);
@@ -224,14 +245,68 @@ export class Game {
         break;
       }
       case 'hud': hud.showLevers = !hud.showLevers; break;
+      case 'help': hud.showHelp = !hud.showHelp; break;
       case 'stats': hud.showStats = !hud.showStats; break;
       default: this.emit('event', ev);
     }
   }
 
+  // ---------------------------------------------------------------- live changes from the menus
+  applySettings(s) {
+    const g = s.graphics;
+    this.settings = { ...this.settings, quality: this.settings.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, hud: { ...s.hud } };
+    this.camRig.fovCab = g.fov;
+    this.camRig.autoLook = g.autoLook;
+    this.sky.setShadowQuality(g.shadows);
+    this.hud.showLevers = s.hud.levers;
+    this.hud.showHelp = s.hud.help;
+  }
+
+  setTime(h) { this.sky.hours = ((h % 24) + 24) % 24; }
+  setTimeFlow(v) { this.timeFlow = !!v; }
+
+  setSky(oc) {
+    this.overcast = oc;
+    this._applyWeather();
+  }
+
+  setRain(r) {
+    this.rainAmount = r;
+    this.rain.setAmount(r);
+    this._applyWeather();
+    this.emit('weather', r);
+  }
+
+  _applyWeather() {
+    const r = this.rainAmount;
+    // rain needs a grey sky; light rain or snow cuts visibility a little
+    this.sky.overcast = r > 0 ? Math.max(this.overcast, 0.62 + r * 0.3) : this.overcast;
+    this.sky.fogBoost = r * (this.mapDef.snow ? 0.55 : 0.35);
+  }
+
+  setLoadout(lo) {
+    this.physics.releaseAll();
+    this.ex.setLoadout(lo);
+    this.emit('machine', this.ex);
+  }
+
+  // a different machine is delivered where the current one is parked
+  swapMachine(setup) {
+    const old = this.ex;
+    const x = old.p.x, z = old.p.z, yaw = old.yaw;
+    const engine = { hours: old.engine.hours };
+    this.physics.releaseAll();
+    old.dispose();
+    this.ex = new Excavator(this.env, { machine: setup.machine, livery: setup.livery, loadout: setup.loadout, x, z, yaw });
+    this.ex.engine.hours = engine.hours;
+    this.physics.setMachine(this.ex);
+    this.emit('machine', this.ex);
+  }
+
   serialize() {
     return {
       v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
+      overcast: this.overcast, rain: this.rainAmount, timeFlow: this.timeFlow, playTime: this.playTime,
       machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(),
     };
   }
@@ -247,8 +322,11 @@ export class Game {
     this.decor.dispose();
     this.props.dispose();
     this.physics.dispose();
+    this.rain.dispose();
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
+      if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
     });
+    this.renderer.renderLists.dispose();
   }
 }

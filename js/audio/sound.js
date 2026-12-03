@@ -1,0 +1,442 @@
+// Procedural sound. Nothing is loaded from files: the diesel is a looping buffer of firing pulses
+// whose playback rate follows the rpm, the hydraulics are oscillators and filtered noise steered by
+// pump flow and pressure, the tracks trigger synthesized link clanks by distance travelled, and
+// impacts, the breaker, alarms, the horn and the site ambience are generated on the fly.
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function rng(seed) {
+  let s = seed >>> 0 || 1;
+  return () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+}
+
+function noiseBuffer(ctx, sec = 2.5) {
+  const n = Math.floor(ctx.sampleRate * sec);
+  const b = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = b.getChannelData(0);
+  const r = rng(77);
+  for (let i = 0; i < n; i++) d[i] = r() * 2 - 1;
+  return b;
+}
+
+// one seamless loop of a diesel at a nominal 1000 rpm: every cylinder fires once per two revs,
+// each with its own strength (the uneven "lope"), with a sharp combustion knock, the block's ring
+// and the exhaust's thump
+function engineBuffer(ctx, cyl, size, seed) {
+  const sr = ctx.sampleRate, cycles = 8, cycleT = 0.12;
+  const len = Math.floor(cycleT * cycles * sr);
+  const buf = ctx.createBuffer(1, len, sr);
+  const d = buf.getChannelData(0);
+  const r = rng(seed);
+  const amp = [];
+  for (let c = 0; c < cyl; c++) amp.push(0.78 + r() * 0.44);
+  const fBody = (150 + r() * 30) / Math.sqrt(size), fRing = (430 + r() * 90) / Math.sqrt(size), fEx = 70 / Math.sqrt(size);
+  const n = cycles * cyl, span = Math.floor(0.05 * sr);
+  for (let k = 0; k < n; k++) {
+    const a = amp[k % cyl] * (0.92 + r() * 0.16);
+    const i0 = Math.floor(((k / n) * cycleT * cycles + (r() - 0.5) * 0.0005) * sr);
+    for (let j = 0; j < span; j++) {
+      const t = j / sr;
+      const knock = Math.exp(-t / 0.0006) * (r() * 2 - 1) * 0.55;
+      const body = Math.exp(-t / 0.0065) * Math.sin(6.2832 * fBody * t);
+      const ring = Math.exp(-t / 0.0028) * Math.sin(6.2832 * fRing * t) * 0.32;
+      const ex = Math.exp(-t / 0.014) * Math.sin(6.2832 * fEx * t) * 0.7;
+      d[(i0 + j) % len] += a * (knock + body + ring + ex);
+    }
+  }
+  for (let i = 0; i < len; i++) d[i] += (r() * 2 - 1) * 0.025;
+  let m = 0;
+  for (let i = 0; i < len; i++) m = Math.max(m, Math.abs(d[i]));
+  for (let i = 0; i < len; i++) d[i] /= m;
+  return buf;
+}
+
+// short struck-metal sound: inharmonic partials with fast decay and a click
+function metalBuffer(ctx, base, dur, seed, bright = 1) {
+  const sr = ctx.sampleRate, len = Math.floor(dur * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  const parts = [1, 2.31, 3.17, 4.52, 5.93, 7.4].map((m, i) => ({ f: base * m * (0.97 + r() * 0.06), a: 1 / (1 + i * (1.2 / bright)), tau: dur * (0.35 / (1 + i * 0.6)) }));
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    let v = Math.exp(-t / 0.0012) * (r() * 2 - 1) * 0.8;
+    for (const p of parts) v += p.a * Math.exp(-t / p.tau) * Math.sin(6.2832 * p.f * t);
+    d[i] = v;
+  }
+  let m = 0;
+  for (let i = 0; i < len; i++) m = Math.max(m, Math.abs(d[i]));
+  for (let i = 0; i < len; i++) d[i] /= m;
+  return b;
+}
+
+// dull impact (soil, wood, concrete): low thump plus a filtered noise burst
+function thudBuffer(ctx, f, dur, seed, grit = 0.5) {
+  const sr = ctx.sampleRate, len = Math.floor(dur * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    lp += ((r() * 2 - 1) - lp) * 0.25;
+    d[i] = Math.exp(-t / (dur * 0.25)) * Math.sin(6.2832 * f * t * (1 - t * 0.8)) + Math.exp(-t / (dur * 0.12)) * lp * grit * 2;
+  }
+  let m = 0;
+  for (let i = 0; i < len; i++) m = Math.max(m, Math.abs(d[i]));
+  for (let i = 0; i < len; i++) d[i] /= m;
+  return b;
+}
+
+export class Sound {
+  constructor() {
+    this.ctx = null;
+    this.ready = false;
+    this.vol = { master: 0.8, engine: 0.8, effects: 0.9, alarms: 0.6, muted: false };
+    this.machineKey = '';
+    this._clankAcc = [0, 0];
+    this._alarmT = 0;
+    this._lastBlows = 0;
+    this._hitLatch = 0;
+    this._birdT = 3;
+    this._ambient = null;
+    this.inCab = true;
+    const unlock = () => this.unlock();
+    addEventListener('pointerdown', unlock, true);
+    addEventListener('keydown', unlock, true);
+    this._unlock = unlock;
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { this.ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { return; }
+      this._build();
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  _build() {
+    const c = this.ctx;
+    this.master = c.createGain();
+    const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
+    this.master.connect(comp).connect(c.destination);
+    // exterior sounds go through the cab filter (closed cab: muffled)
+    this.cabLP = c.createBiquadFilter();
+    this.cabLP.type = 'lowpass'; this.cabLP.frequency.value = 2400; this.cabLP.Q.value = 0.5;
+    this.cabLP.connect(this.master);
+    this.distG = c.createGain();
+    this.distG.connect(this.cabLP);
+    const bus = (dest) => { const g = c.createGain(); g.connect(dest); return g; };
+    this.engineBus = bus(this.distG);
+    this.fxBus = bus(this.distG);
+    this.alarmBus = bus(this.distG);
+    this.cabBus = bus(this.master); // hydraulic whine and cab rattles: heard in the cab
+    this.ambBus = bus(this.master);
+    this.uiBus = bus(this.master);
+    this.noise = noiseBuffer(c);
+    this.bufs = {
+      clank: [0, 1, 2, 3].map((i) => metalBuffer(c, 520 + i * 70, 0.16, 11 + i, 1.4)),
+      clankLow: [0, 1, 2].map((i) => metalBuffer(c, 230 + i * 40, 0.22, 21 + i, 1)),
+      blow: metalBuffer(c, 150, 0.45, 5, 0.8),
+      clang: [0, 1, 2].map((i) => metalBuffer(c, 340 + i * 110, 0.6, 31 + i, 1)),
+      thud: [0, 1, 2].map((i) => thudBuffer(c, 70 + i * 25, 0.3, 41 + i, 0.6)),
+      knock: [0, 1].map((i) => thudBuffer(c, 180 + i * 60, 0.14, 51 + i, 0.3)),
+      crack: thudBuffer(c, 900, 0.08, 61, 1.5),
+    };
+    // continuous noise voices: shared buffer, own start offset, own filter and gain
+    this.n = {};
+    const nv = (name, type, f, q, dest) => {
+      const src = c.createBufferSource();
+      src.buffer = this.noise; src.loop = true;
+      const fl = c.createBiquadFilter();
+      fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+      const g = c.createGain(); g.gain.value = 0;
+      src.connect(fl).connect(g).connect(dest);
+      src.start(0, Math.random() * 2);
+      this.n[name] = { src, fl, g };
+    };
+    nv('fan', 'bandpass', 380, 0.6, this.engineBus);
+    nv('hiss', 'bandpass', 1300, 0.9, this.cabBus);
+    nv('relief', 'bandpass', 2900, 6, this.cabBus);
+    nv('cut', 'bandpass', 520, 0.8, this.fxBus);
+    nv('scrape', 'bandpass', 1700, 1.4, this.fxBus);
+    nv('rock', 'bandpass', 2600, 2.2, this.fxBus);
+    nv('spill', 'lowpass', 520, 0.7, this.fxBus);
+    nv('rumble', 'lowpass', 140, 0.7, this.fxBus);
+    nv('wind', 'lowpass', 420, 0.4, this.ambBus);
+    nv('amb2', 'lowpass', 220, 0.5, this.ambBus);
+    nv('rain', 'highpass', 2200, 0.3, this.ambBus);
+    // tonal voices
+    const osc = (type, f, dest, g0 = 0) => {
+      const o = c.createOscillator(); o.type = type; o.frequency.value = f;
+      const g = c.createGain(); g.gain.value = g0;
+      o.connect(g).connect(dest);
+      o.start();
+      return { o, g };
+    };
+    this.pump = osc('sawtooth', 300, this.cabBus);
+    this.pumpBP = c.createBiquadFilter(); this.pumpBP.type = 'bandpass'; this.pumpBP.Q.value = 3;
+    this.pump.o.disconnect(); this.pump.o.connect(this.pumpBP).connect(this.pump.g);
+    this.whine = osc('sine', 1200, this.cabBus);
+    this.turbo = osc('sine', 2200, this.engineBus);
+    this.swingM = osc('triangle', 90, this.cabBus);
+    this.auger = osc('sawtooth', 50, this.fxBus);
+    this.vibe = osc('square', 62, this.fxBus);
+    this.vibeLP = c.createBiquadFilter(); this.vibeLP.type = 'lowpass'; this.vibeLP.frequency.value = 220;
+    this.vibe.o.disconnect(); this.vibe.o.connect(this.vibeLP).connect(this.vibe.g);
+    this.hum = osc('sine', 100, this.fxBus);
+    this.hum2 = osc('sine', 200, this.hum.g);
+    this.hum2.g.gain.value = 0.4;
+    this.beep = osc('square', 1080, this.alarmBus);
+    this.beepBP = c.createBiquadFilter(); this.beepBP.type = 'bandpass'; this.beepBP.frequency.value = 1080; this.beepBP.Q.value = 4;
+    this.beep.o.disconnect(); this.beep.o.connect(this.beepBP).connect(this.beep.g);
+    this.horn = [osc('sawtooth', 311, this.alarmBus), osc('sawtooth', 392, this.alarmBus)];
+    this.hornLP = c.createBiquadFilter(); this.hornLP.type = 'lowpass'; this.hornLP.frequency.value = 1500;
+    for (const v of this.horn) { v.o.disconnect(); v.o.connect(this.hornLP); }
+    this.hornG = c.createGain(); this.hornG.gain.value = 0;
+    this.hornLP.connect(this.hornG).connect(this.alarmBus);
+    this.ready = true;
+    this.applyVolumes();
+    if (this._pendingMachine) this.setMachine(this._pendingMachine);
+    if (this._ambient) this.setAmbient(this._ambient.map, this._ambient.rain);
+  }
+
+  setVolumes(v) {
+    Object.assign(this.vol, v);
+    this.applyVolumes();
+  }
+
+  applyVolumes() {
+    if (!this.ready) return;
+    const v = this.vol, t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(v.muted ? 0 : v.master, t, 0.05);
+    this.engineBus.gain.setTargetAtTime(v.engine, t, 0.05);
+    this.cabBus.gain.setTargetAtTime(v.engine * 0.8, t, 0.05);
+    this.fxBus.gain.setTargetAtTime(v.effects, t, 0.05);
+    this.alarmBus.gain.setTargetAtTime(v.alarms, t, 0.05);
+    this.ambBus.gain.setTargetAtTime(v.effects * 0.7, t, 0.05);
+    this.uiBus.gain.setTargetAtTime(v.effects * 0.6, t, 0.05);
+  }
+
+  // engine voice for this machine: cylinder count and resonances by size
+  setMachine(ex) {
+    if (!this.ready) { this._pendingMachine = ex; return; }
+    const key = ex.spec.id;
+    this.ex = ex;
+    if (key === this.machineKey) return;
+    this.machineKey = key;
+    const c = this.ctx;
+    if (this.eng) { this.eng.src.stop(); this.eng.src.disconnect(); }
+    const cyl = { mini: 3, compact: 4, midi: 4, standard: 6, heavy: 6, mass: 6 }[ex.spec.klass] || 6;
+    const src = c.createBufferSource();
+    src.buffer = engineBuffer(c, cyl, ex.spec.s, 1234 + cyl);
+    src.loop = true;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.8;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(lp).connect(g).connect(this.engineBus);
+    src.start();
+    this.eng = { src, lp, g, cyl };
+    this.sizeGain = clamp(0.75 + ex.spec.s * 0.3, 0.8, 1.25);
+  }
+
+  setAmbient(mapId, rain = 0) {
+    this._ambient = { map: mapId, rain };
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const A = {
+      countryside: { wind: 0.05, amb2: 0.0, birds: 1 }, forest: { wind: 0.07, amb2: 0.0, birds: 1.4 }, city: { wind: 0.03, amb2: 0.22, birds: 0.2, traffic: true },
+      quarry: { wind: 0.09, amb2: 0.04, birds: 0.2 }, desert: { wind: 0.14, amb2: 0.0, birds: 0 }, winter: { wind: 0.12, amb2: 0.0, birds: 0.15 },
+      coast: { wind: 0.1, amb2: 0.0, birds: 0.6, waves: true },
+    }[mapId] || { wind: 0.06, amb2: 0, birds: 0.5 };
+    this.amb = A;
+    this.n.wind.g.gain.setTargetAtTime(A.wind, t, 0.5);
+    this.n.amb2.g.gain.setTargetAtTime(A.amb2, t, 0.5);
+    this.n.rain.g.gain.setTargetAtTime(rain * 0.12, t, 0.5);
+  }
+
+  silence() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    if (this.eng) this.eng.g.gain.setTargetAtTime(0, t, 0.1);
+    for (const k in this.n) this.n[k].g.gain.setTargetAtTime(0, t, 0.1);
+    for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep]) v.g.gain.setTargetAtTime(0, t, 0.05);
+    this.hornG.gain.setTargetAtTime(0, t, 0.05);
+  }
+
+  _play(buf, gain, rate = 1, dest = this.fxBus, when = 0) {
+    const c = this.ctx;
+    const s = c.createBufferSource();
+    s.buffer = buf;
+    s.playbackRate.value = rate;
+    const g = c.createGain();
+    g.gain.value = gain;
+    s.connect(g).connect(dest);
+    s.start(c.currentTime + when);
+    s.onended = () => { s.disconnect(); g.disconnect(); };
+  }
+
+  // a prop or the machine hit something: material = steel | wood | concrete | rock | soil
+  impact(material, strength, dist = 0) {
+    if (!this.ready || this.ctx.state !== 'running') return;
+    const g = clamp(strength, 0, 1) / (1 + dist / 12);
+    if (g < 0.02) return;
+    const B = this.bufs, pick = (a) => a[Math.floor(Math.random() * a.length)];
+    if (material === 'steel') this._play(pick(B.clang), g * 0.7, 0.8 + Math.random() * 0.4);
+    else if (material === 'wood') this._play(pick(B.knock), g * 0.8, 0.9 + Math.random() * 0.3);
+    else if (material === 'rock' || material === 'concrete') { this._play(pick(B.thud), g * 0.8, 1.3 + Math.random() * 0.3); this._play(B.crack, g * 0.25, 0.7 + Math.random() * 0.5); }
+    else this._play(pick(B.thud), g * 0.7, 0.8 + Math.random() * 0.4);
+  }
+
+  ui(kind = 'move') {
+    if (!this.ready || this.ctx.state !== 'running') return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(kind === 'ok' ? 660 : kind === 'back' ? 330 : 520, t);
+    if (kind === 'ok') o.frequency.exponentialRampToValueAtTime(990, t + 0.06);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    o.connect(g).connect(this.uiBus);
+    o.start(t); o.stop(t + 0.1);
+  }
+
+  _bird(t) {
+    const c = this.ctx;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    const f0 = 2600 + Math.random() * 2200;
+    const notes = 2 + Math.floor(Math.random() * 5);
+    g.gain.setValueAtTime(0.0001, t);
+    for (let i = 0; i < notes; i++) {
+      const tt = t + i * (0.09 + Math.random() * 0.06);
+      o.frequency.setValueAtTime(f0 * (0.85 + Math.random() * 0.3), tt);
+      o.frequency.exponentialRampToValueAtTime(f0 * (1.1 + Math.random() * 0.5), tt + 0.05);
+      g.gain.setValueAtTime(0.0001, tt);
+      g.gain.exponentialRampToValueAtTime(0.02 + Math.random() * 0.02, tt + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, tt + 0.07);
+    }
+    const pan = c.createStereoPanner ? c.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; o.connect(g).connect(pan).connect(this.ambBus); } else o.connect(g).connect(this.ambBus);
+    o.start(t); o.stop(t + notes * 0.16 + 0.1);
+  }
+
+  update(dt, game) {
+    if (!this.ready || this.ctx.state !== 'running' || !game || !game.ex) return;
+    const ex = game.ex, c = this.ctx, t = c.currentTime, w = ex.work, fx = w.fx;
+    if (ex !== this.ex) this.setMachine(ex);
+    const S = (p, v, k = 0.06) => p.setTargetAtTime(v, t, k);
+    const eng = ex.engine, rpm = eng.running ? eng.rpm : 0, load = clamp(eng.load, 0, 1.2);
+    const rpmN = clamp(rpm / ex.rpmWork, 0, 1.1);
+    // listener: in the cab the exterior is muffled; outside, distance attenuates
+    const mode = game.camRig.mode;
+    this.inCab = mode === 'cab';
+    const dist = this.inCab ? 0 : game.camera.position.distanceTo(ex.root.position);
+    S(this.cabLP.frequency, this.inCab ? 2300 : 14000, 0.15);
+    S(this.distG.gain, this.inCab ? 1 : clamp(10 / Math.max(10, dist), 0.05, 1) * 1.15, 0.15);
+    S(this.cabBus.gain, (this.inCab ? 1 : clamp(6 / Math.max(6, dist), 0.03, 1) * 0.6) * this.vol.engine * 0.8, 0.15);
+    // diesel
+    if (this.eng) {
+      const idleRate = ex.spec.klass === 'mini' ? 1.15 : 1;
+      S(this.eng.src.playbackRate, Math.max(0.05, (rpm / 1000) * idleRate), 0.05);
+      S(this.eng.lp.frequency, 380 + rpm * 0.45 + load * 2400, 0.08);
+      S(this.eng.g.gain, (rpm > 50 ? 0.32 + load * 0.5 : 0) * this.sizeGain, 0.08);
+    }
+    S(this.n.fan.g.gain, rpmN * 0.05, 0.2);
+    S(this.n.fan.fl.frequency, 220 + rpmN * 260, 0.2);
+    const boost = clamp(load * rpmN, 0, 1);
+    S(this.turbo.o.frequency, 1500 + boost * 3200 + rpmN * 600, 0.3);
+    S(this.turbo.g.gain, 0.004 + boost * 0.018, 0.3);
+    // hydraulics: pump ripple follows engine speed, whine and hiss follow pressure and flow
+    const press = Math.max(ex.press.boom, ex.press.stick, ex.press.bucket, ex.press.swing);
+    const flow = clamp(ex.flow || 0, 0, 1);
+    const fp = (rpm / 60) * 9;
+    S(this.pump.o.frequency, Math.max(20, fp), 0.05);
+    S(this.pumpBP.frequency, Math.max(40, fp * 2), 0.05);
+    S(this.pump.g.gain, rpm > 50 ? (0.012 + flow * 0.03 + press * 0.05) : 0, 0.06);
+    S(this.whine.o.frequency, Math.max(40, fp * 4.02), 0.05);
+    S(this.whine.g.gain, rpm > 50 ? clamp(press * press * 0.02 + flow * 0.004, 0, 0.03) : 0, 0.08);
+    const qd = ex.qd;
+    const mv = Math.abs(qd.boom) + Math.abs(qd.stick) + Math.abs(qd.bucket) * 0.7 + Math.abs(qd.blade || 0) + Math.abs(qd.tilt || 0) * 0.5;
+    S(this.n.hiss.g.gain, clamp(mv * 0.035, 0, 0.06), 0.06);
+    S(this.n.relief.g.gain, clamp((press - 0.92) * 0.5, 0, 0.09), 0.04);
+    // swing motor
+    const sw = Math.abs(qd.swing);
+    S(this.swingM.o.frequency, 70 + sw * 260, 0.08);
+    S(this.swingM.g.gain, clamp(sw * 0.05, 0, 0.05), 0.08);
+    // tracks: clank per link by distance, rumble by speed
+    const pitch = 0.19 * ex.spec.s + 0.03;
+    const rubber = !!ex.spec.track.rubber;
+    let trackSp = 0;
+    for (let i = 0; i < 2; i++) {
+      const v = Math.abs(ex.belt[i]);
+      trackSp += v;
+      this._clankAcc[i] += v * dt;
+      if (this._clankAcc[i] > pitch) {
+        this._clankAcc[i] -= pitch;
+        if (this._clankAcc[i] > pitch) this._clankAcc[i] = 0;
+        const B = rubber ? this.bufs.thud : (Math.random() < 0.7 ? this.bufs.clank : this.bufs.clankLow);
+        this._play(B[Math.floor(Math.random() * B.length)], (rubber ? 0.05 : 0.09) * (0.6 + Math.random() * 0.5) * this.sizeGain, (rubber ? 1.6 : 0.85) + Math.random() * 0.3 - ex.spec.s * 0.12);
+      }
+    }
+    S(this.n.rumble.g.gain, clamp(trackSp * 0.06 + Math.abs(ex.speed) * 0.05, 0, 0.12), 0.1);
+    // digging
+    S(this.n.cut.g.gain, clamp(fx.cut * 0.22 + (fx.dozer || 0) * 0.15, 0, 0.3), 0.05);
+    S(this.n.scrape.g.gain, clamp(fx.scrape * 0.14, 0, 0.16), 0.04);
+    S(this.n.scrape.fl.frequency, 1300 + fx.scrape * 900 + Math.random() * 200, 0.03);
+    S(this.n.rock.g.gain, clamp(fx.rock * 0.12, 0, 0.14), 0.03);
+    if (fx.rock > 0.3 && Math.random() < fx.rock * dt * 14) this._play(this.bufs.crack, 0.12 * fx.rock, 0.6 + Math.random() * 0.8);
+    S(this.n.spill.g.gain, clamp(fx.spill * 0.28, 0, 0.3), 0.08);
+    // breaker blows
+    if (fx.blows !== this._lastBlows) {
+      const n = Math.min(3, fx.blows - this._lastBlows);
+      this._lastBlows = fx.blows;
+      if (n > 0) {
+        this._play(this.bufs.blow, 0.55, 0.9 + Math.random() * 0.15);
+        this._play(this.bufs.thud[0], 0.35, 0.8);
+        if (game.input.rumble) game.input.rumble(0.55, 0.3, 60);
+      }
+    }
+    // bumps (bucket hits rock / props)
+    if (fx.hit > 0.12 && this._hitLatch <= 0) {
+      this.impact(fx.rock > 0.2 ? 'rock' : 'steel', fx.hit, dist);
+      this._hitLatch = 0.25;
+      if (game.input.rumble) game.input.rumble(fx.hit * 0.8, fx.hit * 0.4, 90);
+    }
+    this._hitLatch -= dt;
+    S(this.auger.g.gain, clamp((fx.auger || 0) * 0.04, 0, 0.04), 0.1);
+    S(this.auger.o.frequency, 30 + Math.abs(w.augerSpin || 0) * 9, 0.1);
+    S(this.vibe.g.gain, (fx.vibe || 0) * 0.12, 0.05);
+    S(this.hum.g.gain, w.magnetOn ? 0.035 : 0, 0.1);
+    // travel alarm: beeps while the tracks move
+    const travelling = trackSp > 0.06;
+    this._alarmT = travelling ? this._alarmT + dt : 0;
+    const beepOn = travelling && (this._alarmT % 0.9) < 0.45;
+    S(this.beep.g.gain, beepOn ? 0.06 : 0, 0.008);
+    // horn
+    S(this.hornG.gain, game.input.state.horn ? 0.11 : 0, 0.015);
+    // ambience
+    if (this.amb) {
+      const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
+      S(this.n.wind.g.gain, this.amb.wind * gust, 0.4);
+      if (this.amb.waves) S(this.n.amb2.g.gain, 0.05 + 0.08 * Math.max(0, Math.sin(t * 0.7)) ** 3, 0.3);
+      const night = game.sky ? game.sky.night : 0;
+      this._birdT -= dt * this.amb.birds * (1 - night * 0.9);
+      if (this._birdT < 0) { this._birdT = 1.5 + Math.random() * 6; this._bird(t + 0.05); }
+    }
+  }
+
+  // prop impacts from the physics world (pallet dropped, pipe rolled into a drum ...)
+  bindPhysics(physics, game) {
+    physics.onImpact = (def, strength, p) => {
+      const d = game.camera.position.distanceTo(p);
+      const k = def.key || '';
+      const mat = def.steel ? 'steel' : def.rock ? 'rock'
+        : /^(pallet|bricks|blocks|log|sleeper|bags)/.test(k) ? 'wood'
+          : /^(cpipe|lego|jersey|ring)/.test(k) ? 'concrete' : 'soil';
+      this.impact(mat, strength, d);
+    };
+  }
+}

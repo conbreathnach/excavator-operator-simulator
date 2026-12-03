@@ -1,22 +1,41 @@
-// Boot: renderer, input, settings, then the menu or (with ?play) straight onto a site.
+// Boot: renderer, input, settings and sound, then the main menu over the machine showroom.
+// A site starts from the menu (new, quick start or a saved one). With ?map=… in the URL the
+// game skips the menu and loads that site straight away (used for testing and shared links).
 import * as THREE from 'three';
 import { Input } from './core/input.js';
 import { Game } from './game/game.js';
-import { defaultLoadout, machineById } from './machine/specs.js';
+import { defaultLoadout, machineById, describeLoadout, LIVERIES } from './machine/specs.js';
+import { MAPS, mapById } from './world/maps.js';
+import { loadSettings, saveSettings, loadPref, savePref, DEFAULTS } from './core/settings.js';
+import { putSave, getSave, listSaves, deleteSave } from './core/save.js';
+import { Showroom } from './ui/showroom.js';
+import { MenuUI, fixLoadout, randomSeed } from './ui/menu.js';
+import { TouchControls } from './ui/touch.js';
+import { Sound } from './audio/sound.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
+const ui = document.getElementById('ui');
 const loading = document.getElementById('loading');
 const loadFill = document.getElementById('load-fill');
 const loadText = document.getElementById('load-text');
+const coarse = matchMedia('(pointer: coarse)').matches;
 
 function progress(f, text) {
   loadFill.style.width = `${Math.round(f * 100)}%`;
   if (text) loadText.textContent = text;
 }
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+// ------------------------------------------------------------------ settings
+let settings = loadSettings();
+if (!loadPref('seen', false)) {
+  // first visit on a phone or tablet: start light
+  if (coarse) { settings.graphics.quality = 'low'; settings.graphics.shadows = 'low'; settings.graphics.renderScale = 0.9; }
+  savePref('seen', true);
+  saveSettings(settings);
+}
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: 'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -24,32 +43,335 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
 const input = new Input(canvas);
+const touch = new TouchControls(ui, input, canvas);
+input.touch = touch;
+const sound = new Sound();
 
-async function play(opts) {
-  loading.classList.remove('hide');
-  progress(0.02, 'Starting engine…');
-  const game = new Game(renderer, input, opts);
-  await game.init(progress);
-  loading.classList.add('hide');
-  game.start();
-  window.__game = game;
-  return game;
+let game = null;
+let showroom = null;
+let starting = false;
+let menuRaf = 0;
+
+function applySettings() {
+  const s = settings;
+  input.applySettings(s.controls);
+  touch.setPattern(s.controls.pattern);
+  touch.setStyle(s.touch.size, s.touch.opacity);
+  const pr = Math.min(devicePixelRatio, 1.5) * s.graphics.renderScale;
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) {
+    renderer.setPixelRatio(pr);
+    renderer.setSize(innerWidth, innerHeight);
+    if (game) game.onResize();
+  }
+  sound.setVolumes(s.audio);
+  if (game) game.applySettings(s);
+  if (showroom) showroom.sky.setShadowQuality(s.graphics.shadows);
+  updateTouch();
 }
 
-const machine = params.get('machine') || 'standard';
-const spec = machineById(machine);
-const lo = defaultLoadout(spec);
-if (params.get('tool')) lo.tool = params.get('tool');
-if (params.get('size')) lo.size = +params.get('size');
-if (params.get('tilt')) lo.tilt = params.get('tilt') === '1';
-if (params.get('thumb')) lo.thumb = params.get('thumb') === '1';
-play({
-  map: params.get('map') || 'countryside', seed: params.get('seed') || 'groundwork', machine, livery: params.get('liv') || 'yellow', loadout: lo,
-  hours: params.get('hours') ? +params.get('hours') : undefined, settings: { quality: params.get('q') || 'medium' },
-}).then((g) => {
-  window.__ready = true;
-  if (params.get('cam')) g.camRig.setMode(params.get('cam'));
-}).catch((e) => {
-  console.error(e);
-  loadText.textContent = 'Error: ' + e.message;
+// ------------------------------------------------------------------ touch controls
+function updateTouch() {
+  const m = settings.touch.mode;
+  let show = false;
+  if (game && game.running && !menus.open) {
+    if (m === 'on') show = true;
+    else if (m === 'auto') show = input.lastDevice === 'touch' || (coarse && input.lastDevice !== 'gamepad');
+  }
+  if (show !== touch.active) {
+    touch.setVisible(show);
+    document.body.classList.toggle('touch', show);
+  }
+}
+
+// ------------------------------------------------------------------ site setup
+function defaultSetup() {
+  const map = mapById('countryside');
+  const spec = machineById('standard');
+  return { map: map.id, seed: 'groundwork', hours: map.sky.hours, overcast: map.sky.overcast, machine: spec.id, livery: 'yellow', loadout: defaultLoadout(spec) };
+}
+
+function lastSetup() {
+  const d = defaultSetup();
+  const s = loadPref('setup', null);
+  if (!s || typeof s !== 'object') return d;
+  const out = { ...d, ...s, loadout: { ...d.loadout, ...(s.loadout || {}) } };
+  if (!MAPS.some((m) => m.id === out.map)) out.map = d.map;
+  if (!LIVERIES.some((l) => l.id === out.livery)) out.livery = d.livery;
+  out.machine = machineById(out.machine).id;
+  fixLoadout(out);
+  return out;
+}
+
+function currentSetup() {
+  if (!game) return lastSetup();
+  const ex = game.ex;
+  return {
+    map: game.mapDef.id, seed: game.seed, machine: ex.spec.id, livery: ex.livery.id, loadout: { ...ex.loadout },
+    hours: game.sky.hours, overcast: game.overcast, timeFlow: game.timeFlow, rain: game.rainAmount, snow: !!game.mapDef.snow,
+  };
+}
+
+// ------------------------------------------------------------------ menu loop (no site loaded)
+let lastT = 0;
+function menuFrame(t) {
+  menuRaf = requestAnimationFrame(menuFrame);
+  let dt = (t - lastT) / 1000;
+  lastT = t;
+  if (!(dt > 0)) dt = 1 / 60;
+  dt = Math.min(dt, 0.1);
+  input.update(dt);
+  for (const ev of input.takeEvents()) menuEvent(ev);
+  if (showroom) {
+    showroom.active = menus.open;
+    showroom.update(dt);
+    showroom.render();
+  }
+}
+
+function startMenuLoop() {
+  cancelAnimationFrame(menuRaf);
+  lastT = performance.now();
+  menuRaf = requestAnimationFrame(menuFrame);
+}
+
+function stopMenuLoop() { cancelAnimationFrame(menuRaf); menuRaf = 0; }
+
+function ensureShowroom(setup) {
+  if (!showroom) {
+    showroom = new Showroom(renderer, { shadows: settings.graphics.shadows });
+    renderer.setSize(innerWidth, innerHeight);
+    showroom.resize();
+  }
+  const s = setup || lastSetup();
+  showroom.setMachine(s.machine, s.livery, s.loadout);
+}
+
+function menuEvent(ev) {
+  if (!menus.open) return false;
+  menus.handle(ev);
+  if (ev.startsWith('nav-')) sound.ui('move');
+  else if (ev === 'back') sound.ui('back');
+  return true;
+}
+
+// ------------------------------------------------------------------ game flow
+async function startGame(opts, setup) {
+  if (starting) return;
+  starting = true;
+  menus.closeAll();
+  stopMenuLoop();
+  sound.silence();
+  if (showroom) { showroom.dispose(); showroom = null; }
+  if (game) { game.dispose(); game = null; window.__game = null; }
+  touch.setVisible(false);
+  loading.classList.remove('hide');
+  progress(0.02, 'Starting engine…');
+  try {
+    const g = new Game(renderer, input, {
+      ...opts,
+      settings: { quality: settings.graphics.quality, shadows: settings.graphics.shadows, fov: settings.graphics.fov, autoLook: settings.graphics.autoLook, hud: { ...settings.hud } },
+    });
+    await g.init(progress);
+    game = g;
+    window.__game = g;
+    g.applySettings(settings);
+    g.on('event', gameEvent);
+    g.on('frame', gameFrame);
+    g.on('machine', (ex) => { sound.setMachine(ex); touch.configure(ex); });
+    g.on('weather', (r) => sound.setAmbient(g.mapDef.id, r));
+    sound.bindPhysics(g.physics, g);
+    sound.setMachine(g.ex);
+    sound.setAmbient(g.mapDef.id, g.rainAmount);
+    touch.configure(g.ex);
+    if (setup) savePref('setup', { map: setup.map, seed: setup.seed, hours: setup.hours, overcast: setup.overcast, machine: setup.machine, livery: setup.livery, loadout: setup.loadout });
+    loading.classList.add('hide');
+    input.suppressUntilReleased();
+    g.start();
+    updateTouch();
+    const where = opts.machineState ? 'Welcome back to' : 'Welcome to';
+    g.hud.toast(`${where} ${g.mapDef.name} ${g.mapDef.icon}`, 2600);
+    if (!opts.machineState && !loadPref('tipShown', false)) {
+      setTimeout(() => game === g && g.hud.toast(input.hasGamepad ? 'Sticks are the levers, triggers are the pedals. Menu button pauses.' : coarse ? 'Left and right pads are the levers, the sliders between them drive the tracks.' : 'WASD and IJKL are the levers, Q/E drive the tracks. Esc pauses.', 6000), 2800);
+      savePref('tipShown', true);
+    }
+    window.__ready = true;
+    return g;
+  } catch (e) {
+    console.error(e);
+    loadText.textContent = 'Something went wrong: ' + e.message;
+    const b = document.createElement('button');
+    b.className = 'btn primary';
+    b.textContent = 'Reload';
+    b.onclick = () => location.reload();
+    loadText.after(b);
+    return null;
+  } finally {
+    starting = false;
+  }
+}
+
+function gameEvent(ev) {
+  if (menus.open) { menuEvent(ev); return; }
+  switch (ev) {
+    case 'pause': openPause(); break;
+    case 'gamepad': game.hud.toast(`🎮 Controller connected`, 1800); break;
+    case 'gamepad-lost': game.hud.toast('Controller disconnected', 2200, 'warn'); openPause(); break;
+    case 'screenshot': screenshot(); break;
+    default: break;
+  }
+}
+
+function gameFrame(dt) {
+  if (!game.paused) sound.update(dt, game);
+  updateTouch();
+}
+
+function openPause() {
+  if (!game || game.paused) return;
+  game.setPaused(true);
+  sound.silence();
+  menus.showPause();
+  updateTouch();
+}
+
+function resume() {
+  if (!game) return;
+  menus.closeAll();
+  game.setPaused(false);
+  input.suppressUntilReleased();
+  updateTouch();
+}
+
+async function saveGame() {
+  if (!game) return false;
+  try {
+    const data = game.serialize();
+    const ex = game.ex;
+    const meta = { map: data.map, seed: data.seed, machine: ex.spec.id, livery: ex.livery.id, loadout: { ...ex.loadout }, playTime: game.playTime };
+    await putSave(`${data.map}:${data.seed}`, meta, data);
+    game.hud.toast('💾 Site saved', 1600);
+    return true;
+  } catch (e) {
+    console.error(e);
+    game.hud.toast('Could not save: ' + (e && e.message ? e.message : 'storage unavailable'), 3200, 'warn');
+    return false;
+  }
+}
+
+async function quit(save) {
+  if (save) await saveGame();
+  if (game) { game.dispose(); game = null; window.__game = null; }
+  sound.silence();
+  touch.setVisible(false);
+  document.body.classList.remove('touch');
+  ensureShowroom();
+  startMenuLoop();
+  await menus.showMain();
+}
+
+async function continueSave(slot) {
+  let d = null;
+  try { d = await getSave(slot); } catch (e) { console.error(e); }
+  if (!d || !d.map) { sound.ui('back'); return; }
+  const ms = d.machine || {};
+  await startGame({
+    map: d.map, seed: d.seed, machine: ms.machine, livery: ms.livery, loadout: ms.loadout,
+    machineState: d.machine, terrainChunks: d.terrain, props: d.props, hours: d.hours, overcast: d.overcast, rain: d.rain, timeFlow: d.timeFlow, playTime: d.playTime,
+  });
+}
+
+function setupToOpts(setup) {
+  return { map: setup.map, seed: setup.seed, machine: setup.machine, livery: setup.livery, loadout: { ...setup.loadout }, hours: setup.hours, overcast: setup.overcast };
+}
+
+function quickStart() {
+  const base = lastSetup();
+  const map = MAPS[Math.floor(Math.random() * MAPS.length)];
+  const setup = { ...base, map: map.id, seed: randomSeed(), hours: map.sky.hours, overcast: map.sky.overcast };
+  startGame(setupToOpts(setup), setup);
+}
+
+function screenshot() {
+  if (!game) return;
+  game.renderer.render(game.scene, game.camera);
+  const a = document.createElement('a');
+  a.download = `groundwork-${game.mapDef.id}-${Date.now()}.png`;
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.click();
+  game.hud.toast('📷 Screenshot saved', 1400);
+}
+
+// ------------------------------------------------------------------ menus
+const menus = new MenuUI(ui, input, {
+  listSaves,
+  deleteSave,
+  continueSave,
+  quickStart,
+  lastSetup,
+  currentSetup,
+  showroomOffset: (f) => { if (showroom) showroom.setOffset(f); },
+  preview: (machine, livery, loadout) => { if (showroom) showroom.setMachine(machine, livery, loadout); },
+  startNew: (setup) => startGame(setupToOpts(setup), setup),
+  gameInfo: () => {
+    if (!game) return '';
+    const ex = game.ex, min = Math.floor(game.playTime / 60);
+    return `${game.mapDef.icon} ${game.mapDef.name} · seed “${game.seed}” · ${ex.spec.name} · ${describeLoadout(ex.loadout)} · ${min} min on site`;
+  },
+  resume,
+  applyLoadout: (lo) => {
+    game.setLoadout(lo);
+    resume();
+    game.hud.toast(`Coupled: ${describeLoadout(game.ex.loadout)}`, 2000);
+  },
+  applyMachine: (setup) => {
+    game.swapMachine(setup);
+    resume();
+    game.hud.toast(`${game.ex.spec.name} delivered`, 2000);
+  },
+  setTime: (h) => game && game.setTime(h),
+  setTimeFlow: (v) => game && game.setTimeFlow(v),
+  setSky: (v) => game && game.setSky(v),
+  setRain: (v) => game && game.setRain(v),
+  save: saveGame,
+  quit,
+  getSettings: () => JSON.parse(JSON.stringify(settings)),
+  setSettings: (s) => { settings = s; saveSettings(settings); applySettings(); },
+  resetSettings: () => { settings = JSON.parse(JSON.stringify(DEFAULTS)); saveSettings(settings); applySettings(); },
 });
+
+// clicks and taps on menu controls
+menus.root.addEventListener('click', (e) => { if (e.target.closest('button, .card')) sound.ui('ok'); });
+
+addEventListener('resize', () => {
+  if (showroom) { renderer.setSize(innerWidth, innerHeight); showroom.resize(); }
+});
+
+// leaving the tab pauses the game
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && game && !game.paused) openPause();
+});
+
+// ------------------------------------------------------------------ boot
+applySettings();
+if (params.get('map') || params.has('play')) {
+  // direct start: ?map=quarry&seed=abc&machine=heavy&tool=breaker&tilt=1 ...
+  const machine = params.get('machine') || 'standard';
+  const spec = machineById(machine);
+  const lo = defaultLoadout(spec);
+  if (params.get('tool')) lo.tool = params.get('tool');
+  if (params.get('size')) lo.size = +params.get('size');
+  if (params.get('tilt')) lo.tilt = params.get('tilt') === '1';
+  if (params.get('thumb')) lo.thumb = params.get('thumb') === '1';
+  if (params.get('q')) settings.graphics.quality = params.get('q');
+  startGame({
+    map: params.get('map') || 'countryside', seed: params.get('seed') || 'groundwork', machine, livery: params.get('liv') || 'yellow', loadout: lo,
+    hours: params.get('hours') ? +params.get('hours') : undefined, rain: params.get('rain') ? +params.get('rain') : 0,
+  }).then((g) => {
+    if (g && params.get('cam')) g.camRig.setMode(params.get('cam'));
+  });
+} else {
+  ensureShowroom();
+  loading.classList.add('hide');
+  startMenuLoop();
+  menus.showMain().then(() => { window.__menuReady = true; });
+}

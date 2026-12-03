@@ -31,11 +31,14 @@ export class Input {
     this.state = {
       leverL: { x: 0, y: 0 }, leverR: { x: 0, y: 0 },
       pedalL: 0, pedalR: 0,
-      blade: 0, tilt: 0, rotate: 0, offset: 0,
+      blade: 0, tilt: 0, rotate: 0, offset: 0, side: 0,
       aux1: 0, aux2: 0, horn: false, coupler: false, fine: false,
       look: { x: 0, y: 0 },
     };
     this.enabled = true;
+    this.menuMode = false;   // arrows / left stick navigate menus
+    this._suppress = false;  // ignore gamepad buttons until all are released (after closing a menu)
+    this._navRep = { dir: '', t: 0 };
     this._bind(target);
   }
 
@@ -50,7 +53,8 @@ export class Input {
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
-    target.addEventListener('mousedown', (e) => { this.mouse.buttons |= 1 << e.button; this.lastDevice = 'keyboard'; });
+    target.addEventListener('mousedown', (e) => { this.mouse.buttons |= 1 << e.button; this.lastDevice = 'mouse'; });
+    addEventListener('pointerdown', (e) => { this.lastDevice = e.pointerType === 'touch' ? 'touch' : 'mouse'; }, true);
     addEventListener('mouseup', (e) => { this.mouse.buttons &= ~(1 << e.button); });
     addEventListener('mousemove', (e) => {
       if (this.mouse.buttons || this.mouse.locked) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; }
@@ -63,6 +67,10 @@ export class Input {
   }
 
   _keyEvent(k, e) {
+    if (this.menuMode) {
+      const nav = { ArrowUp: 'nav-up', ArrowDown: 'nav-down', ArrowLeft: 'nav-left', ArrowRight: 'nav-right', Enter: 'confirm', Space: 'confirm', Escape: 'back', Backspace: 'back', KeyQ: 'tab-prev', KeyE: 'tab-next', PageUp: 'tab-prev', PageDown: 'tab-next' };
+      if (nav[k]) { this.events.push(nav[k]); e.preventDefault(); return; }
+    }
     const map = {
       Tab: 'camera', KeyV: 'camera', Escape: 'pause', KeyP: 'pause', KeyH: 'horn', F1: 'help', Slash: 'help',
       KeyX: 'coupler-down', Digit1: 'lights', Digit2: 'beacon', Digit3: 'speed', Digit4: 'idle', Digit5: 'grade', Digit6: 'hud',
@@ -126,6 +134,7 @@ export class Input {
     let tilt = kbAxis('Period', 'Comma');
     let rotate = kbAxis('KeyO', 'KeyU');
     let offset = kbAxis('BracketRight', 'BracketLeft');
+    let side = 0; // D-pad / touch: tiltrotator tilt, or boom offset on machines without one
     let aux1 = k.has('Space') ? 1 : 0, aux2 = k.has('KeyN') ? 1 : 0;
     let horn = k.has('KeyH');
     let coupler = k.has('KeyX');
@@ -135,7 +144,9 @@ export class Input {
     const gp = this._gamepad();
     if (gp) {
       const ax = gp.axes, b = gp.buttons;
-      const btn = (i) => (b[i] ? b[i].value > 0.5 || b[i].pressed : false);
+      const anyDown = b.some((x) => x && (x.pressed || x.value > 0.5));
+      if (this._suppress && !anyDown) this._suppress = false;
+      const btn = (i) => (!this._suppress && b[i] ? b[i].value > 0.5 || b[i].pressed : false);
       const val = (i) => (b[i] ? b[i].value : 0);
       const dz = set.deadzone;
       const shape = (v) => {
@@ -162,8 +173,7 @@ export class Input {
       pl += gTl; pr += gTr;
       const dpadUp = btn(GP.UP), dpadDown = btn(GP.DOWN), dpadL = btn(GP.LEFT), dpadR = btn(GP.RIGHT);
       blade += (dpadUp ? 1 : 0) - (dpadDown ? 1 : 0);
-      tilt += (dpadR ? 1 : 0) - (dpadL ? 1 : 0);
-      offset += (dpadR ? 1 : 0) - (dpadL ? 1 : 0);
+      side += (dpadR ? 1 : 0) - (dpadL ? 1 : 0);
       rotate += (btn(GP.Y) ? 1 : 0) - (btn(GP.X) ? 1 : 0);
       aux1 = Math.max(aux1, btn(GP.A) ? 1 : 0);
       aux2 = Math.max(aux2, btn(GP.B) ? 1 : 0);
@@ -181,6 +191,14 @@ export class Input {
       if (pressed(GP.DOWN)) this.events.push('nav-down');
       if (pressed(GP.LEFT)) this.events.push('nav-left');
       if (pressed(GP.RIGHT)) this.events.push('nav-right');
+      // left stick also navigates menus, with auto-repeat
+      if (this.menuMode) {
+        const sx = ax[0] || 0, sy = ax[1] || 0;
+        const dir = Math.hypot(sx, sy) < 0.6 ? '' : Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? 'nav-right' : 'nav-left') : (sy > 0 ? 'nav-down' : 'nav-up');
+        const nr = this._navRep;
+        if (dir !== nr.dir) { nr.dir = dir; nr.t = 0.38; if (dir) this.events.push(dir); }
+        else if (dir) { nr.t -= dt; if (nr.t <= 0) { nr.t = 0.13; this.events.push(dir); } }
+      }
       if (pressed(GP.LB)) this.events.push('tab-prev');
       if (pressed(GP.RB)) this.events.push('tab-next');
       this.prevButtons = b.map((x) => (x ? x.value > 0.5 || x.pressed : false));
@@ -191,12 +209,13 @@ export class Input {
     if (T && T.active) {
       lx += T.leverL.x; ly += T.leverL.y; rx += T.leverR.x; ry += T.leverR.y;
       pl += T.pedalL; pr += T.pedalR;
-      blade += T.blade; tilt += T.tilt; rotate += T.rotate; offset += T.offset;
+      blade += T.blade; side += T.side; rotate += T.rotate;
       aux1 = Math.max(aux1, T.aux1); aux2 = Math.max(aux2, T.aux2);
       horn = horn || T.horn;
       coupler = coupler || T.coupler;
-      lookX += T.look.x; lookY += T.look.y;
-      if (T.used) this.lastDevice = 'touch';
+      lookX += T.look.x; lookY += T.look.y * (set.invertLook ? -1 : 1);
+      T.look.x = 0; T.look.y = 0;
+      if (T.used) { this.lastDevice = 'touch'; T.used = false; }
     }
 
     // ---- mouse look (right button drag or pointer lock)
@@ -206,17 +225,22 @@ export class Input {
     }
     this.mouse.dx = 0; this.mouse.dy = 0;
 
-    if (!this.enabled) { lx = ly = rx = ry = pl = pr = blade = tilt = rotate = offset = aux1 = aux2 = 0; horn = coupler = false; }
+    if (!this.enabled) { lx = ly = rx = ry = pl = pr = blade = tilt = rotate = offset = side = aux1 = aux2 = 0; horn = coupler = false; }
     S.leverL.x = clamp(lx, -1, 1); S.leverL.y = clamp(ly, -1, 1);
     S.leverR.x = clamp(rx, -1, 1); S.leverR.y = clamp(ry, -1, 1);
     S.pedalL = clamp(pl, -1, 1); S.pedalR = clamp(pr, -1, 1);
-    S.blade = clamp(blade, -1, 1); S.tilt = clamp(tilt, -1, 1); S.rotate = clamp(rotate, -1, 1); S.offset = clamp(offset, -1, 1);
+    S.blade = clamp(blade, -1, 1); S.tilt = clamp(tilt, -1, 1); S.rotate = clamp(rotate, -1, 1); S.offset = clamp(offset, -1, 1); S.side = clamp(side, -1, 1);
     S.aux1 = aux1; S.aux2 = aux2; S.horn = horn; S.coupler = coupler; S.fine = fine;
     S.look.x = lookX; S.look.y = lookY;
     return S;
   }
 
   consumeWheel() { const w = this.mouse.wheel; this.mouse.wheel = 0; return w; }
+
+  applySettings(c) { Object.assign(this.settings, c); }
+
+  // after a menu closes: held buttons (A used to pick "Resume") must not fire the hydraulics
+  suppressUntilReleased() { this._suppress = true; this.keys.clear(); }
 
   // Map lever positions to machine functions. +swing = right, +boom = raise, +stick = out, +bucket = curl in.
   functions(out = {}) {
@@ -227,7 +251,7 @@ export class Input {
       out.stick = S.leverL.y; out.swing = S.leverL.x; out.boom = -S.leverR.y; out.bucket = -S.leverR.x;
     }
     out.trackL = S.pedalL; out.trackR = S.pedalR;
-    out.blade = S.blade; out.tilt = S.tilt; out.rotate = S.rotate; out.offset = S.offset;
+    out.blade = S.blade; out.tilt = S.tilt; out.rotate = S.rotate; out.offset = S.offset; out.side = S.side;
     out.aux1 = S.aux1; out.aux2 = S.aux2;
     return out;
   }
@@ -243,7 +267,7 @@ export function controlHelp(pattern) {
       ['LT / RT', 'Left / right track forward (pedals)'],
       ['LB / RB', 'Reverse left / right track (hold with trigger for analog)'],
       ['D-pad ↑ ↓', 'Dozer blade up / down'],
-      ['D-pad ← →', 'Tiltrotator tilt · boom offset (small machines)'],
+      ['D-pad ← →', 'Tiltrotator tilt (boom offset on small machines without one)'],
       ['X / Y', 'Rotate tiltrotator / grapple'],
       ['A / B', 'Aux: close-fire / open (thumb, grapple, breaker, auger, magnet)'],
       ['R3 (hold)', 'Quick coupler: release / pick up tool'],

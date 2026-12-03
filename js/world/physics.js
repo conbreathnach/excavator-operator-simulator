@@ -508,6 +508,23 @@ export class Physics {
       if (pt.fs.lengthSq() > 25) mf.push({ p: pt.ps.clone(), f: pt.fs.clone(), chain: pt.chain });
       else pt.fs.set(0, 0, 0);
     }
+    // sudden velocity changes = something landed or got hit: tell the sound engine
+    if (this.onImpact) {
+      for (const pr of this.props) {
+        const b = pr.body;
+        if (b.isSleeping()) { pr.pv = null; continue; }
+        const v = b.linvel();
+        const pv = pr.pv || (pr.pv = { x: v.x, y: v.y, z: v.z, cd: 0 });
+        const dv = Math.hypot(v.x - pv.x, v.y - pv.y, v.z - pv.z);
+        pv.cd -= dt;
+        if (dv > 0.9 && pv.cd <= 0 && !pr.held) {
+          pv.cd = 0.18;
+          const p = b.translation();
+          this.onImpact(pr.def, Math.min(1, (dv * Math.sqrt(pr.mass)) / 45), _p.set(p.x, p.y, p.z));
+        }
+        pv.x = v.x; pv.y = v.y; pv.z = v.z;
+      }
+    }
     // held loads hang on the tool through their joints
     for (const h of this.holds) {
       const p = h.prop.body.translation();
