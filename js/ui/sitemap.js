@@ -201,7 +201,35 @@ export class SiteMap {
   _drawDynamic() {
     const g = this.game, ctx = this.dyn.getContext('2d'), T = g.terrain, s = RES / T.size;
     ctx.clearRect(0, 0, RES, RES);
+    // site road and the tipper
+    const tsys = g.trucks;
+    if (tsys && tsys.route) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.setLineDash([2, 5]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      tsys.route.forEach((p, i) => { const [x, y] = this._m(p.x, p.z); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const trk = tsys && tsys.truck;
+    if (trk) {
+      const Tt = trk.T, [tx0, ty0] = this._m(trk.x, trk.z);
+      ctx.save();
+      ctx.translate(tx0, ty0);
+      ctx.rotate(-trk.th);
+      const hw = (Tt.body.w / 2) * s;
+      ctx.fillStyle = '#d8dde2';
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-hw, Tt.bumperZ * s, hw * 2, (Tt.rearZ - Tt.bumperZ) * s);
+      ctx.strokeRect(-hw, Tt.bumperZ * s, hw * 2, (Tt.rearZ - Tt.bumperZ) * s);
+      ctx.fillStyle = '#4b6a8a';
+      ctx.fillRect(-hw, Tt.bumperZ * s, hw * 2, (Tt.cab.z1 - Tt.bumperZ) * s);
+      ctx.restore();
+    }
     for (const it of g.props.items) {
+      if (it.gone) continue;
       const p = it.prop.body.translation(), def = it.def, k = def.key || '';
       const [x, y] = this._m(p.x, p.z);
       ctx.fillStyle = def.steel ? '#9fb4c8' : def.rock ? '#b9b2a6' : /^(pallet|log|sleeper)/.test(k) ? '#c9a26b' : /^(cone|barrier|jersey)/.test(k) ? '#ff7a2f' : '#e8d27a';
@@ -264,7 +292,7 @@ export class SiteMap {
 
   _legendHtml() {
     if (this.mode === 'cutfill') return '<span class="lg-cf"><i></i></span><small>cut 2.5 m</small><small>0</small><small>fill 2.5 m</small>';
-    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
+    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
   }
 
   dispose() {

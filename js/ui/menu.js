@@ -392,6 +392,7 @@ export class MenuUI {
         btn('Change attachment', '', () => this.showToolSwap()),
         btn('Change machine', '', () => this.showMachineSwap()),
         btn('Site map', '', () => this.ctx.showMap()),
+        ...(this.ctx.truckLabel && this.ctx.truckLabel() ? [btn(this.ctx.truckLabel(), '', () => this.ctx.callTruck())] : []),
         btn('Time & weather', '', () => this.showTime()),
         btn('Save site', '', async (e) => {
           const b = e.currentTarget;

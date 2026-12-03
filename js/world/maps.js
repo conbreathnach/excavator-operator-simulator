@@ -3,6 +3,8 @@ import { Noise, RNG } from '../core/rng.js';
 import { clamp, smoothstep, lerp } from '../core/util.js';
 import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from './terrain.js';
 
+const TAU = Math.PI * 2;
+
 export const MAPS = [
   {
     id: 'countryside', name: 'Countryside Farm', icon: '🌾',
@@ -140,6 +142,149 @@ function roadStrip(t, pts, width, fn) {
   }
 }
 
+// centripetal Catmull-Rom through [[x, z], ...] (the curve the lorries follow), resampled about every `step` m
+function densify(ctrl, step = 1) {
+  const P = ctrl.map(([x, z]) => ({ x, z })), n = P.length;
+  if (n < 2) return ctrl.slice();
+  const ext = (a, b) => ({ x: 2 * a.x - b.x, z: 2 * a.z - b.z });
+  const out = [];
+  out.at = [];
+  for (let s = 0; s < n - 1; s++) {
+    out.at.push(out.length);
+    const p0 = s > 0 ? P[s - 1] : ext(P[0], P[1]), p1 = P[s], p2 = P[s + 1];
+    const p3 = s + 2 < n ? P[s + 2] : ext(P[n - 1], P[n - 2]);
+    let d0 = Math.hypot(p1.x - p0.x, p1.z - p0.z) ** 0.5, d1 = Math.hypot(p2.x - p1.x, p2.z - p1.z) ** 0.5, d2 = Math.hypot(p3.x - p2.x, p3.z - p2.z) ** 0.5;
+    if (d1 < 1e-4) d1 = 1;
+    if (d0 < 1e-4) d0 = d1;
+    if (d2 < 1e-4) d2 = d1;
+    const tan = (a0, a1, a2, a3) => [
+      ((a1 - a0) / d0 - (a2 - a0) / (d0 + d1) + (a2 - a1) / d1) * d1,
+      ((a2 - a1) / d1 - (a3 - a1) / (d1 + d2) + (a3 - a2) / d2) * d1,
+    ];
+    const [tx1, tx2] = tan(p0.x, p1.x, p2.x, p3.x), [tz1, tz2] = tan(p0.z, p1.z, p2.z, p3.z);
+    const m = Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.z - p1.z) / step));
+    for (let i = 0; i < m; i++) {
+      const u = i / m, u2 = u * u, u3 = u2 * u;
+      const a = 2 * u3 - 3 * u2 + 1, b = u3 - 2 * u2 + u, c = -2 * u3 + 3 * u2, d = u3 - u2;
+      out.push([a * p1.x + b * tx1 + c * p2.x + d * tx2, a * p1.z + b * tz1 + c * p2.z + d * tz2]);
+    }
+  }
+  out.at.push(out.length);
+  out.push([P[n - 1].x, P[n - 1].z]);
+  return out;
+}
+
+// A graded site road along a route: a smooth long section (gradient at most `grade`), level across,
+// cut and fill batters at about 1 in 1.5 and a gravel running surface. Returns the dense centre line.
+// o.profile(i, S, at) can set the design level instead (S: chainage of each point, at: index of each
+// control point); o.berm(x, z, px, pz, level) picks the side(s) that get a safety berm.
+function haulRoad(t, ctrl, o = {}) {
+  const width = o.width ?? 5.4, grade = o.grade ?? 0.085, win = o.window ?? 16;
+  const minH = o.minH ?? -1e9, gravel = o.gravel ?? 0.1, ltype = o.ltype ?? LOOSE_GRAVEL, rockDepth = o.rockDepth ?? 0.6;
+  const pts = densify(ctrl, 1), n = pts.length;
+  const S = new Float32Array(n), nat = new Float32Array(n), des = new Float32Array(n);
+  for (let i = 1; i < n; i++) S[i] = S[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+    let dx = b[0] - a[0], dz = b[1] - a[1];
+    const L = Math.hypot(dx, dz) || 1;
+    dx /= L; dz /= L;
+    let sum = 0;
+    for (const f of [-0.4, 0, 0.4]) sum += t.heightAt(pts[i][0] - dz * f * width, pts[i][1] + dx * f * width);
+    nat[i] = sum / 3;
+  }
+  // a rolling average of the ground, then held to the gradient; it meets the site at ground level
+  for (let i = 0; i < n; i++) {
+    let sum = 0, ws = 0;
+    for (let j = i; j >= 0 && S[i] - S[j] <= win; j--) { const w = 1 - (S[i] - S[j]) / (win + 1); sum += nat[j] * w; ws += w; }
+    for (let j = i + 1; j < n && S[j] - S[i] <= win; j++) { const w = 1 - (S[j] - S[i]) / (win + 1); sum += nat[j] * w; ws += w; }
+    des[i] = Math.max(minH, sum / ws);
+  }
+  if (o.profile) for (let i = 0; i < n; i++) des[i] = o.profile(i, S, pts.at);
+  else {
+    for (let i = 1; i < n; i++) { const d = (S[i] - S[i - 1]) * grade; des[i] = clamp(des[i], des[i - 1] - d, des[i - 1] + d); }
+    des[n - 1] = Math.max(minH, nat[n - 1]);
+    for (let i = n - 2; i >= 0; i--) { const d = (S[i + 1] - S[i]) * grade; des[i] = clamp(des[i], des[i + 1] - d, des[i + 1] + d); }
+  }
+  // nearest point of the centre line for every vertex nearby
+  const hw = width / 2, R = hw + 10;
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  const i0 = Math.max(0, Math.floor(t.gx(x0 - R))), i1 = Math.min(t.N, Math.ceil(t.gx(x1 + R)));
+  const j0 = Math.max(0, Math.floor(t.gz(z0 - R))), j1 = Math.min(t.N, Math.ceil(t.gz(z1 + R)));
+  if (i1 < i0 || j1 < j0) return pts;
+  const bw = i1 - i0 + 1, best = new Float32Array(bw * (j1 - j0 + 1)).fill(1e9), hd = new Float32Array(best.length);
+  const seg = o.berm ? new Int32Array(best.length) : null, segU = o.berm ? new Float32Array(best.length) : null;
+  for (let s = 0; s < n - 1; s++) {
+    const [ax, az] = pts[s], [bx, bz] = pts[s + 1];
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-6;
+    const ii0 = Math.max(i0, Math.floor(t.gx(Math.min(ax, bx) - R))), ii1 = Math.min(i1, Math.ceil(t.gx(Math.max(ax, bx) + R)));
+    const jj0 = Math.max(j0, Math.floor(t.gz(Math.min(az, bz) - R))), jj1 = Math.min(j1, Math.ceil(t.gz(Math.max(az, bz) + R)));
+    for (let j = jj0; j <= jj1; j++)
+      for (let i = ii0; i <= ii1; i++) {
+        const x = t.wx(i), z = t.wz(j);
+        const u = clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1);
+        const d = Math.hypot(x - ax - dx * u, z - az - dz * u), q = (j - j0) * bw + (i - i0);
+        if (d < best[q]) {
+          best[q] = d; hd[q] = des[s] + (des[s + 1] - des[s]) * u;
+          if (seg) { seg[q] = s; segU[q] = u; }
+        }
+      }
+  }
+  const W = t.N + 1;
+  for (let j = j0; j <= j1; j++)
+    for (let i = i0; i <= i1; i++) {
+      const q = (j - j0) * bw + (i - i0), d = best[q];
+      if (d > R) continue;
+      const k = j * W + i, nat0 = t.h[k] - t.loose[k], target = hd[q];
+      // a berm on the drop side: the flat formation runs on under it
+      let edge = hw, berm = 0;
+      if (seg) {
+        const sg = seg[q], u = segU[q], a = pts[sg], b = pts[sg + 1];
+        const px = a[0] + (b[0] - a[0]) * u, pz = a[1] + (b[1] - a[1]) * u;
+        if (o.berm(t.wx(i), t.wz(j), px, pz, target)) {
+          edge = hw + 1.6;
+          const bo = (d - hw - 0.8) / 0.75;
+          if (Math.abs(bo) < 1) berm = 0.85 * Math.cos(bo * Math.PI * 0.5) ** 2;
+        }
+      }
+      const batter = Math.min(9.5, 1.2 + Math.abs(target - nat0) * 1.5);
+      if (d > edge + batter) continue;
+      const f = d <= edge ? 1 : smoothstep(edge + batter, edge, d);
+      const hn = lerp(nat0, target, f) + berm;
+      let lo = t.loose[k] * (1 - f);
+      if (gravel > 0 && d < hw) {
+        const th = gravel * smoothstep(hw, hw - 0.7, d);
+        if (th > lo) { lo = th; t.ltype[k] = ltype; }
+      }
+      t.loose[k] = lo;
+      t.h[k] = hn + lo;
+      t.rock[k] = Math.min(t.rock[k], hn - rockDepth);
+      // bare ground on the formation, fading out down the batters
+      t.dist[k] = Math.max(t.dist[k], d < edge ? 255 : Math.round(215 * f));
+    }
+  return pts;
+}
+
+// somewhere for a stockpile that keeps off the road
+function pileSpot(rng, route, minD, maxD, r) {
+  for (let i = 0; i < 24; i++) {
+    const a = rng.range(0, 6.28), d = rng.range(minD, maxD), x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (!route || routeDist(x, z, route) > r + 4) return [x, z];
+  }
+  return null;
+}
+
+function routeDist(px, pz, pts) {
+  let best = 1e9;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1], dx = bx - ax, dz = bz - az;
+    const u = clamp(((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1e-6), 0, 1);
+    best = Math.min(best, Math.hypot(px - ax - dx * u, pz - az - dz * u));
+  }
+  return best;
+}
+
 function finalize(t) {
   t.h0.set(t.h);
   // natural ground under loose piles: original surface is below the pile
@@ -167,15 +312,12 @@ const GENS = {
       t.rock[k] = h - (3.2 + nz.fbm2(x / 35 + 40, z / 35, 3) * 1.6) - smoothstep(0, 1, 1 - Math.min(1, pd)) * 2;
     });
     // farm track (gravel) from the edge to the site
-    const pts = [[-96, rng.range(-20, 20)], [-60, rng.range(-12, 12)], [-30, rng.range(-6, 6)], [-12, 0]];
-    roadStrip(t, pts, 4.2, (k, d) => {
-      if (d < 2.1) { const th = 0.12 * smoothstep(2.1, 1.6, d); t.h[k] += th; t.loose[k] += th; t.ltype[k] = LOOSE_GRAVEL; t.dist[k] = 255; }
-      else t.dist[k] = Math.max(t.dist[k], 140);
-    });
+    const ctrl = [[-101, rng.range(-20, 20)], [-60, rng.range(-12, 12)], [-30, rng.range(-6, 6)], [-12, 0]];
+    const pts = haulRoad(t, ctrl, { width: 5, minH: wl + 0.55, gravel: 0.12 });
     // topsoil and clay stockpiles
     for (let i = 0; i < 3; i++) {
-      const a = rng.range(0, 6.28), d = rng.range(16, 30);
-      addPile(t, Math.cos(a) * d, Math.sin(a) * d, rng.range(3.5, 5.5), rng.range(1.4, 2.4), i === 2 ? LOOSE_SUB : LOOSE_SOIL, rng);
+      const r = rng.range(3.5, 5.5), p = pileSpot(rng, pts, 16, 30, r);
+      if (p) addPile(t, p[0], p[1], r, rng.range(1.4, 2.4), i === 2 ? LOOSE_SUB : LOOSE_SOIL, rng);
     }
     t.waterLevel = wl;
     finalize(t);
@@ -210,21 +352,19 @@ const GENS = {
 
   quarry(t, rng, nz) {
     const benches = [34, 50, 66, 82];
-    const bh = 6.5;
-    const ramp = rng.range(0, 6.28);
+    const bh = 6.5, depth = bh * benches.length;
+    // haul road: spirals up the pit wall at about 1 in 8, from the floor (radius R0) to the top (R1)
+    const SPAN = 3.4, R0 = 29, R1 = 87;
+    const wob = (ang) => 1 + nz.noise2(Math.cos(ang) * 1.4 + 3, Math.sin(ang) * 1.4) * 0.12;
+    // start it where the pit wall bulges least at the top, so the road meets the rim well inside the site
+    let ramp = 0, best = -1;
+    for (let i = 0; i < 10; i++) { const a = rng.range(0, TAU), w = wob(a + SPAN); if (w > best) { best = w; ramp = a; } }
     const sump = { x: Math.cos(ramp + Math.PI) * 25, z: Math.sin(ramp + Math.PI) * 25, r: 6.5 };
     each(t, (k, x, z) => {
       const ang = Math.atan2(z, x);
-      const r = Math.hypot(x, z) * (1 + nz.noise2(Math.cos(ang) * 1.4 + 3, Math.sin(ang) * 1.4) * 0.12);
+      const r = Math.hypot(x, z) * wob(ang);
       let h = 0;
       for (const b of benches) h += bh * smoothstep(b - 2.2, b + 0.9, r);
-      // haul ramp spiralling up
-      const da = Math.atan2(Math.sin(ang - ramp), Math.cos(ang - ramp));
-      if (da > 0 && da < 1.2) {
-        const target = (da / 1.2) * bh * benches.length;
-        const rampR = 34 + (da / 1.2) * 48;
-        if (Math.abs(r - rampR) < 6) h = lerp(h, Math.min(h, target), smoothstep(6, 3, Math.abs(r - rampR)));
-      }
       h += nz.fbm2(x / 20, z / 20, 3) * 0.6 * smoothstep(20, 40, r) + nz.fbm2(x / 6, z / 6, 2) * 0.12;
       // drainage sump against the pit wall, opposite the ramp
       const sd = Math.hypot(x - sump.x, z - sump.z) / sump.r;
@@ -233,14 +373,36 @@ const GENS = {
       const over = Math.max(0.15, 1.1 + nz.fbm2(x / 15 + 7, z / 15, 3) * 1.2) * (r < 36 ? 1 : 0.25);
       t.rock[k] = h - over;
     });
+    // the lorries' road: in from the edge of the site, round and down the pit wall to the floor
+    // (it follows the benches' general line, not every wiggle, so a lorry can take it in its stride)
+    const ctrl = [];
+    const wobS = (a) => { let s = 0; for (let k = -4; k <= 4; k++) s += wob(a + k * 0.08); return s / 9; };
+    const at = (a, rr, max = 1e9) => { const R = Math.min(max, rr / wobS(a)); ctrl.push([Math.cos(a) * R, Math.sin(a) * R]); };
+    const aTop = ramp + SPAN, NS = 40;
+    at(aTop + 0.3, 104, 98); at(aTop + 0.18, 96, 94);
+    for (let i = NS; i >= 0; i--) { const u = i / NS; at(ramp + SPAN * u, R0 + (R1 - R0) * u); }
+    at(ramp - 0.2, R0 - (0.2 * (R1 - R0)) / SPAN);
+    const truckEntry = haulRoad(t, ctrl, {
+      width: 8.4, gravel: 0.08, rockDepth: 0.25,
+      // level along the top, an even gradient down the wall (easing off at each end), level on the floor
+      profile: (i, S, at) => {
+        const sTop = S[at[2]], sBot = S[at[2 + NS]], s = S[i];
+        if (s <= sTop) return depth;
+        if (s >= sBot) return 0;
+        const x = (s - sTop) / (sBot - sTop);
+        return depth * (1 - (x * 0.8 + smoothstep(0, 1, x) * 0.2));
+      },
+      // berm along the drop (pit) side of the ramp, wherever there is a real drop
+      berm: (x, z, px, pz, level) => level > 1.8 && level < depth - 0.8 && Math.hypot(x, z) < Math.hypot(px, pz) - 0.5,
+    });
     // stockpiles of crushed stone and overburden
     for (let i = 0; i < 4; i++) {
-      const a = rng.range(0, 6.28), d = rng.range(12, 26);
-      addPile(t, Math.cos(a) * d, Math.sin(a) * d, rng.range(4, 6.5), rng.range(2, 3.4), i % 2 ? LOOSE_GRAVEL : LOOSE_RUBBLE, rng);
+      const r = rng.range(4, 6.5), p = pileSpot(rng, truckEntry, 12, 26, r);
+      if (p) addPile(t, p[0], p[1], r, rng.range(2, 3.4), i % 2 ? LOOSE_GRAVEL : LOOSE_RUBBLE, rng);
     }
     t.waterLevel = -2.2;
     finalize(t);
-    return { benches, ramp, sump, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[Math.cos(ramp + 1.2) * 92, Math.sin(ramp + 1.2) * 92], [Math.cos(ramp + 0.6) * 58, Math.sin(ramp + 0.6) * 58], [Math.cos(ramp) * 30, Math.sin(ramp) * 30]] };
+    return { benches, ramp, sump, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry };
   },
 
   forest(t, rng, nz) {
@@ -260,10 +422,22 @@ const GENS = {
       t.h[k] = h;
       t.rock[k] = h - (2.6 + nz.fbm2(x / 25 + 30, z / 25, 3) * 1.4);
     });
+    // logging road in through the trees, on an embankment with a culvert where it crosses the creek
+    const route = haulRoad(t, [[rng.range(-12, 12), -101], [rng.range(-8, 8), -70], [rng.range(-5, 5), -40], [0, -14]], { width: 5, minH: wl + 1.1, gravel: 0.1 });
+    let culvert = null, cbest = 7;
+    route.forEach(([x, z], i) => {
+      const d = Math.abs(-cdir[1] * x + cdir[0] * z - coff + nz.noise2(x / 40, z / 40) * 8);
+      if (d >= cbest || Math.abs(x) > 88 || Math.abs(z) > 88) return;
+      cbest = d;
+      // the pipe runs with the creek, long enough to come out of both sides of the embankment
+      const a = route[Math.max(0, i - 2)], b = route[Math.min(route.length - 1, i + 2)];
+      const rx = b[0] - a[0], rz = b[1] - a[1], skew = Math.abs(rx * cdir[1] - rz * cdir[0]) / (Math.hypot(rx, rz) || 1);
+      culvert = { x, z, y: wl - 0.42, ry: Math.atan2(cdir[0], cdir[1]), len: Math.min(15, 9.2 / Math.max(0.55, skew)) };
+    });
     addPile(t, rng.range(-25, -15), rng.range(10, 20), 4, 1.6, LOOSE_SOIL, rng);
     t.waterLevel = wl;
     finalize(t);
-    return { creek: { dir: cdir, off: coff }, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[0, -100], [0, -45], [0, -14]] };
+    return { creek: { dir: cdir, off: coff }, culvert, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: route };
   },
 
   desert(t, rng, nz) {
@@ -275,10 +449,12 @@ const GENS = {
       t.h[k] = h;
       t.rock[k] = h - (2.2 + nz.fbm2(x / 30 + 11, z / 30, 3) * 1.4);
     });
+    // a graded track in through the dunes
+    const route = haulRoad(t, [[101, rng.range(-15, 15)], [70, rng.range(-10, 10)], [40, rng.range(0, 10)], [14, 6]], { width: 5.6, grade: 0.08, gravel: 0.08 });
     addPile(t, rng.range(-30, -20), rng.range(-30, 30), 5, 2, LOOSE_SUB, rng);
     t.waterLevel = -12;
     finalize(t);
-    return { pipeA, spawn: { x: 0, z: 0, yaw: pipeA + Math.PI / 2 }, truckEntry: [[100, 0], [40, 6], [14, 6]] };
+    return { pipeA, spawn: { x: 0, z: 0, yaw: pipeA + Math.PI / 2 }, truckEntry: route };
   },
 
   winter(t, rng, nz) {
@@ -296,10 +472,11 @@ const GENS = {
       t.h[k] = h;
       t.rock[k] = h - (2.4 + nz.fbm2(x / 28 + 5, z / 28, 3) * 1.4);
     });
+    const route = haulRoad(t, [[-101, rng.range(-5, 25)], [-70, rng.range(0, 14)], [-40, rng.range(2, 10)], [-14, 4]], { width: 5.2, minH: wl + 0.6, gravel: 0.1 });
     addPile(t, rng.range(10, 25), rng.range(-25, -10), 4, 1.8, LOOSE_SOIL, rng);
     t.waterLevel = wl;
     finalize(t);
-    return { tarn, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: [[-100, 10], [-40, 6], [-14, 4]] };
+    return { tarn, spawn: { x: 0, z: 0, yaw: rng.range(0, 6.28) }, truckEntry: route };
   },
 
   coast(t, rng, nz) {
@@ -323,9 +500,10 @@ const GENS = {
       const th = 1.6 * smoothstep(3, 0, d);
       if (th > 0) { t.h[k] = Math.max(t.h[k], 0.8) + th * 0.6; t.rock[k] = t.h[k] - 0.1; }
     });
+    const route = haulRoad(t, [[-101, rng.range(-30, -16)], [-70, rng.range(-22, -12)], [-40, -14], [-14, -10]], { width: 5.2, minH: 0.7, gravel: 0.1 });
     t.waterLevel = 0;
     finalize(t);
-    return { shore, groyne: gx, spawn: { x: 0, z: -4, yaw: Math.PI }, truckEntry: [[-100, -20], [-40, -14], [-14, -10]] };
+    return { shore, groyne: gx, spawn: { x: 0, z: -4, yaw: Math.PI }, truckEntry: route };
   },
 };
 

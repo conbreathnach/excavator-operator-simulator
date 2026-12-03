@@ -423,6 +423,23 @@ function fuelTank(B, T) {
   B.solid(T, 0, 1.4, 0, 5, 2.8, 2.3);
 }
 
+// concrete culvert pipe under a road embankment, running along local z, with rip-rap round each end
+function culvert(B, T, len, rng) {
+  const ro = 0.68, ri = 0.56, along = M4(0, 0, 0, 0, Math.PI / 2, 0);
+  B.add('plastic', new THREE.CylinderGeometry(ro, ro, len, 24, 1, true), 0x9d9b93, mul(T, along), { uv: false, noise: 0.08, dirt: 0.6 });
+  B.add('pipein', new THREE.CylinderGeometry(ri, ri, len, 24, 1, true), 0x44433e, mul(T, along), { uv: false, dirt: 0 });
+  const stone = boulderGeometry(rng, 1);
+  for (const sz of [-1, 1]) {
+    B.add('plastic', new THREE.RingGeometry(ri, ro, 24, 1), 0xaaa79f, mul(T, M4(0, 0, (sz * len) / 2, sz > 0 ? 0 : Math.PI)), { uv: false, noise: 0.06 });
+    for (let i = 0; i < 11; i++) {
+      const a = rng.range(-1, 1), s = rng.range(0.22, 0.42);
+      const x = Math.sign(a || 1) * (ro + 0.25 + Math.abs(a) * 1.4), z = sz * (len / 2 - rng.range(-0.2, 0.9));
+      B.add('rock', stone.clone(), 0xc8c4bc, mul(T, M4(x, -ro + rng.range(0, 0.9), z, rng.range(0, TAU), rng.range(-0.4, 0.4), 0, s)), { uvScale: 0.6, dirt: 0.4 });
+    }
+    B.solid(T, 0, 0, sz * (len / 2 - 0.5), 1.5, 1.4, 1.0);
+  }
+}
+
 function logStack(B, T, rng, n = 12, len = 5) {
   let row = 0, k = 0;
   while (k < n) {
@@ -1056,6 +1073,8 @@ export class Scenery {
       const o = this._findSpot(22, 32, 4);
       if (o) { const ry = faceSpawn(o[0], o[1]); const yy = this._pad(o[0], o[1], 7, 3.5, ry, true, 2.5); siteCabin(B, M4(o[0], yy, o[1], ry), { color: 0xd8dad6 }); this._block(o[0], o[1], 5); }
     } else if (id === 'forest') {
+      const cv = info.culvert;
+      if (cv) culvert(B, M4(cv.x, cv.y, cv.z, cv.ry), cv.len, rng);
       for (let i = 0; i < 4; i++) {
         const p = this._findSpot(16, 30, 3.5);
         if (p) { logStack(B, M4(p[0], this._gh(p[0], p[1]) - 0.05, p[1], rng.range(0, TAU)), rng, rng.int(9, 14), rng.range(4, 6)); this._block(p[0], p[1], 4); }
@@ -1314,6 +1333,8 @@ export class Scenery {
         const h = t.heightAt(px, pz);
         if (h < t.waterLevel + 0.35) continue;
         if (!this._clearOf(px, pz, 2)) continue;
+        // and a clear swathe either side of the road for the lorries
+        if (this.route.length > 1 && polyDist(px, pz, this.route) < 9) continue;
         if (id === 'coast' && pz > -6) continue;
         const kind = conifer && broad ? (nz.fbm2(px / 60 + 3, pz / 60, 2) > -0.1 ? 'conifer' : 'broad') : conifer ? 'conifer' : 'broad';
         const H = kind === 'conifer' ? rng.range(10, 20) : rng.range(8, 14);

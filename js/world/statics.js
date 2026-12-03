@@ -8,16 +8,39 @@ export class Statics {
     this.cell = cell;
     this.items = [];
     this.grid = new Map();
+    this.dyn = []; // moving shapes (lorries), checked by every query
     for (const c of list) this.add(c);
+  }
+
+  _make(c) {
+    const box = c.kind === 'box';
+    return box
+      ? { box, x: c.x, y: c.y, z: c.z, hx: c.hx, hy: c.hy, hz: c.hz, c: Math.cos(c.ry || 0), s: Math.sin(c.ry || 0), y0: c.y - c.hy, y1: c.y + c.hy, R: Math.hypot(c.hx, c.hz), tag: c.tag || null }
+      : { box, x: c.x, y: c.y, z: c.z, r: c.r, h: c.h, y0: c.y, y1: c.y + c.h, R: c.r, tag: c.tag || null };
+  }
+
+  addDynamic(c) {
+    const it = this._make(c);
+    it.dyn = true;
+    this.dyn.push(it);
+    return it;
+  }
+
+  setDynamicPose(it, x, y, z, ry) {
+    it.x = x; it.y = y; it.z = z;
+    it.c = Math.cos(ry); it.s = Math.sin(ry);
+    if (it.box) { it.y0 = y - it.hy; it.y1 = y + it.hy; } else { it.y0 = y; it.y1 = y + it.h; }
+  }
+
+  removeDynamic(it) {
+    const i = this.dyn.indexOf(it);
+    if (i >= 0) this.dyn.splice(i, 1);
   }
 
   _key(ix, iz) { return (ix + 32768) * 65536 + (iz + 32768); }
 
   add(c) {
-    const box = c.kind === 'box';
-    const it = box
-      ? { box, x: c.x, y: c.y, z: c.z, hx: c.hx, hy: c.hy, hz: c.hz, c: Math.cos(c.ry || 0), s: Math.sin(c.ry || 0), y0: c.y - c.hy, y1: c.y + c.hy, R: Math.hypot(c.hx, c.hz), tag: c.tag || null }
-      : { box, x: c.x, y: c.y, z: c.z, r: c.r, h: c.h, y0: c.y, y1: c.y + c.h, R: c.r, tag: c.tag || null };
+    const it = this._make(c);
     const idx = this.items.length;
     this.items.push(it);
     const e = it.R + MARGIN, s = this.cell;
@@ -36,11 +59,11 @@ export class Statics {
   // Deepest penetration of a sphere into any shape. Returns the depth (0 = free) and writes the
   // push-out normal (pointing from the shape towards the sphere centre) into `out`.
   sphere(x, y, z, r, out) {
-    const L = this.near(x, z);
-    if (!L) return 0;
+    const L = this.near(x, z), nL = L ? L.length : 0, D = this.dyn;
+    if (!nL && !D.length) return 0;
     let best = 0;
-    for (let n = 0; n < L.length; n++) {
-      const c = this.items[L[n]];
+    for (let n = 0; n < nL + D.length; n++) {
+      const c = n < nL ? this.items[L[n]] : D[n - nL];
       if (y + r < c.y0 || y - r > c.y1) continue;
       const dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz > (c.R + r) * (c.R + r)) continue;
@@ -92,11 +115,10 @@ export class Statics {
   }
 
   // Is a point inside any shape (with a margin)? Used for keeping things like the free camera out.
-  inside(x, y, z, m = 0) {
-    const L = this.near(x, z);
-    if (!L) return false;
-    for (const i of L) {
-      const c = this.items[i];
+  inside(x, y, z, m = 0, dyn = true) {
+    const L = this.near(x, z), nL = L ? L.length : 0, D = dyn ? this.dyn : [];
+    for (let n = 0; n < nL + D.length; n++) {
+      const c = n < nL ? this.items[L[n]] : D[n - nL];
       if (y < c.y0 - m || y > c.y1 + m) continue;
       const dx = x - c.x, dz = z - c.z;
       if (c.box) {

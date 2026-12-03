@@ -342,8 +342,10 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border: 1px soli
 /* ---------------------------------------------------------------- HUD extras */
 .hud-clock { position: absolute; right: calc(12px + var(--safe-r)); top: calc(10px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 5px 10px; font-size: 12.5px; font-weight: 600; }
-.hud-stats { top: calc(44px + var(--safe-t)); }
-.hud-incl { top: calc(48px + var(--safe-t)); }
+.hud-truck { position: absolute; right: calc(12px + var(--safe-r)); top: calc(44px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.hud-stats { top: calc(78px + var(--safe-t)); }
+.hud-incl { top: calc(82px + var(--safe-t)); }
 .hud-help { position: absolute; left: calc(12px + var(--safe-l)); bottom: calc(122px + var(--safe-b)); background: rgba(18, 20, 22, 0.62); border: 1px solid var(--line);
   border-radius: 9px; padding: 7px 10px; font-size: 11px; display: grid; gap: 2px; max-width: 280px; }
 .hud-help div { display: flex; gap: 8px; }
@@ -373,7 +375,8 @@ body.touch .hud-gauges { bottom: auto; top: calc(44px + var(--safe-t)); min-widt
 body.touch .hud-payload { left: auto; right: calc(12px + var(--safe-r)); bottom: auto; top: calc(60px + var(--safe-t)); min-width: 120px; }
 body.touch .hud-incl { top: calc(128px + var(--safe-t)); }
 body.touch .hud-grade { bottom: auto; top: calc(52px + var(--safe-t)); }
-body.touch .hud-clock { right: calc(170px + var(--safe-r)); }
+body.touch .hud-clock { right: calc(264px + var(--safe-r)); }
+body.touch .hud-truck { right: calc(264px + var(--safe-r)); }
 body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
 @media (max-width: 760px), (max-height: 480px) {
   .tbtns.lefty { left: calc(24px + 126px * var(--tscale) + var(--safe-l)); }

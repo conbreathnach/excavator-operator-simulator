@@ -898,6 +898,7 @@ export class Props {
 
   update(all = false) {
     for (const it of this.items) {
+      if (it.gone) continue;
       const b = it.prop.body;
       if (!all && it.synced && b.isSleeping()) continue;
       const p = b.translation(), r = b.rotation();
@@ -906,6 +907,14 @@ export class Props {
       for (const [bm, id] of it.inst) bm.setMatrixAt(id, _m);
       it.synced = b.isSleeping();
     }
+  }
+
+  // taken away on a lorry: out of the physics world and out of sight
+  deliver(it) {
+    if (it.gone) return;
+    it.gone = true;
+    this.ph.removeProp(it.prop);
+    for (const [bm, id] of it.inst) bm.setVisibleAt(id, false);
   }
 
   reset(it) {
@@ -920,6 +929,7 @@ export class Props {
   nearest(x, y, z, maxD = 3) {
     let best = null, bd = maxD * maxD;
     for (const it of this.items) {
+      if (it.gone) continue;
       const p = it.prop.body.translation();
       const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
       if (d < bd) { bd = d; best = it; }
@@ -929,6 +939,7 @@ export class Props {
 
   serialize() {
     return this.items.map((it) => {
+      if (it.gone) return [it.def.key, 0, 0, 0, 0, 0, 0, 1, 1];
       const p = it.prop.body.translation(), r = it.prop.body.rotation();
       return [it.def.key, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4), +r.w.toFixed(4)];
     });
@@ -939,6 +950,7 @@ export class Props {
     list.forEach((s, i) => {
       const it = this.items[i];
       if (!it || it.def.key !== s[0]) return;
+      if (s[8]) { this.deliver(it); return; }
       const b = it.prop.body;
       b.setTranslation({ x: s[1], y: s[2], z: s[3] }, false);
       b.setRotation({ x: s[4], y: s[5], z: s[6], w: s[7] }, false);
@@ -951,6 +963,7 @@ export class Props {
   footprints() {
     const out = [];
     for (const it of this.items) {
+      if (it.gone) continue;
       const p = it.prop.body.translation(), r = it.prop.body.rotation();
       _q.set(r.x, r.y, r.z, r.w);
       const fp = this._footprint(it.def, p.x, p.z, _q);

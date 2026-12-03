@@ -287,7 +287,7 @@ async function continueSave(slot) {
   const ms = d.machine || {};
   await startGame({
     map: d.map, seed: d.seed, machine: ms.machine, livery: ms.livery, loadout: ms.loadout,
-    machineState: d.machine, terrainChunks: d.terrain, props: d.props, hours: d.hours, overcast: d.overcast, rain: d.rain, timeFlow: d.timeFlow, playTime: d.playTime,
+    machineState: d.machine, terrainChunks: d.terrain, props: d.props, trucks: d.trucks, hours: d.hours, overcast: d.overcast, rain: d.rain, timeFlow: d.timeFlow, playTime: d.playTime,
   });
 }
 
@@ -338,6 +338,12 @@ const menus = new MenuUI(ui, input, {
     game.swapMachine(setup);
     resume();
     game.hud.toast(`${game.ex.spec.name} delivered`, 2000);
+  },
+  truckLabel: () => (game && game.trucks ? game.trucks.actionLabel() : ''),
+  callTruck: () => {
+    if (!game || !game.trucks) return;
+    resume();
+    game.trucks.call();
   },
   showMap: () => {
     if (!sitemap) return;

@@ -74,7 +74,7 @@ export class Input {
     const map = {
       Tab: 'camera', KeyV: 'camera', Escape: 'pause', KeyP: 'pause', KeyH: 'horn', F1: 'help', Slash: 'help',
       KeyX: 'coupler-down', Digit1: 'lights', Digit2: 'beacon', Digit3: 'speed', Digit4: 'idle', Digit5: 'grade', Digit6: 'hud',
-      KeyM: 'map', F2: 'screenshot', KeyY: 'magnet', KeyG: 'grade-zero', Backquote: 'stats', Enter: 'confirm',
+      KeyM: 'map', F2: 'screenshot', Digit7: 'truck', KeyY: 'magnet', KeyG: 'grade-zero', Backquote: 'stats', Enter: 'confirm',
     };
     if (map[k]) this.events.push(map[k]);
     if (k === 'F1') e.preventDefault();

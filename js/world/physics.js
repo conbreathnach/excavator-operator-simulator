@@ -187,6 +187,29 @@ export class Physics {
     this.props.splice(this.props.indexOf(prop), 1);
   }
 
+  // ------------------------------------------------------------------ vehicles
+  // A moving solid (a lorry) that pushes props and carries what is loaded on it: a kinematic body
+  // with boxes in its own frame, [{x, y, z, hx, hy, hz}].
+  addKinematic(boxes) {
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -200, 0));
+    const colliders = boxes.map((b) => this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.x, b.y, b.z).setCollisionGroups(GROUPS_WORLD).setFriction(0.8), body));
+    return { body, colliders };
+  }
+
+  moveKinematic(k, p, q, teleport = false) {
+    if (teleport) {
+      k.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+      k.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+    }
+    k.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
+    k.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+  }
+
+  removeKinematic(k) {
+    this.world.removeRigidBody(k.body);
+  }
+
   // ------------------------------------------------------------------ machine
   setMachine(ex) {
     this.releaseAll();

@@ -263,6 +263,7 @@ export class Sound {
     for (const k in this.n) this.n[k].g.gain.setTargetAtTime(0, t, 0.1);
     for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep]) v.g.gain.setTargetAtTime(0, t, 0.05);
     this.hornG.gain.setTargetAtTime(0, t, 0.05);
+    if (this.tk) { this.tk.g.gain.setTargetAtTime(0, t, 0.1); this.tk.beepG.gain.setTargetAtTime(0, t, 0.02); }
   }
 
   _play(buf, gain, rate = 1, dest = this.fxBus, when = 0) {
@@ -417,6 +418,8 @@ export class Sound {
     S(this.beep.g.gain, beepOn ? 0.06 : 0, 0.008);
     // horn
     S(this.hornG.gain, game.input.state.horn ? 0.11 : 0, 0.015);
+    // the tipper lorry
+    this._truck(dt, game);
     // ambience
     if (this.amb) {
       const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
@@ -425,6 +428,112 @@ export class Sound {
       const night = game.sky ? game.sky.night : 0;
       this._birdT -= dt * this.amb.birds * (1 - night * 0.9);
       if (this._birdT < 0) { this._birdT = 1.5 + Math.random() * 6; this._bird(t + 0.05); }
+    }
+  }
+
+  // ------------------------------------------------------------------ tipper lorry
+  // its own diesel, reversing beeper, air brakes and air horn, placed in stereo and faded with distance
+  _buildTruck() {
+    const c = this.ctx;
+    const dist = c.createGain(); dist.gain.value = 0;
+    const pan = c.createStereoPanner ? c.createStereoPanner() : null;
+    const out = c.createGain();
+    if (pan) out.connect(pan).connect(dist); else out.connect(dist);
+    dist.connect(this.cabLP);
+    const src = c.createBufferSource();
+    src.buffer = engineBuffer(c, 6, 1.3, 4321);
+    src.loop = true;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7; lp.frequency.value = 600;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(lp).connect(g).connect(out);
+    src.start();
+    const beep = c.createOscillator(); beep.type = 'square'; beep.frequency.value = 1240;
+    const bbp = c.createBiquadFilter(); bbp.type = 'bandpass'; bbp.frequency.value = 1240; bbp.Q.value = 5;
+    const beepG = c.createGain(); beepG.gain.value = 0;
+    beep.connect(bbp).connect(beepG).connect(out);
+    beep.start();
+    this.tk = { dist, pan, out, src, lp, g, beepG };
+    this._tkBeep = 0;
+    this._tkLatch = 0;
+    this._tkAcc = 0;
+  }
+
+  _airBrake() {
+    const c = this.ctx, t = c.currentTime;
+    const s = c.createBufferSource(); s.buffer = this.noise;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2300;
+    const g = c.createGain();
+    const v = 0.16 * this.vol.effects;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(v * 0.35, t + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.75);
+    s.connect(hp).connect(g).connect(this.tk.out);
+    s.start(t, Math.random()); s.stop(t + 0.8);
+    s.onended = () => { s.disconnect(); g.disconnect(); };
+  }
+
+  _truckHorn(n) {
+    const c = this.ctx, t0 = c.currentTime + 0.05;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
+    const g = c.createGain(); g.gain.value = 0;
+    lp.connect(g).connect(this.tk.out);
+    const os = [196, 247, 294].map((f) => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(lp); o.start(t0); return o; });
+    const v = 0.1 * this.vol.alarms;
+    let t = t0;
+    for (let i = 0; i < n; i++) {
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(v, t + 0.03);
+      g.gain.setValueAtTime(v, t + 0.26);
+      g.gain.linearRampToValueAtTime(0, t + 0.3);
+      t += 0.42;
+    }
+    for (const o of os) o.stop(t + 0.1);
+    os[0].onended = () => { lp.disconnect(); g.disconnect(); };
+  }
+
+  _truck(dt, game) {
+    const a = game.trucks && game.trucks.audio;
+    if (!a) return;
+    const c = this.ctx, t = c.currentTime;
+    if (!this.tk) this._buildTruck();
+    const tk = this.tk;
+    const S = (p, v, k = 0.08) => p.setTargetAtTime(v, t, k);
+    if (!a.on) {
+      S(tk.g.gain, 0, 0.3);
+      S(tk.beepG.gain, 0, 0.02);
+      a.events.length = 0;
+      return;
+    }
+    const cam = game.camera.position;
+    const dx = a.x - cam.x, dy = a.y - cam.y, dz = a.z - cam.z, d = Math.hypot(dx, dy, dz);
+    const att = clamp(9 / Math.max(9, d), 0.015, 1);
+    S(tk.dist.gain, att, 0.1);
+    if (tk.pan) {
+      const e = game.camera.matrixWorld.elements;
+      S(tk.pan.pan, clamp((dx * e[0] + dy * e[1] + dz * e[2]) / Math.max(1, d), -0.85, 0.85), 0.1);
+    }
+    S(tk.src.playbackRate, 0.55 + a.rpm * 0.85, 0.15);
+    S(tk.lp.frequency, 420 + a.rpm * 1300 + a.load * 1600, 0.12);
+    S(tk.g.gain, (0.2 + a.load * 0.28) * this.vol.engine, 0.15);
+    // reversing beeper: half a second on, half off, while in reverse
+    this._tkBeep = a.reversing ? this._tkBeep + dt : 0;
+    S(tk.beepG.gain, a.reversing && this._tkBeep % 1 < 0.5 ? 0.075 * this.vol.alarms : 0, 0.006);
+    for (const ev of a.events) {
+      if (ev === 'brake') this._airBrake();
+      else if (ev === 'horn1') this._truckHorn(1);
+      else if (ev === 'horn2') this._truckHorn(2);
+    }
+    a.events.length = 0;
+    // loads landing in the body: a ringing steel floor while it is empty, then thuds on the heap
+    this._tkLatch -= dt;
+    if (a.caught > 0) { this._tkAcc += a.caught; a.caught = 0; }
+    if (this._tkAcc > 0.015 && this._tkLatch <= 0) {
+      const k = clamp(this._tkAcc * 3, 0.15, 1) * att, B = this.bufs;
+      if (a.fill < 0.06) this._play(B.clang[Math.floor(Math.random() * 3)], 0.5 * k, 0.55 + Math.random() * 0.2, tk.out);
+      this._play(B.thud[Math.floor(Math.random() * 3)], 0.7 * k, 0.75 + Math.random() * 0.3, tk.out);
+      this._tkAcc = 0;
+      this._tkLatch = 0.14;
     }
   }
 
