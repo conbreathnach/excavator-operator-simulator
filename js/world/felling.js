@@ -30,17 +30,19 @@ const CROWN = { conifer: [0.12, 1.06], broad: [0.48, 0.98] };
 const WOOD = 800; // kg/m3, green timber
 const MIN_LEN = 0.35; // the shortest length the saw will take off
 
-// stem radius (m) at height y (m), as the forest draws it
-function trunkR(kind, H, y) {
-  const u = clamp(y / H, 0, TOP[kind] ?? 0.56);
-  return kind === 'conifer' ? 0.9 * H * (0.02 - (0.014 * u) / 0.75) : 0.9 * H * 0.022 * (1.4 - u);
+// stem radius (m) at height y (m) up a stem: a tree as the forest draws it, or one of the site's
+// logs (kind 'log': H is its length, r0 / r1 the radius at the butt / the top end)
+function trunkR(T, y) {
+  if (T.kind === 'log') return T.r0 + (T.r1 - T.r0) * clamp(y / T.H, 0, 1);
+  const H = T.H, u = clamp(y / H, 0, TOP[T.kind] ?? 0.56);
+  return T.kind === 'conifer' ? 0.9 * H * (0.02 - (0.014 * u) / 0.75) : 0.9 * H * 0.022 * (1.4 - u);
 }
 // volume of stem between two heights, and the height of its centroid
-function stemVol(kind, H, a, b) {
+function stemVol(T, a, b) {
   const n = 10;
   let v = 0, m = 0;
   for (let i = 0; i < n; i++) {
-    const y = a + ((i + 0.5) / n) * (b - a), r = trunkR(kind, H, y), dv = Math.PI * r * r;
+    const y = a + ((i + 0.5) / n) * (b - a), r = trunkR(T, y), dv = Math.PI * r * r;
     v += dv; m += dv * y;
   }
   return { v: (v * (b - a)) / n, y: v > 0 ? m / v : (a + b) / 2 };
@@ -53,11 +55,12 @@ const RADIAL = 12;
 const wob = (a, y, seed) => 1 + 0.045 * Math.sin(a * 3 + seed + y * 0.7) + 0.025 * Math.sin(a * 7 + y * 2.3 + seed * 2);
 
 // a length of stem from y0 to y1 (m, tree frame): a bark tube with the forest's taper
-function trunkSegment(kind, H, y0, y1, seed, color) {
+function trunkSegment(T, y0, y1, color) {
+  const kind = T.kind, seed = T.seed;
   const n = Math.max(2, Math.min(24, Math.ceil((y1 - y0) / 0.6) + 1));
   const pos = [], uv = [], idx = [];
   for (let i = 0; i < n; i++) {
-    const y = y0 + ((y1 - y0) * i) / (n - 1), r = trunkR(kind, H, y);
+    const y = y0 + ((y1 - y0) * i) / (n - 1), r = trunkR(T, y);
     for (let j = 0; j <= RADIAL; j++) {
       const a = (j / RADIAL) * TAU, w = wob(a, y, seed);
       pos.push(Math.cos(a) * r * w, y, Math.sin(a) * r * w);
@@ -77,10 +80,10 @@ function trunkSegment(kind, H, y0, y1, seed, color) {
 }
 
 // the sawn ends: discs of end grain at each cut ([height, +1 up / -1 down]), following the bark
-function endDiscs(kind, H, ends, seed) {
-  const pos = [], uv = [];
+function endDiscs(T, ends) {
+  const pos = [], uv = [], seed = T.seed;
   for (const [y, dir] of ends) {
-    const r = trunkR(kind, H, y);
+    const r = trunkR(T, y);
     for (let j = 0; j < RADIAL; j++) {
       const a0 = (j / RADIAL) * TAU, a1 = ((j + 1) / RADIAL) * TAU;
       const p0 = [Math.cos(a0) * r * wob(a0, y, seed), y, Math.sin(a0) * r * wob(a0, y, seed)];
@@ -420,14 +423,14 @@ export class TreeFelling {
     else {
       // a bare log looks like the logs stacked on site; a top or a stump like the standing trees
       const top = seg.crown ? stemTop(T) : seg.b, log = !seg.crown && !seg.plate;
-      const g = trunkSegment(T.kind, H, seg.a, top, T.seed, log ? (T.kind === 'conifer' ? 0x8a7a68 : 0x857e74) : null);
+      const g = trunkSegment(T, seg.a, top, log ? (T.kind === 'broad' ? 0x857e74 : 0x8a7a68) : null);
       V.own.push(g);
       V.trunk = mk(g, log ? this._logMat(grp) : grp.trunk.material, false);
       const ends = [];
       if (seg.a > 0) ends.push([seg.a, -1]);
       if (!seg.crown) ends.push([seg.b, 1]);
       if (ends.length) {
-        const c = endDiscs(T.kind, H, ends, T.seed);
+        const c = endDiscs(T, ends);
         V.own.push(c);
         V.caps = mk(c, this._endMat(grp), false);
       }
@@ -491,9 +494,9 @@ export class TreeFelling {
     const H = T.H, kind = T.kind, a = seg.a, top = seg.crown ? stemTop(T) : seg.b;
     const parts = [];
     // the stem: a tapering hull
-    const ra = trunkR(kind, H, a), rb = trunkR(kind, H, top), pts = [];
+    const ra = trunkR(T, a), rb = trunkR(T, top), pts = [];
     for (const [y, r] of [[0, ra], [top - a, rb]]) for (let k = 0; k < 8; k++) pts.push(Math.cos((k / 8) * TAU) * r, y, Math.sin((k / 8) * TAU) * r);
-    const sv = stemVol(kind, H, a, top);
+    const sv = stemVol(T, a, top);
     parts.push([{ type: 'hull', points: new Float32Array(pts), volume: sv.v }, WOOD * sv.v, sv.y - a]);
     // the crown (what is above the cut of it): the branches bend, so it props the top up a little
     // and only touches the ground
@@ -511,7 +514,7 @@ export class TreeFelling {
     let com = 0;
     for (const p of parts) { p[0].massFrac = p[1] / mass; com += p[1] * p[2]; }
     // a bare log rolls, and stops rolling the way the scattered logs do
-    const roll = !seg.crown && !seg.plate ? { r: trunkR(kind, H, (a + top) / 2), crr: 0.16, axis: 'y' } : null;
+    const roll = !seg.crown && !seg.plate ? { r: trunkR(T, (a + top) / 2), crr: 0.16, axis: 'y' } : null;
     return { shapes: parts.map((p) => p[0]), mass, comY: com / mass, roll };
   }
 
@@ -692,7 +695,7 @@ export class TreeFelling {
       const h = P.y - T.y, top = T.top ?? stemTop(T);
       if (h < 0.15 || h > top - 0.1) return;
       const d = Math.hypot(it.x - P.x, it.z - P.z);
-      if (d < bd) { bd = d; best = { item: it, T, h, r: trunkR(T.kind, T.H, h) }; }
+      if (d < bd) { bd = d; best = { item: it, T, h, r: trunkR(T, h) }; }
     });
     return best;
   }
@@ -701,13 +704,30 @@ export class TreeFelling {
   // plane's normal), reach (how far from P the bar cuts), cap (thickest radius it takes) }; held:
   // the prop in the jaws, if any
   sawTarget(pl, held) {
-    const list = held && held.user && held.user.piece ? [held.user.piece] : [];
-    for (const f of this.fallen) if (f !== list[0] && !f.prop.held) list.push(f);
+    // what the jaws hold first, then whatever else lies across the bar
+    const hp = held && held.user && held.user.piece;
+    const list = hp ? [hp] : [];
+    for (const f of this.fallen) if (f !== hp && !f.prop.held) list.push(f);
     for (const f of list) {
       const y = this._across(f, pl);
       if (y == null) continue;
-      const r = trunkR(f.T.kind, f.T.H, y);
+      const r = trunkR(f.T, y);
       return { kind: r <= pl.cap ? 'piece' : 'thick', f, y, r, X: this._X.clone() };
+    }
+    // the site's own logs (lying about and stacked)
+    const props = this.g.props;
+    if (props) {
+      let first = null;
+      for (const it of props.items) {
+        if (it.gone || !it.def.log || (it.prop.held && it.prop !== held)) continue;
+        const y = this._acrossLog(it, pl);
+        if (y == null) continue;
+        const Lg = it.def.log, r = Lg.r0 + (Lg.r1 - Lg.r0) * (y / Lg.L);
+        const t = { kind: r <= pl.cap ? 'log' : 'thick', item: it, y, r, X: this._X.clone() };
+        if (it.prop === held) return t;
+        first = first || t;
+      }
+      if (first) return first;
     }
     // a standing stem, the bar cutting level through it
     if (Math.abs(pl.N.y) > 0.6) {
@@ -716,7 +736,7 @@ export class TreeFelling {
         const yc = pl.P.y - ((it.x - pl.P.x) * pl.N.x + (it.z - pl.P.z) * pl.N.z) / pl.N.y;
         const h = yc - T.y, top = T.top ?? stemTop(T);
         if (h < 0.12 || h > top - MIN_LEN) return;
-        const r = trunkR(T.kind, T.H, h), d = Math.hypot(it.x - pl.P.x, yc - pl.P.y, it.z - pl.P.z);
+        const r = trunkR(T, h), d = Math.hypot(it.x - pl.P.x, yc - pl.P.y, it.z - pl.P.z);
         if (d > pl.reach + r || d >= bd) return;
         bd = d;
         best = { kind: r <= pl.cap ? 'tree' : 'thick', item: it, T, h, r, X: new THREE.Vector3(it.x, yc, it.z) };
@@ -724,6 +744,27 @@ export class TreeFelling {
       if (best) return best;
     }
     return null;
+  }
+
+  // where one of the site's logs crosses the saw's plane (distance from its butt end)
+  _acrossLog(it, pl) {
+    const b = it.prop.body, p = b.translation(), Lg = it.def.log;
+    if (Math.abs(p.x - pl.P.x) > Lg.L / 2 + pl.reach + 1 || Math.abs(p.z - pl.P.z) > Lg.L / 2 + pl.reach + 1 || Math.abs(p.y - pl.P.y) > Lg.L / 2 + pl.reach + 1) return null;
+    const r = b.rotation();
+    _q.set(r.x, r.y, r.z, r.w);
+    const A = _ax.set(1, 0, 0).applyQuaternion(_q), an = A.dot(pl.N);
+    if (Math.abs(an) < 0.5) return null;
+    const t = ((pl.P.x - p.x) * pl.N.x + (pl.P.y - p.y) * pl.N.y + (pl.P.z - p.z) * pl.N.z) / an;
+    const y = t + Lg.L / 2;
+    if (y < MIN_LEN || y > Lg.L - MIN_LEN) return null;
+    const X = (this._X || (this._X = new THREE.Vector3())).set(p.x + A.x * t, p.y + A.y * t, p.z + A.z * t);
+    if (X.distanceTo(pl.P) > pl.reach + Lg.r0) return null;
+    return y;
+  }
+
+  // one of the site's logs as a stem the saw can work on (its butt end is at the log's -X end)
+  _logT(Lg) {
+    return { kind: 'log', H: Lg.L, r0: Lg.r0, r1: Lg.r1, r: (Lg.r0 + Lg.r1) / 2, rr: 0.5, i: -1, seed: Lg.seed ?? 1, stem: 0, grp: this.sc.treeGroups[0], log: Lg };
   }
 
   // where a piece's stem crosses the saw's plane (height up the stem), if it does within reach
@@ -736,13 +777,14 @@ export class TreeFelling {
     const y = f.seg.a + t, top = f.seg.crown ? stemTop(f.T) : f.seg.b;
     if (y < f.seg.a + MIN_LEN || y > top - MIN_LEN) return null;
     const X = (this._X || (this._X = new THREE.Vector3())).set(p.x + A.x * t, p.y + A.y * t, p.z + A.z * t);
-    if (X.distanceTo(pl.P) > pl.reach + trunkR(f.T.kind, f.T.H, y)) return null;
+    if (X.distanceTo(pl.P) > pl.reach + trunkR(f.T, y)) return null;
     return y;
   }
 
   // the bar has gone through. grip: { part, at } when the jaws hold what is being cut
   sawCut(pl, tgt, grip) {
     if (tgt.kind === 'piece' && this.fallen.includes(tgt.f)) this._cutPiece(tgt.f, tgt.y, pl, grip);
+    else if (tgt.kind === 'log' && !tgt.item.gone) this._cutLog(tgt.item, tgt.y, pl, grip);
     else if (tgt.kind === 'tree' && !tgt.item.gone) this._cutStanding(tgt.item, tgt.h, grip);
     else return false;
     this.audio.events.push({ type: 'through', g: clamp(tgt.r * 3, 0.3, 1), x: tgt.X.x, y: tgt.X.y, z: tgt.X.z });
@@ -757,16 +799,46 @@ export class TreeFelling {
     const O = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(A, -f.seg.a); // the root collar
     const held = f.prop.held;
     const segs = [{ a: f.seg.a, b: y, plate: f.seg.plate, crown: false }, { a: y, b: f.seg.b, plate: false, crown: f.seg.crown }];
+    // the branches on the length that loses its crown snap off as it is cut
+    if (f.seg.crown && T.kind !== 'log') {
+      const c0 = Math.max(f.seg.a, CROWN[T.kind][0] * T.H);
+      if (y > c0 + 0.3) {
+        for (let k = 0; k < 3; k++) {
+          const m = c0 + ((k + 0.5) / 3) * (y - c0);
+          this.g.dust.puff(O.x + A.x * m, O.y + A.y * m + 0.3, O.z + A.z * m, 1.2 + T.H * 0.05, 0.3, 0.8);
+        }
+        const m = (c0 + y) / 2;
+        this.audio.events.push({ type: 'rustle', g: clamp((y - c0) / 6, 0.3, 1), x: O.x + A.x * m, y: O.y + A.y * m, z: O.z + A.z * m });
+      }
+    }
     this._removePiece(f);
     const made = segs.map((sg) => this._addPiece(T, sg, O.clone().addScaledVector(A, sg.a), q.clone(), lv, av, 'down'));
-    if (grip && held) {
-      // the jaws are on the head side of the bar
-      const side = (sg) => {
-        const m = (sg.a + (sg.crown ? stemTop(T) : sg.b)) / 2;
-        return (O.x + A.x * m - pl.P.x) * pl.N.x + (O.y + A.y * m - pl.P.y) * pl.N.y + (O.z + A.z * m - pl.P.z) * pl.N.z;
-      };
-      this.ph.grab(made[side(segs[0]) < side(segs[1]) ? 0 : 1].prop, grip.part, 'grip', grip.at);
-    }
+    if (grip && held) this._regrip(T, O, A, segs, made, pl, grip);
+  }
+
+  // after a cut the jaws keep the length on their side of the bar
+  _regrip(T, O, A, segs, made, pl, grip) {
+    const side = (sg) => {
+      const m = (sg.a + (sg.crown ? stemTop(T) : sg.b)) / 2;
+      return (O.x + A.x * m - pl.P.x) * pl.N.x + (O.y + A.y * m - pl.P.y) * pl.N.y + (O.z + A.z * m - pl.P.z) * pl.N.z;
+    };
+    this.ph.grab(made[side(segs[0]) < side(segs[1]) ? 0 : 1].prop, grip.part, 'grip', grip.at);
+  }
+
+  // one of the site's logs cut in two: it becomes two lengths like any other
+  _cutLog(it, y, pl, grip) {
+    const Lg = it.def.log, b = it.prop.body, p = b.translation(), r = b.rotation(), lv = b.linvel(), av = b.angvel();
+    const qp = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    // a stem's frame has its axis along Y; the log's is along X
+    const q = qp.clone().multiply(_q2.setFromAxisAngle(_ax.set(0, 0, 1), -Math.PI / 2));
+    const A = new THREE.Vector3(1, 0, 0).applyQuaternion(qp);
+    const O = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(A, -Lg.L / 2);
+    const held = it.prop.held;
+    this.g.props.deliver(it); // out of the world and out of sight
+    const T = this._logT(Lg);
+    const segs = [{ a: 0, b: y, plate: false, crown: false }, { a: y, b: Lg.L, plate: false, crown: false }];
+    const made = segs.map((sg) => this._addPiece(T, sg, O.clone().addScaledVector(A, sg.a), q.clone(), lv, av, 'down'));
+    if (grip && held) this._regrip(T, O, A, segs, made, pl, grip);
   }
 
   // a standing stem cut through: the stump stays, the top goes over (or stays in the jaws)
@@ -797,7 +869,7 @@ export class TreeFelling {
     if (l < 1e-6) { const ex = this.g.ex; dx = T.x - ex.p.x; dz = T.z - ex.p.z; l = Math.hypot(dx, dz) || 1; }
     dx /= l; dz /= l;
     const b = f.prop.body, w = _ax.set(dz, 0, -dx).multiplyScalar(0.18);
-    const R = trunkR(T.kind, T.H, h);
+    const R = trunkR(T, h);
     const com = _w.set(0, f.prop.comY, 0).applyQuaternion(q).add(pos);
     _v.set(com.x - (pos.x + dx * R), com.y - pos.y, com.z - (pos.z + dz * R));
     const vel = new THREE.Vector3().crossVectors(w, _v);
@@ -879,8 +951,9 @@ export class TreeFelling {
       gone, // uprooted, whether or not anything of them is left on site
       stumps: this.stumps.map((T) => ({ k: T.kind, i: T.i, top: r3(T.top) })),
       pieces: this.fallen.map((f) => {
-        const b = f.prop.body, p = b.translation(), q = b.rotation();
-        return { k: f.T.kind, i: f.T.i, a: r3(f.seg.a), b: r3(f.seg.b), pl: f.seg.plate ? 1 : 0, cr: f.seg.crown ? 1 : 0, p: [r3(p.x), r3(p.y), r3(p.z)], q: [r5(q.x), r5(q.y), r5(q.z), r5(q.w)] };
+        const b = f.prop.body, p = b.translation(), q = b.rotation(), T = f.T;
+        const e = T.kind === 'log' ? { log: [r3(T.H), r3(T.r0), r3(T.r1), r3(T.seed)] } : { k: T.kind, i: T.i };
+        return { ...e, a: r3(f.seg.a), b: r3(f.seg.b), pl: f.seg.plate ? 1 : 0, cr: f.seg.crown ? 1 : 0, p: [r3(p.x), r3(p.y), r3(p.z)], q: [r5(q.x), r5(q.y), r5(q.z), r5(q.w)] };
       }),
     };
   }
@@ -904,6 +977,13 @@ export class TreeFelling {
       if (T && !it.gone) this._makeStump(T, e.top);
     }
     for (const e of pieces) {
+      if (e.log) {
+        const T = this._logT({ L: e.log[0], r0: e.log[1], r1: e.log[2], seed: e.log[3] });
+        const q = new THREE.Quaternion(e.q[0], e.q[1], e.q[2], e.q[3]).normalize();
+        const f = this._addPiece(T, { a: e.a, b: e.b, plate: false, crown: false }, new THREE.Vector3(e.p[0], e.p[1], e.p[2]), q, null, null, 'down');
+        f.prop.body.sleep();
+        continue;
+      }
       const it = byRef.get(e.k + ':' + e.i), T = it && this._tree(it);
       if (!T) continue;
       const seg = { a: e.a || 0, b: e.b ?? T.H, plate: !!e.pl, crown: !!e.cr };

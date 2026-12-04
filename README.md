@@ -70,7 +70,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - turn the head so the jaws close round a standing trunk, then keep closing: the saw swings through below the jaws, the jaws keep the top, and you lay it down where you want it;
   - cut without holding it and the top goes over on its own;
   - the stump stays rooted. Dig round it and push it out like a tree;
-  - grip a felled tree and cut it into logs. The logs roll, stack, and go away on a tipper;
+  - grip a felled tree, or one of the logs already on site, and cut it into lengths. They roll, stack, and go away on a tipper;
   - trunks thicker than the saw can take are refused.
 
 **The sites**

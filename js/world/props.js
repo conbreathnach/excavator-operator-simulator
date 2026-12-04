@@ -477,7 +477,8 @@ const BUILD = {
       P.add('bark', stub, 0x7a6a58, { noise: 0.05 });
     }
     const rm = rAt(0.5);
-    return { parts: P.build(), shapes: [cylX(rm, L)], mass: Math.round(820 * Math.PI * rm * rm * L), radius: L / 2 + 0.2, label: 'Log', angDamp: 0.5, roll: { r: rm, crr: 0.16 } };
+    // log: its profile for the grapple saw (felling.js), butt at -X
+    return { parts: P.build(), shapes: [cylX(rm, L)], mass: Math.round(820 * Math.PI * rm * rm * L), radius: L / 2 + 0.2, label: 'Log', angDamp: 0.5, roll: { r: rm, crr: 0.16 }, log: { L, r0: rAt(0.1), r1: rAt(1), seed: v * 1.7 + r0 * 10 } };
   },
 
   boulder(rng, v, ctx) {

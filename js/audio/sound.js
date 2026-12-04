@@ -591,6 +591,7 @@ export class Sound {
         this._play(B.boom, g * 0.5, 1.3);
       } else if (e.type === 'swish') this._swish(g, e.dur);
       else if (e.type === 'through') { this._play(B.crack, g * 0.55, 0.3 + Math.random() * 0.15); this._play(B.knock[1], g * 0.35, 0.7); }
+      else if (e.type === 'rustle') { this._play(B.rustle, g * 0.6, 1.05 + Math.random() * 0.2); this._play(B.crack, g * 0.3, 0.5 + Math.random() * 0.3); }
       else if (e.type === 'thump') { this._play(B.thud[0], g * 0.8, 0.6 + Math.random() * 0.2); this._play(B.knock[0], g * 0.5, 0.5 + Math.random() * 0.2); }
       else if (e.type === 'crash') {
         this._play(B.boom, g, 0.9 + Math.random() * 0.15);

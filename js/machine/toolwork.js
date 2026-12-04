@@ -558,6 +558,7 @@ export class ToolWork {
         const gs = this.gripStop, ph = this.env.physics;
         let grip = null;
         if (now.kind === 'piece' && h && now.f.prop === h.prop) grip = { part: h.part, at: h.at };
+        else if (now.kind === 'log' && h && now.item.prop === h.prop) grip = { part: h.part, at: h.at };
         // a standing stem held in the jaws with the saw below them: the jaws keep the top
         else if (now.kind === 'tree' && gs && gs.trunk === now.item && pl.N.y < 0) grip = { part: ph.toolHead(), at: q.grip };
         if (trees.sawCut(pl, now, grip)) {
