@@ -18,6 +18,7 @@ const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), 
 const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardness 1
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
 const _e = V(), _f = V(), _g = V();
+const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
 
 // ------------------------------------------------------------------ 2D polygon helpers
 function polyArea(p) {
@@ -226,7 +227,9 @@ export class ToolWork {
     this._hangVel = V();
     this._hangP = [V(), V()];
     this._hangInit = 0;
-    this.fx = { cut: 0, scrape: 0, spill: 0, blows: 0, rock: 0, auger: 0, vibe: 0, scoop: 0, dozer: 0, magnet: 0, hit: 0 };
+    this.fx = { cut: 0, scrape: 0, spill: 0, blows: 0, rock: 0, auger: 0, vibe: 0, scoop: 0, dozer: 0, magnet: 0, hit: 0, saw: 0, sawCut: 0 };
+    // grapple saw: phase 0 stowed .. 1 through the cut; state idle / cut / back
+    this.saw = { phase: 0, state: 'idle', t: 0, T: 1, hold: 0, latch: false, target: null, cuts: 0, msg: '', msgT: 0 };
     this.shake = 0; this.shakeOffset = 0; this._shakePh = 0;
     this.hammerPh = 0;
     this.augerSpin = 0;
@@ -309,6 +312,8 @@ export class ToolWork {
     if (this.bladeCutter) { this.cutters.push(this.bladeCutter); this.displacers.push(this.bladeDisp); this.bladeCutter.valid = false; this.bladeDisp.valid = false; }
     this.flight = 0;
     this.load = [0, 0, 0, 0];
+    Object.assign(this.saw, { phase: 0, state: 'idle', t: 0, hold: 0, target: null, msgT: 0 });
+    this.fx.saw = this.fx.sawCut = 0;
     this._hangInit = 0;
     this.hangSwing.set(0, 0, 0);
     this._hangVel.set(0, 0, 0);
@@ -358,6 +363,7 @@ export class ToolWork {
     if (k === 'breaker') return this.hammering ? 0.85 : 0;
     if (k === 'auger') return Math.min(1, Math.abs(this.augerSpin) / 6) * 0.7;
     if (k === 'compactor') return this.vibeOn ? 0.5 : 0;
+    if (this.saw.state === 'cut') return 0.8;
     return this._auxMoving ? 0.35 : 0;
   }
 
@@ -418,9 +424,10 @@ export class ToolWork {
     if (this.shake > 0.01) { this._shakePh += dt * 2 * Math.PI * 6.5; this.shakeOffset = Math.sin(this._shakePh) * 0.055 * this.shake; }
     else this.shakeOffset = 0;
     if (tool.kind === 'grapple') {
-      const cmd = (a2 - a1) * 1.4 * Math.min(1, fl * 1.2);
+      const cmd = (a2 - a1) * 1.4 * Math.min(1, fl * 1.2), g0 = q.grip;
       q.grip = clamp(q.grip + cmd * dt, 0, 1);
       if (Math.abs(cmd) > 0.05) this._auxMoving = true;
+      this._trunkStop(g0);
     }
     // a gripped load stops the jaws / thumb closing further (the cylinders stall against it)
     const gs = this.gripStop;
@@ -429,6 +436,7 @@ export class ToolWork {
       else if (gs.joint === 'thumb' && thumbHere) { if (q.thumb > gs.max) { q.thumb = gs.max; qd.thumb = Math.min(qd.thumb, 0); this._auxMoving = false; } }
       else this.gripStop = null;
     }
+    if (tool.saw) this._sawUpdate(dt, a1, fl);
     if (tool.kind === 'breaker') {
       const on = a1 > 0.3 || a2 > 0.3;
       const tipPr = this._tipProbe;
@@ -461,6 +469,133 @@ export class ToolWork {
       if (a2 > 0.5) this.magnetOn = false;
       if (tool.lamp) tool.lamp.material.emissive && tool.lamp.material.emissive.setRGB(this.magnetOn ? 1 : 0, this.magnetOn ? 0.45 : 0, 0);
     }
+  }
+
+  // ---------------------------------------------------------------- grapple: standing stems
+  // Jaws closing round a standing stem stop on its bark (they are on the far side of the trunk
+  // from nothing the machine could push). Cleared when they open again or the stem leaves them.
+  _trunkStop(g0) {
+    const ex = this.ex, q = ex.q, tool = ex.rig.tool, trees = this.env.trees, gs = this.gripStop, m = tool.meta;
+    if (!trees || !tool.rot || !m || m.throatZ == null) return;
+    if (gs && !gs.trunk) return;
+    const mw = tool.rot.matrixWorld, jawL = m.jawL, s = ex.spec.s;
+    const P = _e.set(0, 0, m.throatZ).applyMatrix4(mw), X = _f.set(1, 0, 0).transformDirection(mw);
+    if (gs) {
+      const tk = trees.trunkInJaws(P, X, 0.42 * jawL);
+      if (!tk || tk.item !== gs.trunk || q.grip > gs.min + 0.05) this.gripStop = null;
+      return;
+    }
+    if (q.grip >= g0) return; // only while closing
+    const tk = trees.trunkInJaws(P, X, 0.32 * jawL);
+    if (!tk) return;
+    // where the inside of the jaws meets the bark
+    const a = Math.asin(clamp((tk.r - 0.11 * s) / (0.55 * jawL), -1, 1));
+    const open = clamp((a - 0.06) / 0.95, 0, 1);
+    if (g0 >= open - 0.01 && q.grip < open) {
+      this.gripStop = { joint: 'grip', min: open, trunk: tk.item };
+      this.fx.hit = Math.max(this.fx.hit, 0.15);
+    }
+  }
+
+  // ---------------------------------------------------------------- grapple saw
+  // The bar's plane (just outside the jaws, square to their pins) in the world, as posed last
+  // frame: P level with the middle of the throat, N along the pins towards the saw.
+  sawPlane() {
+    const tool = this.ex.rig.tool, S = tool.saw;
+    if (!S) return null;
+    const mw = tool.rot.matrixWorld;
+    const pl = this._pl || (this._pl = { P: V(), N: V(), reach: 0, cap: 0 });
+    pl.P.set(S.xs, 0, S.zc).applyMatrix4(mw);
+    pl.N.set(1, 0, 0).transformDirection(mw);
+    pl.reach = 0.5 * S.Lb;
+    pl.cap = 0.36 * this.ex.spec.s + 0.02;
+    return pl;
+  }
+
+  _heldGrip() {
+    const ph = this.env.physics, h = ph && ph.held;
+    return h && h.kind === 'grip' ? h : null;
+  }
+
+  // Hold 'close' with the jaws shut on something (or on nothing) and the saw runs: the bar swings
+  // down through the throat and back, and what it crosses on the way is cut through.
+  _sawUpdate(dt, a1, fl) {
+    const ex = this.ex, q = ex.q, S = this.saw, trees = this.env.trees, fx = this.fx;
+    const pl = this.sawPlane();
+    if (S.msgT > 0) S.msgT -= dt;
+    if (a1 < 0.2) S.latch = false;
+    fx.saw = S.state === 'idle' ? 0 : 1;
+    fx.sawCut = 0;
+    if (S.state === 'idle') {
+      const gs = this.gripStop, stalled = (gs && gs.joint === 'grip') || q.grip <= 0.002;
+      S.hold = a1 > 0.5 && stalled && !S.latch ? S.hold + dt : 0;
+      if (S.hold < 0.4) return;
+      S.hold = 0;
+      S.latch = true;
+      const h = this._heldGrip(), tgt = trees ? trees.sawTarget(pl, h && h.prop) : null;
+      if (tgt && tgt.kind === 'thick') {
+        S.msg = `Too thick for this saw: ${Math.round(tgt.r * 200)} cm across, it takes ${Math.round(pl.cap * 200)} cm`;
+        S.msgT = 3;
+        return;
+      }
+      S.state = 'cut';
+      S.t = 0;
+      S.target = tgt;
+      S.T = (tgt ? 0.6 + 3.2 * tgt.r : 0.8) / clamp(fl * 1.2, 0.3, 1);
+      fx.saw = 1;
+    } else if (S.state === 'cut') {
+      S.t += dt;
+      S.phase = Math.min(1, S.t / S.T);
+      const tgt = S.target;
+      if (tgt && S.phase > 0.42 && S.phase < 0.95) {
+        fx.sawCut = 1;
+        this._sawdust(tgt.X, dt);
+      }
+      if (S.phase < 1) return;
+      // whatever is in the bar's way now is cut through
+      const h = this._heldGrip(), now = trees ? trees.sawTarget(pl, h && h.prop) : null;
+      if (now && now.kind !== 'thick') {
+        const gs = this.gripStop, ph = this.env.physics;
+        let grip = null;
+        if (now.kind === 'piece' && h && now.f.prop === h.prop) grip = { part: h.part, at: h.at };
+        // a standing stem held in the jaws with the saw below them: the jaws keep the top
+        else if (now.kind === 'tree' && gs && gs.trunk === now.item && pl.N.y < 0) grip = { part: ph.toolHead(), at: q.grip };
+        if (trees.sawCut(pl, now, grip)) {
+          S.cuts++;
+          if (grip && now.kind === 'tree') this.gripStop = { joint: 'grip', min: q.grip };
+          this.fx.hit = Math.max(this.fx.hit, 0.25);
+        }
+      }
+      S.state = 'back';
+      S.t = 0;
+    } else {
+      S.t += dt;
+      S.phase = Math.max(0, 1 - S.t / 0.55);
+      if (S.phase <= 0) { S.state = 'idle'; S.target = null; }
+    }
+  }
+
+  // chips thrown out of the kerf along the chain
+  _sawdust(X, dt) {
+    const tool = this.ex.rig.tool, S = tool.saw, pr = this.env.particles;
+    if (!pr || Math.random() > dt * 55) return;
+    const phi = this.saw.phase * S.phiMax;
+    const d = _g.set(0, -Math.sin(phi), Math.cos(phi)).transformDirection(tool.rot.matrixWorld);
+    const v = _d.copy(d).multiplyScalar(-2.2);
+    v.y += 0.6;
+    pr.emit(X, v, 0, LOOSE_SOIL, 2, 0.04, SAWDUST);
+  }
+
+  // what the HUD says about the saw
+  get sawHint() {
+    const S = this.saw;
+    if (S.msgT > 0) return S.msg;
+    // until the knack is learnt: what to do once the jaws are on something
+    if (S.cuts < 2 && S.state === 'idle' && !S.latch) {
+      const gs = this.gripStop;
+      if ((gs && gs.trunk) || this._heldGrip()) return '🪚 Keep closing the jaws to run the saw';
+    }
+    return '';
   }
 
   _blow(loaded) {

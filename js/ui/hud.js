@@ -193,11 +193,11 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
-    const ht = game.yard ? game.yard.hint : '';
+    const ht = (game.yard && game.yard.hint) || (tool.saw && w.sawHint) || '';
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
-    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${tool.kind}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}`;
+    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${tool.kind}|${tool.variant}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}`;
     if (hk !== this._helpKey) {
       this._helpKey = hk;
       const rows = this.showHelp && dev !== 'touch' ? helpRows(dev, input.settings.pattern, ex) : [];
@@ -223,7 +223,8 @@ export class Hud {
 // a compact reminder of the controls that matter for the fitted tools
 function helpRows(dev, pattern, ex) {
   const iso = pattern !== 'SAE', kind = ex.rig.tool.kind, thumb = !!ex.rig.thumb, tilt = !!ex.rig.tilt;
-  const aux = thumb ? ['close thumb', 'open thumb'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? ['magnet on', 'magnet off'] : kind === 'compactor' ? ['vibrate', ''] : null;
+  const saw = ex.rig.tool.variant === 'saw';
+  const aux = thumb ? ['close thumb', 'open thumb'] : saw ? ['close (hold: saw)', 'open'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? ['magnet on', 'magnet off'] : kind === 'compactor' ? ['vibrate', ''] : null;
   const rows = [];
   if (dev === 'gamepad') {
     rows.push(['L stick', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);

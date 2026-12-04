@@ -39,6 +39,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - rock breaker;
   - pallet forks;
   - sorting grapple;
+  - grapple saw (a log grapple with a chainsaw beside the jaws);
   - earth auger;
   - ripper tooth;
   - compaction plate;
@@ -65,6 +66,12 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - push on the trunk with the bucket or the arm; it creaks, leans, and the roots give way bit by bit;
   - a small machine can't shift a big tree, but digging round the root plate weakens it until it falls on its own;
   - the tree comes down with its root plate, leaves a pit, and lies as an object you can push, lift and grab.
+- Trees can be cut with the grapple saw:
+  - turn the head so the jaws close round a standing trunk, then keep closing: the saw swings through below the jaws, the jaws keep the top, and you lay it down where you want it;
+  - cut without holding it and the top goes over on its own;
+  - the stump stays rooted. Dig round it and push it out like a tree;
+  - grip a felled tree and cut it into logs. The logs roll, stack, and go away on a tipper;
+  - trunks thicker than the saw can take are refused.
 
 **The sites**
 - Seven maps, each generated from a seed, so every site is different:
@@ -112,7 +119,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 | D-pad ↑ ↓ | Dozer blade |
 | D-pad ← → | Tiltrotator tilt, or boom offset on machines without one |
 | X / Y | Rotate the tiltrotator or grapple |
-| A / B | Auxiliary: close or fire / open (thumb, grapple, breaker, auger, magnet, compactor) |
+| A / B | Auxiliary: close or fire / open (thumb, grapple, breaker, auger, magnet, compactor). With the grapple saw, keep closing on a trunk to saw it |
 | R3 (hold) | Quick coupler: set the tool down or pick one up |
 | L3 | Horn. Press twice to call or send off the tipper |
 | View | Change camera. Hold to switch the work lights |

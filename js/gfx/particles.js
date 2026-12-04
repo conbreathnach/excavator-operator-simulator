@@ -55,15 +55,16 @@ export class SoilParticles {
     list.forEach((c, i) => { this.colors[i] = c; });
   }
 
-  // emit total volume `vol` spread over `count` clods around point p with velocity v and jitter
-  emit(p, v, vol, type = LOOSE_SOIL, count = 3, spread = 0.15) {
-    if (vol <= 0) return;
+  // emit total volume `vol` spread over `count` clods around point p with velocity v and jitter.
+  // opts: { color: [r, g, b], size } for chips that are only for show (sawdust: vol 0)
+  emit(p, v, vol, type = LOOSE_SOIL, count = 3, spread = 0.15, opts = null) {
+    if (vol <= 0 && !opts) return;
     count = Math.max(1, count);
-    const each = vol / count;
+    const each = Math.max(0, vol) / count;
     for (let c = 0; c < count; c++) {
       if (this.n >= this.max) {
         // pool exhausted: deposit directly
-        this.terrain.deposit(p.x, p.z, each, type, 0.3);
+        if (each > 0) this.terrain.deposit(p.x, p.z, each, type, 0.3);
         continue;
       }
       const i = this.n++;
@@ -75,11 +76,11 @@ export class SoilParticles {
       this.vel[i * 3 + 2] = v.z + (Math.random() - 0.5) * 0.6;
       this.vol[i] = each;
       // visual size: clods look like ~1/4 of the cube root of their volume, clamped
-      this.size[i] = Math.min(0.16, Math.max(0.035, Math.cbrt(each) * 0.55)) * (0.7 + Math.random() * 0.6);
+      this.size[i] = (opts && opts.size ? opts.size : Math.min(0.16, Math.max(0.035, Math.cbrt(each) * 0.55))) * (0.7 + Math.random() * 0.6);
       this.type[i] = type;
       this.rot[i * 2] = Math.random() * 6.3;
       this.rot[i * 2 + 1] = Math.random() * 6.3;
-      const col = this.colors[type] || this.colors[0];
+      const col = (opts && opts.color) || this.colors[type] || this.colors[0];
       const k = 0.8 + Math.random() * 0.35;
       this.mesh.instanceColor.setXYZ(i, col[0] * k, col[1] * k, col[2] * k);
     }
@@ -104,10 +105,11 @@ export class SoilParticles {
       if (!consumed) {
         const h = T.heightAt(x, z);
         if (y <= h + this.size[i] * 0.3 || !T.inside(x, z, 1)) {
-          if (T.inside(x, z, 1)) T.deposit(x, z, this.vol[i], this.type[i], 0.22 + Math.min(0.3, this.vol[i] * 4));
+          const v = this.vol[i];
+          if (v > 0 && T.inside(x, z, 1)) T.deposit(x, z, v, this.type[i], 0.22 + Math.min(0.3, v * 4));
           consumed = true;
-          this.landed += this.vol[i];
-          if (this.dust && Math.random() < 0.25) this.dust.puff(x, h, z, 0.5, 0.6);
+          this.landed += v;
+          if (v > 0 && this.dust && Math.random() < 0.25) this.dust.puff(x, h, z, 0.5, 0.6);
         }
       }
       if (consumed) {

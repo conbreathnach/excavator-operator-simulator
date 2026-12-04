@@ -402,7 +402,7 @@ export class Excavator {
     this._hangDir = (this._hangDir || V()).set(hs.x, -1, hs.z).normalize().applyQuaternion(_qInv);
     this.rig.pose({
       swing: q.swing, boom: q.boom, stick: q.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
-      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe,
+      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, saw: this.work.saw.phase,
       trackL: this.trackOff[0], trackR: this.trackOff[1], leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
       hangDir: this._hangDir,
     });

@@ -188,7 +188,11 @@ export class SiteMap {
         ctx.lineWidth = 0.6;
         ctx.strokeRect(-w / 2, -hgt / 2, w, hgt);
         ctx.restore();
-      } else if (c.r < 0.5) {
+      } else if (c.stump != null) {
+        // a tree cut down to its stump
+        ctx.fillStyle = 'rgba(122, 90, 56, 0.95)';
+        ctx.beginPath(); ctx.arc(x, y, Math.max(1.2, c.r * 1.2 * s), 0, Math.PI * 2); ctx.fill();
+      } else if (c.tag === 'tree' || c.r < 0.5) {
         // tree
         ctx.fillStyle = 'rgba(30, 62, 26, 0.75)';
         ctx.beginPath(); ctx.arc(x, y, Math.max(1.6, 2.2 * s), 0, Math.PI * 2); ctx.fill();
@@ -237,19 +241,30 @@ export class SiteMap {
       ctx.fillStyle = def.steel ? '#9fb4c8' : def.rock ? '#b9b2a6' : /^(pallet|log|sleeper)/.test(k) ? '#c9a26b' : /^(cone|barrier|jersey)/.test(k) ? '#ff7a2f' : '#e8d27a';
       ctx.fillRect(x - 1.3, y - 1.3, 2.6, 2.6);
     }
-    // felled trees, trunk and root plate
+    // felled trees and cut lengths: the stem end to end, the crown, the root plate
     if (g.trees) {
-      ctx.strokeStyle = '#8a6a44';
-      ctx.fillStyle = '#5a4630';
+      ctx.lineCap = 'round';
       for (const f of g.trees.fallen) {
-        const b = f.prop.body, p = b.translation(), q = b.rotation();
-        // the trunk axis: the body's local Y in the world
+        const b = f.prop.body, p = b.translation(), q = b.rotation(), T = f.T, sg = f.seg;
+        // the stem's axis: the body's local Y in the world (the body sits on the stem at height a)
         const ax = 2 * (q.x * q.y - q.w * q.z), az = 2 * (q.y * q.z + q.w * q.x);
-        const [x0, y0] = this._m(p.x, p.z), [x1, y1] = this._m(p.x + ax * f.T.H * 0.85, p.z + az * f.T.H * 0.85);
-        ctx.lineWidth = Math.max(1.5, f.T.r * 2 * s);
+        const L = (sg.crown ? T.H * 0.85 : sg.b) - sg.a;
+        const [x0, y0] = this._m(p.x, p.z), [x1, y1] = this._m(p.x + ax * L, p.z + az * L);
+        if (sg.crown) {
+          const c0 = Math.max(0, T.H * (T.kind === 'conifer' ? 0.2 : 0.5) - sg.a) / L;
+          ctx.strokeStyle = 'rgba(46, 84, 38, 0.9)';
+          ctx.lineWidth = Math.max(2.5, T.H * 0.16 * s);
+          ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * c0, y0 + (y1 - y0) * c0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+        ctx.strokeStyle = '#a07a4c';
+        ctx.lineWidth = Math.max(1.5, f.prop.def.roll ? f.prop.def.roll.r * 2 * s : T.r * 2 * s);
         ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-        ctx.beginPath(); ctx.arc(x0, y0, Math.max(1.5, f.T.rr * 0.7 * s), 0, Math.PI * 2); ctx.fill();
+        if (sg.plate) {
+          ctx.fillStyle = '#5a4630';
+          ctx.beginPath(); ctx.arc(x0, y0, Math.max(1.5, T.rr * 0.7 * s), 0, Math.PI * 2); ctx.fill();
+        }
       }
+      ctx.lineCap = 'butt';
     }
     // spare attachments lying about, for the quick coupler
     if (g.yard) {

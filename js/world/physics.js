@@ -52,17 +52,15 @@ export class Physics {
 
   // ------------------------------------------------------------------ fixed world
   _addStatics(st) {
-    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    for (const c of st.items) {
-      let d;
-      if (c.box) {
-        d = RAPIER.ColliderDesc.cuboid(c.hx, c.hy, c.hz).setTranslation(c.x, c.y, c.z);
-        _q.setFromAxisAngle(_v.set(0, 1, 0), Math.atan2(c.s, c.c));
-        d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
-      } else d = RAPIER.ColliderDesc.cylinder(c.h / 2, c.r).setTranslation(c.x, c.y + c.h / 2, c.z);
-      d.setCollisionGroups(GROUPS_WORLD).setFriction(0.6);
-      c._col = this.world.createCollider(d, body);
-    }
+    const body = (this._staticBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()));
+    for (const c of st.items) c._col = this.world.createCollider(staticDesc(c), body);
+  }
+
+  // a fixed shape that has changed size (a tree cut down to a stump)
+  refreshStatic(it) {
+    if (it._col) this.world.removeCollider(it._col, true);
+    it._col = it.gone ? null : this.world.createCollider(staticDesc(it), this._staticBody);
+    this.wakeNear(it.x, it.z, 3);
   }
 
   // a fixed shape that has gone (a felled tree): whatever leaned on it wakes up
@@ -360,6 +358,12 @@ export class Physics {
   // ------------------------------------------------------------------ gripping
   get held() { return this.holds[0] || null; }
 
+  // the part a grapple's head (behind its own rotator) rides on: what the jaws hold is fixed to it
+  toolHead() {
+    const tool = this.ex && this.ex.rig.tool;
+    return (tool && tool.rot && this.parts.find((p) => p.obj === tool.rot)) || (this.jaws && this.jaws[0]) || this.toolParts[0] || null;
+  }
+
   grab(prop, part, kind, at = 0) {
     const b = prop.body, kb = part.body;
     const pt = b.translation(), pr = b.rotation(), kt = kb.translation(), kr = kb.rotation();
@@ -405,7 +409,7 @@ export class Physics {
     if (!this.holds.some((h) => h.kind !== 'magnet')) {
       if (tool.kind === 'grapple' && this.jaws && this.jaws.length === 2 && (this._gripPrev ?? q.grip) >= q.grip - 1e-6) {
         for (const [prop, set] of contacts) if (set.has(this.jaws[0]) && set.has(this.jaws[1]) && !prop.held) {
-          const head = this.parts.find((p) => p.obj === tool.rot) || this.jaws[0];
+          const head = this.toolHead();
           this.grab(prop, head, 'grip', q.grip);
           work.gripStop = { joint: 'grip', min: q.grip };
           break;
@@ -599,7 +603,7 @@ export class Physics {
     }
     // held loads hang on the tool through their joints
     for (const h of this.holds) {
-      const p = h.prop.body.translation();
+      const p = h.prop.body.worldCom();
       mf.push({ p: new THREE.Vector3(p.x, p.y, p.z), f: new THREE.Vector3(0, -h.prop.mass * 9.81, 0), chain: h.part.chain });
     }
     this._gripLogic(contacts);
@@ -619,6 +623,16 @@ export class Physics {
 }
 
 // ------------------------------------------------------------------ shape helpers
+function staticDesc(c) {
+  let d;
+  if (c.box) {
+    d = RAPIER.ColliderDesc.cuboid(c.hx, c.hy, c.hz).setTranslation(c.x, c.y, c.z);
+    _q.setFromAxisAngle(_v.set(0, 1, 0), Math.atan2(c.s, c.c));
+    d.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+  } else d = RAPIER.ColliderDesc.cylinder(c.h / 2, c.r).setTranslation(c.x, c.y + c.h / 2, c.z);
+  return d.setCollisionGroups(GROUPS_WORLD).setFriction(0.6);
+}
+
 function shapeVolume(sh) {
   switch (sh.type) {
     case 'box': return 8 * sh.half[0] * sh.half[1] * sh.half[2];

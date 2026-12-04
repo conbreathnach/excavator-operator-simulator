@@ -1432,6 +1432,15 @@ export class TruckSystem {
         if (_v.x > H.x0 - 0.2 && _v.x < H.x1 + 0.2 && _v.z > H.z0 - 0.2 && _v.z < H.z1 + 0.2 && _v.y > H.floor - 0.3 && _v.y < H.floor + 3) { props.deliver(it); items++; }
       }
     }
+    // logs and trees (by their centre of mass: a long stem may hang over the tailgate)
+    const trees = this.game.trees;
+    if (trees) {
+      const H = tr.heap;
+      items += trees.deliver((x, y, z) => {
+        _v.set(x, y, z).applyMatrix4(tr.inv);
+        return _v.x > H.x0 - 0.2 && _v.x < H.x1 + 0.2 && _v.z > H.z0 - 0.2 && _v.z < H.z1 + 0.2 && _v.y > H.floor - 0.3 && _v.y < H.floor + 3;
+      });
+    }
     if (m > 50 || items) {
       this.trips++;
       this.tonnes += m / 1000;

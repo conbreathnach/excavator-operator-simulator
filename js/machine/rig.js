@@ -120,6 +120,7 @@ export class ExcavatorRig {
     if (this.tilt) this.tilt.set(st.tilt || 0, st.rotate || 0);
     const tool = this.tool;
     if (tool.kind === 'grapple') tool.set(st.grip ?? 0.6, this.tilt ? 0 : st.rotate || 0);
+    if (tool.saw) tool.setSaw(st.saw || 0);
     if (tool.kind === 'breaker') tool.chisel.position.z = tool.meta.chiselRest + (st.hammer || 0) * tool.meta.stroke;
     if (tool.kind === 'auger') tool.spin.rotation.z = st.augerAngle || 0;
     if (tool.kind === 'compactor') tool.vib.position.x = (st.vibe || 0) * 0.004;

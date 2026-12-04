@@ -106,6 +106,7 @@ export const TOOL_TYPES = [
   { id: 'breaker', name: 'Rock breaker', icon: '🔨', desc: 'Hydraulic hammer for rock, concrete and boulders. Press and hold fire.', sizes: { auto: [1] } },
   { id: 'forks', name: 'Pallet forks', icon: '🍴', desc: 'Floating pallet forks. Lift pallets of bricks, blocks and pipes.', sizes: { auto: [1] } },
   { id: 'grapple', name: 'Sorting grapple', icon: '🦀', desc: 'Rotating demolition & sorting grapple. Grab logs, rocks and debris.', sizes: { midi: [1], standard: [1], heavy: [1], mass: [1] } },
+  { id: 'saw', name: 'Grapple saw', icon: '🪚', desc: 'Log grapple with a chainsaw beside the jaws. Grip a trunk and keep closing to cut it.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1] } },
   { id: 'auger', name: 'Earth auger', icon: '🌀', desc: 'Drill post holes and piles. Spin it and push down.', sizes: { mini: [0.2, 0.3], compact: [0.3, 0.45], midi: [0.45, 0.6], standard: [0.6, 0.9] } },
   { id: 'ripper', name: 'Ripper tooth', icon: '🦷', desc: 'Single shank that tears up rock, frost and pavement.', sizes: { midi: [1], standard: [1], heavy: [1], mass: [1] } },
   { id: 'compactor', name: 'Compaction plate', icon: '🧱', desc: 'Vibrating plate to compact and flatten loose fill.', sizes: { compact: [1], midi: [1], standard: [1] } },

@@ -667,13 +667,15 @@ function buildForks(d, spec, livery) {
   };
 }
 
-// ------------------------------------------------------------------ sorting grapple
-function buildGrapple(d, spec, livery) {
+// ------------------------------------------------------------------ sorting grapple / grapple saw
+// The grapple saw is a log grapple with a hydraulic chainsaw beside the jaws: the bar swings down
+// through the throat, across whatever the jaws hold, in a plane just outside the jaw fingers.
+function buildGrapple(d, spec, livery, saw = false) {
   const M = getMaterials();
   const { ps, k } = d;
   const s = spec.s;
   const grp = new THREE.Group();
-  grp.name = 'grapple';
+  grp.name = saw ? 'grapple-saw' : 'grapple';
   const b = new G.PartBuilder();
   const col = livery.paint;
   const mount = 0.2 * k;
@@ -702,7 +704,7 @@ function buildGrapple(d, spec, livery) {
     const prof = [[-0.06 * s, 0], [0.12 * s, side * 0.12 * s], [0.5 * jawL, side * 0.2 * s], [0.85 * jawL, side * 0.1 * s], [jawL, -side * 0.06 * s], [0.9 * jawL, -side * 0.08 * s], [0.6 * jawL, side * 0.04 * s], [0.3 * jawL, side * 0.03 * s], [0.06 * s, -side * 0.04 * s]];
     const sh = G.filletShape(side > 0 ? prof : prof.slice().reverse(), 0.035 * s);
     const fw = 0.06 * s + 0.01;
-    const span = headW * 1.25;
+    const span = headW * (saw ? 1.05 : 1.25);
     for (let i = 0; i < fingers; i++) {
       const x = fingers === 1 ? 0 : -span / 2 + (i / (fingers - 1)) * span;
       jb.add(G.xf(G.extrudeSide(sh, fw, 0.01 * s), x + (fingers === 2 ? 0 : 0), 0, 0), col, { noise: 0.05, dirt: 0.5, dirtAxis: [0, 0, 1], dirtY: -0.6 * jawL, dirtRange: 0.4 * jawL });
@@ -713,14 +715,48 @@ function buildGrapple(d, spec, livery) {
     rot.add(g);
     return g;
   };
-  const jawA = mkJaw(3, 1), jawB = mkJaw(2, -1);
-  const jawCol = (jaw, side) => [-0.3, 0, 0.3].map((xf) => ({ obj: jaw, type: 'box', center: [xf * headW * 1.25 * 1.2, side * 0.08 * s, -jawL * 0.55], half: [0.04 * s + 0.01, 0.07 * s, jawL * 0.45] }));
+  const jawA = mkJaw(saw ? 2 : 3, 1), jawB = mkJaw(2, -1);
+  const spanC = headW * (saw ? 1.05 : 1.25) * 1.2;
+  const jawCol = (jaw, side) => [-0.3, 0, 0.3].map((xf) => ({ obj: jaw, type: 'box', center: [xf * spanC, side * 0.08 * s, -jawL * 0.55], half: [0.04 * s + 0.01, 0.07 * s, jawL * 0.45] }));
+  // the saw: motor housing on the +X side of the head, bar pivoting about X just outside the fingers
+  let sawUnit = null;
+  if (saw) {
+    const xs = headW * 0.62 + 0.05 * s, yp = 0.3 * s, zp = pivZ - 0.12 * s, Lb = 0.92 * s + 0.04;
+    const sb = new G.PartBuilder();
+    // housing: from the head side down to the pivot, with a guard over the bar root
+    sb.add(G.xf(G.roundBox(xs - headW / 2 + 0.05 * s, 0.46 * s, headH * 0.9, 0.03 * s, 3), (headW / 2 + xs) / 2 - 0.01 * s, 0.1 * s, -(0.07 * s + headH * 0.5)), col, { noise: 0.05, dirt: 0.3, dirtAxis: [0, 0, 1], dirtY: -0.3 * s, dirtRange: 0.2 * s });
+    sb.add(G.xf(G.roundBox(0.1 * s, 0.22 * s, 0.28 * s, 0.025 * s, 2), xs + 0.03 * s, yp - 0.02 * s, zp + 0.13 * s), col, { noise: 0.05 });
+    // hydraulic motor with its hoses
+    sb.add(G.xf(G.cylX(0.065 * s, 0.12 * s, 16), xs + 0.11 * s, yp, zp), DSTEEL);
+    sb.add(G.xf(G.cylX(0.04 * s, 0.05 * s, 12), xs + 0.19 * s, yp, zp), STEEL);
+    for (const dz of [0.05, 0.12]) sb.add(G.cylBetween(V(xs + 0.16 * s, yp + 0.03 * s, zp + dz * s), V(headW / 2 + 0.06 * s, 0.05 * s, -(0.07 * s + headH * 0.2)), 0.016 * s, 6), HOSE);
+    rot.add(mesh(sb.build(), M.paint));
+    const pivot = new THREE.Group();
+    pivot.position.set(xs, yp, zp);
+    rot.add(pivot);
+    // the bar points along +Z when stowed (up beside the head); +rotation.x swings it down through the throat
+    const bb = new G.PartBuilder();
+    const w0 = 0.12 * s, w1 = 0.075 * s;
+    const barPts = [[0.07 * s, -w0 / 2], [-Lb + w1 / 2, -w1 / 2], [-Lb, 0], [-Lb + w1 / 2, w1 / 2], [0.07 * s, w0 / 2]];
+    bb.add(G.extrudeSide(G.filletShape(barPts, [0.02 * s, w1 * 0.4, w1 * 0.5, w1 * 0.4, 0.02 * s]), 0.012 * s + 0.004, 0.002), 0xb8bcbf, { noise: 0.05 });
+    // the chain round its edge: dark teeth on a slightly bigger outline
+    const cw0 = w0 + 0.03 * s, cw1 = w1 + 0.03 * s;
+    const chainPts = [[0.05 * s, -cw0 / 2], [-Lb - 0.015 * s + cw1 / 2, -cw1 / 2], [-Lb - 0.015 * s, 0], [-Lb - 0.015 * s + cw1 / 2, cw1 / 2], [0.05 * s, cw0 / 2]];
+    bb.add(G.extrudeSide(G.filletShape(chainPts, [0.02 * s, cw1 * 0.4, cw1 * 0.5, cw1 * 0.4, 0.02 * s]), 0.007 * s + 0.003, 0.001), 0x2a2a2a, { noise: 0.25 });
+    // sprocket cover at the root
+    bb.add(G.xf(G.cylX(0.075 * s, 0.05 * s, 18), 0.02 * s, 0, 0), col);
+    pivot.add(mesh(bb.build(), M.steel));
+    // the cut: in the plane x = xs, swept from the pivot out to Lb; a log centred in the throat
+    // is crossed between about 100 and 190 degrees
+    sawUnit = { pivot, xs, yp, zp, Lb, phiMax: 3.55, zc: pivZ - jawL * 0.55 };
+  }
   return {
-    group: grp, kind: 'grapple', width: headW * 1.4, R: mount + 0.12 * k + 0.07 * s + headH * 0.8 + jawL, rot, jawA, jawB,
+    group: grp, kind: 'grapple', variant: saw ? 'saw' : null, width: headW * 1.4, R: mount + 0.12 * k + 0.07 * s + headH * 0.8 + jawL, rot, jawA, jawB, saw: sawUnit,
     colliders: [{ obj: rot, type: 'box', center: [0, 0, -(0.07 * s + headH / 2)], half: [headW / 2, headD / 2, headH / 2] }, ...jawCol(jawA, 1), ...jawCol(jawB, -1)],
     probes: [{ obj: jawA, p: V(0, -0.05 * s, -jawL + 0.04), r: 0.04 }, { obj: jawB, p: V(0, 0.05 * s, -jawL + 0.04), r: 0.04 }],
-    meta: { jawL, open: 0 },
-    mass: 1100 * s ** 3 + 40,
+    meta: { jawL, open: 0, throatZ: pivZ - jawL * 0.55 },
+    mass: 1100 * s ** 3 + 40 + (saw ? 260 * s ** 3 : 0),
+    setSaw(phase) { if (sawUnit) sawUnit.pivot.rotation.x = phase * sawUnit.phiMax; },
     // open: 0 closed .. 1 fully open; rotation about the tool axis
     set(open, rotation) {
       const a = 0.06 + open * 0.95;
@@ -965,6 +1001,7 @@ export function buildTool(loadout, spec, arm, livery) {
   else if (t === 'breaker') tool = buildBreaker(d, spec, livery);
   else if (t === 'forks') tool = buildForks(d, spec, livery);
   else if (t === 'grapple') tool = buildGrapple(d, spec, livery);
+  else if (t === 'saw') tool = buildGrapple(d, spec, livery, true);
   else if (t === 'auger') tool = buildAuger(d, spec, livery, loadout.size);
   else if (t === 'ripper') tool = buildRipper(d, spec, livery);
   else if (t === 'compactor') tool = buildCompactor(d, spec, livery);

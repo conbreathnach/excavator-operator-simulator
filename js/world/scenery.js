@@ -740,7 +740,8 @@ function broadleafGeometry(rng) {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     cards.push(g);
   }
-  return { trunk: merge(parts), foliage: merge(cards) };
+  // the first vertices of the merged trunk are the stem itself, the rest are the branches (felling.js)
+  return { trunk: merge(parts), foliage: merge(cards), trunkVerts: trunk.index ? trunk.index.count : trunk.attributes.position.count };
 }
 
 function bushGeometry(rng) {

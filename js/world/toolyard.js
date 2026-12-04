@@ -13,10 +13,10 @@ const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0), AX = new THREE.Vector3(1, 0, 0);
 const HOLD = 0.8; // seconds on the coupler button before it acts
 const SPARES = {
-  countryside: ['grading', 'trench', 'forks', 'auger'],
+  countryside: ['grading', 'trench', 'saw', 'forks', 'auger'],
   city: ['breaker', 'forks', 'grading', 'sieve'],
   quarry: ['breaker', 'rock', 'ripper', 'grapple'],
-  forest: ['grapple', 'grading', 'forks', 'ripper'],
+  forest: ['saw', 'grapple', 'grading', 'forks'],
   desert: ['trench', 'grading', 'forks', 'compactor'],
   winter: ['ripper', 'breaker', 'grading', 'forks'],
   coast: ['rock', 'grapple', 'grading', 'sieve'],

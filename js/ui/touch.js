@@ -187,6 +187,7 @@ export class TouchControls {
       bucket: ['Shake', null], breaker: ['Hammer', null], compactor: ['Vibrate', null], grapple: ['Close', 'Open'],
       auger: ['Drill', 'Reverse'], magnet: ['Magnet\non/off', 'Release'],
     };
+    if (ex.rig.tool.variant === 'saw') AUX.grapple = ['Close\nhold: saw', 'Open'];
     const names = thumb && !['grapple', 'breaker', 'auger', 'compactor', 'magnet'].includes(kind) ? ['Thumb\nclose', 'Thumb\nopen'] : AUX[kind] || [null, null];
     const tiltLabels = ex.rig.tilt ? ['Tilt ◀', 'Tilt ▶'] : ['Offset ◀', 'Offset ▶'];
     let ia = 0, it = 0;

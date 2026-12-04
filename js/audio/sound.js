@@ -245,6 +245,7 @@ export class Sound {
     nv('wind', 'lowpass', 420, 0.4, this.ambBus);
     nv('amb2', 'lowpass', 220, 0.5, this.ambBus);
     nv('rain', 'highpass', 2200, 0.3, this.ambBus);
+    nv('chain', 'bandpass', 3400, 1.3, this.fxBus);
     // tonal voices
     const osc = (type, f, dest, g0 = 0) => {
       const o = c.createOscillator(); o.type = type; o.frequency.value = f;
@@ -263,6 +264,10 @@ export class Sound {
     this.vibe = osc('square', 62, this.fxBus);
     this.vibeLP = c.createBiquadFilter(); this.vibeLP.type = 'lowpass'; this.vibeLP.frequency.value = 220;
     this.vibe.o.disconnect(); this.vibe.o.connect(this.vibeLP).connect(this.vibe.g);
+    // the grapple saw's hydraulic motor
+    this.sawM = osc('sawtooth', 300, this.fxBus);
+    this.sawBP = c.createBiquadFilter(); this.sawBP.type = 'bandpass'; this.sawBP.frequency.value = 950; this.sawBP.Q.value = 1.6;
+    this.sawM.o.disconnect(); this.sawM.o.connect(this.sawBP).connect(this.sawM.g);
     this.hum = osc('sine', 100, this.fxBus);
     this.hum2 = osc('sine', 200, this.hum.g);
     this.hum2.g.gain.value = 0.4;
@@ -338,7 +343,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     if (this.eng) this.eng.g.gain.setTargetAtTime(0, t, 0.1);
     for (const k in this.n) this.n[k].g.gain.setTargetAtTime(0, t, 0.1);
-    for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep]) v.g.gain.setTargetAtTime(0, t, 0.05);
+    for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep, this.sawM]) v.g.gain.setTargetAtTime(0, t, 0.05);
     this.hornG.gain.setTargetAtTime(0, t, 0.05);
     if (this.tk) { this.tk.g.gain.setTargetAtTime(0, t, 0.1); this.tk.beepG.gain.setTargetAtTime(0, t, 0.02); }
     if (this.cq) this.cq.g.gain.setTargetAtTime(0, t, 0.02);
@@ -489,6 +494,12 @@ export class Sound {
     S(this.auger.o.frequency, 30 + Math.abs(w.augerSpin || 0) * 9, 0.1);
     S(this.vibe.g.gain, (fx.vibe || 0) * 0.12, 0.05);
     S(this.hum.g.gain, w.magnetOn ? 0.035 : 0, 0.1);
+    // grapple saw: the motor screams up free and bogs down in the wood, the chain rasps
+    const sawOn = fx.saw || 0, inWood = fx.sawCut || 0;
+    S(this.sawM.g.gain, sawOn * (0.035 + inWood * 0.03), 0.04);
+    S(this.sawM.o.frequency, sawOn ? (inWood ? 330 + Math.random() * 30 : 540) : 280, inWood ? 0.05 : 0.15);
+    S(this.n.chain.g.gain, sawOn * (0.03 + inWood * 0.14), 0.03);
+    S(this.n.chain.fl.frequency, inWood ? 2300 + Math.random() * 700 : 3600, 0.03);
     // travel alarm: beeps while the tracks move
     const travelling = trackSp > 0.06;
     this._alarmT = travelling ? this._alarmT + dt : 0;
@@ -579,6 +590,8 @@ export class Sound {
         this._play(B.roots, g * 0.9, 0.85 + Math.random() * 0.2);
         this._play(B.boom, g * 0.5, 1.3);
       } else if (e.type === 'swish') this._swish(g, e.dur);
+      else if (e.type === 'through') { this._play(B.crack, g * 0.55, 0.3 + Math.random() * 0.15); this._play(B.knock[1], g * 0.35, 0.7); }
+      else if (e.type === 'thump') { this._play(B.thud[0], g * 0.8, 0.6 + Math.random() * 0.2); this._play(B.knock[0], g * 0.5, 0.5 + Math.random() * 0.2); }
       else if (e.type === 'crash') {
         this._play(B.boom, g, 0.9 + Math.random() * 0.15);
         this._play(B.thud[0], g * 0.7, 0.5, this.fxBus, 0.05);
