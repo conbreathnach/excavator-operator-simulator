@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Terrain } from '../world/terrain.js';
 import { TerrainRenderer, createTerrainMaterial } from '../world/terrainMesh.js';
-import { mapById, generateMap } from '../world/maps.js';
+import { mapById, generateMap, GEN_VERSION } from '../world/maps.js';
 import { buildGroundTextures, buildMacroTexture } from '../gfx/textures.js';
 import { Sky } from '../gfx/sky.js';
 import { Scenery } from '../world/scenery.js';
@@ -146,6 +146,8 @@ export class Game {
     this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
     this.hud.onAction = (ev) => { if (!this.paused) this.handleEvent(ev); };
     if (this.settings.hud) { this.hud.showLevers = this.settings.hud.levers !== false; this.hud.showHelp = this.settings.hud.help !== false; }
+    // a site saved by another version of the generators: what was dug comes back, the rest is new
+    if (o.machineState && (o.gen ?? 1) !== GEN_VERSION) this.hud.toast('This site was saved by an older version of the game: ground you hadn\'t dug may look a little different.', 6500);
     progress(0.95, 'Warming up hydraulics…');
     await tick();
     this.onResize();
@@ -515,7 +517,7 @@ export class Game {
 
   serialize() {
     return {
-      v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
+      v: 1, gen: GEN_VERSION, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, wet: [+this.wetness.toFixed(3), +this.puddles.toFixed(3)], timeFlow: this.timeFlow, playTime: this.playTime,
       machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(),
     };

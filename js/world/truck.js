@@ -664,6 +664,8 @@ class HeapMesh {
   }
 
   serialize() {
+    // an empty body has nothing worth keeping (restore leaves a fresh heap empty)
+    if (!this.vol.some((v) => v > 1e-5) && !this.h.some((v) => v > 5e-4)) return null;
     return { h: Array.from(this.h, (v) => Math.round(v * 1000) / 1000), c: Array.from(this.col, (v) => Math.round(v * 1000) / 1000), v: this.vol.map((v) => Math.round(v * 10000) / 10000) };
   }
 

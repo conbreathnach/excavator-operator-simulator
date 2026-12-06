@@ -5,6 +5,10 @@ import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from './terrain.js'
 
 const TAU = Math.PI * 2;
 
+// Version of the site generators. Bump it whenever a generator lays out a different site for the
+// same seed: a save keeps only the ground that was dug, and regenerates the rest from the seed.
+export const GEN_VERSION = 1;
+
 export const MAPS = [
   {
     id: 'countryside', name: 'Countryside Farm', icon: '🌾',
