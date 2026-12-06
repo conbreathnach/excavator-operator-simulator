@@ -319,6 +319,14 @@ export class ToolWork {
     this._hangVel.set(0, 0, 0);
   }
 
+  // the machine was set down somewhere else (spawn, recovery, loading a save): the edges and
+  // shell samples start afresh instead of 'cutting' all the way from where they were
+  resetMotion() {
+    for (const c of this.cutters) { c.valid = false; c.force.set(0, 0, 0); c.fdir.set(0, 0, 0); c.engaged = 0; c.cutting = false; }
+    for (const d of this.displacers) { d.valid = false; d.force.set(0, 0, 0); d.n = 0; }
+    this.cutForce = 0;
+  }
+
   dropLoad() {
     // empty the bucket onto the ground below it (used when swapping tools)
     const v = this.loadVolume();

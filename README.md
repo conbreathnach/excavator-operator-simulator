@@ -59,8 +59,10 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - Collisions between every part of the machine (house, tracks, boom, stick, tool) and the ground, buildings, cabins, fences and loose objects.
 - Real loads on the machine:
   - press down hard enough and the tracks lift off the ground;
-  - lift too much on a slope and it tips. If it goes right over, a recovery crane sets it back on its tracks on level ground nearby (pause menu → **Recover machine**, which also gets you out of a hole you can't climb out of);
-  - use the arm as a lever, pushing the bucket down to raise the front of the tracks.
+  - the counterweight balances the arm the way it does on a real machine, so each one lifts about what its lift chart says before it starts to tip (for example around 6 t at 6 m out to the side on the 21 t machine). Over the side it tips sooner than over the front, and on a slope sooner still;
+  - near the limit the cab monitor beeps and the HUD shows **⚠ OVERLOAD** while the load hangs free. Set it down, bring it in closer, or turn over the tracks;
+  - lift too much and it tips. If it goes right over, a recovery crane sets it back on its tracks on level ground nearby (pause menu → **Recover machine**, which also gets you out of a hole you can't climb out of);
+  - use the arm as a lever, pushing the bucket down to raise the front of the tracks. Push too hard and too far and it will stand on its counterweight.
 - Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
 - Trees can be pushed over:
   - push on the trunk with the bucket or the arm; it creaks, leans, and the roots give way bit by bit;

@@ -67,9 +67,13 @@ export class Excavator {
       }
     }
     const W = M * GRAV, nAll = this.contacts.length;
-    // nonlinear ground spring: ~1.5 cm static sink when all points carry the weight
+    // nonlinear ground spring: ~1.5 cm static sink when all points carry the weight, and firm
+    // beneath: once a few rollers carry the whole machine (a load out front, about to tip) the
+    // ground under them packs hard instead of letting the machine lean on and tip early
     this.kn1 = 3.87 * W * (14 / nAll);
     this.kn2 = 59.6 * W * (14 / nAll);
+    this.kn3 = 7000 * W * (14 / nAll);
+    this.dHard = 0.03;
     this.cn = 2 * 0.75 * Math.sqrt(this.kn1 * 2.2 * (M / nAll));
     this.ks = (0.7 * W / nAll) / 0.008;
     this.cs = 2 * 0.6 * Math.sqrt(this.ks * (M / nAll));
@@ -93,6 +97,8 @@ export class Excavator {
     this.stats = { dist: 0, maxTilt: 0, dug: 0 };
     this.tilt = 0;
     this.lifted = 0;
+    this.loadMoment = 0; // overturning moment of the attachment and its load / what holds the machine down: 1 tips it
+    this.overload = false;
     this.flow = 0;
     this.speed = 0;
     this.hydroTemp = 40;
@@ -189,6 +195,7 @@ export class Excavator {
     this._safeArmPose();
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     for (const p of this.probes) p.init = false;
+    this.work.resetMotion();
     this._finishPose();
   }
 
@@ -385,6 +392,35 @@ export class Excavator {
     // share of the tank burnt per second of real diesel use (about 12 L/h digging on a 20 t machine); the game scales it
     eng.burn = (0.000004 + eng.load * 0.000008) * (eng.rpm / 2000);
     this.hydroTemp = damp(this.hydroTemp, 45 + eng.load * 30, 0.01, dt);
+    // overload warning device: the load moment is getting close to tipping the machine while
+    // the attachment hangs free (resting on the ground or working in it, it props the machine)
+    this.loadMoment = damp(this.loadMoment, this._stability(), 8, dt);
+    let rests = false;
+    for (const p of this.probes) if (p.on && p.kind !== 'house' && p.kind !== 'houseHi' && p.kind !== 'under') { rests = true; break; }
+    if (!rests) for (const c of this.work.cutters) if (c.engaged > 0.02) { rests = true; break; }
+    // (like the real devices it warns at about the rated load: 75-80 % of the tipping load)
+    this.overload = eng.running && !rests && this.loadMoment > 0.8 && this.tilt < 0.6;
+  }
+
+  // Load moment about the worst edge of the track footprint (the tipping lines), along gravity
+  // so a slope counts: the attachment + payload overturn, the rest of the machine holds it down.
+  _stability() {
+    if (!this.comBase || !this.massTool) return 0;
+    const fp = this.rig.model.track.footprint, xs = this.spec.track.gauge / 2;
+    const zf = Math.min(fp.zI, fp.zS), zr = Math.max(fp.zI, fp.zS);
+    const gb = _tmp.set(0, -1, 0).applyQuaternion(_qInv.copy(this.R).invert());
+    if (gb.y > -0.3) return 0;
+    const proj = (c, o) => { const k = c.y / -gb.y; o[0] = c.x + gb.x * k; o[1] = c.z + gb.z * k; return o; };
+    const B = proj(this.comBase, this._pB || (this._pB = [0, 0])), T = proj(this.comTool, this._pT || (this._pT = [0, 0]));
+    let worst = 0;
+    // outward normals (x, z) and offsets of the four edges
+    for (const [nx, nz, d] of [[0, -1, -zf], [0, 1, zr], [1, 0, xs], [-1, 0, xs]]) {
+      const over = this.massTool * (nx * T[0] + nz * T[1] - d);
+      if (over <= 0) continue;
+      const hold = this.massBase * (d - (nx * B[0] + nz * B[1]));
+      worst = Math.max(worst, hold > 1e-6 ? over / hold : 9);
+    }
+    return Math.min(worst, 9);
   }
 
   _swingInertiaFactor() {
@@ -436,7 +472,9 @@ export class Excavator {
     if (!this._massParts) {
       this._massParts = [
         { w: 0.37, obj: m.under, p: V(0, this.spec.track.height * 0.4, 0) },
-        { w: 0.475, obj: m.house.group, p: V(0, 0.55 * s, this.spec.house.tail * 0.33) },
+        // upper structure: the counterweight and the engine sit at the back, so its centre of
+        // mass is well behind the slew ring (tipping loads then match real lift charts)
+        { w: 0.475, obj: m.house.group, p: V(0, 0.55 * s, this.spec.house.tail * 0.42) },
         { w: 0.075, obj: m.boom.group, p: V(0, this.arm.kneeV * 0.9, -this.arm.Lb * 0.48) },
         { w: 0.04, obj: m.stick.group, p: V(0, 0, -this.arm.Ls * 0.42) },
       ];
@@ -448,8 +486,13 @@ export class Excavator {
       out.addScaledVector(_tmp, pt.w * M);
       tot += pt.w * M;
     }
+    // kept apart for the load moment: the machine itself, and what hangs on the coupler
+    (this.comBase || (this.comBase = V())).copy(out).multiplyScalar(1 / tot);
+    this.massBase = tot;
     const tm = this.work.toolMass() + this.work.loadMass();
     this.work.toolCOM(_tmp);
+    (this.comTool || (this.comTool = V())).copy(_tmp);
+    this.massTool = tm;
     out.addScaledVector(_tmp, tm);
     tot += tm;
     this.totalMass = tot;
@@ -519,6 +562,8 @@ export class Excavator {
       vp.crossVectors(w, arm).add(v);
       const vn = vp.dot(_n);
       let fn = this.kn1 * d + this.kn2 * d * d - this.cn * vn;
+      // the packed ground gives little back: on the way out (vn > 0) most of it stays put
+      if (d > this.dHard) fn += this.kn3 * (d - this.dHard) * (d - this.dHard) * (1 - 0.8 * clamp(vn / 0.06, 0, 1));
       if (fn < 0) fn = 0;
       _t.copy(fwd).addScaledVector(_n, -fwd.dot(_n)).normalize();
       _l.crossVectors(_t, _n);
@@ -752,8 +797,10 @@ export class Excavator {
     });
     for (const j of ['boom', 'stick', 'bucket', 'swing']) {
       const dir = this.cmdDir[j];
-      // boom-down pushes on the rod side of the cylinders: roughly half the force
-      const load = Math.abs(tau[j]) / (j === 'boom' && dir < 0 ? tmax[j] * 0.55 : tmax[j]);
+      // boom-down pushes on the rod side of the cylinders (half the area) against a lowering
+      // valve: about a third of the lifting torque. Like a real machine that is still enough to
+      // jack the front of the tracks up, and a careless operator can stand it on its counterweight
+      const load = Math.abs(tau[j]) / (j === 'boom' && dir < 0 ? tmax[j] * 0.36 : tmax[j]);
       const opposing = dir !== 0 && dir * tau[j] < 0;
       this.press[j] = damp(this.press[j], opposing ? load : load * 0.3, 12, dt);
       const target = opposing ? clamp((1 - load) / 0.3, 0, 1) : 1;
@@ -837,6 +884,7 @@ export class Excavator {
     this._poseLocal();
     for (let i = 0; i < 20; i++) this._stepBase(1 / 240, true);
     for (const p of this.probes) p.init = false;
+    this.work.resetMotion();
     this._finishPose();
   }
 

@@ -182,6 +182,7 @@ export class Hud {
     let warn = '';
     if (over || dry) warn = '';
     else if (deg > 24) warn = '⚠ TIP-OVER RISK';
+    else if (ex.overload) warn = '⚠ OVERLOAD';
     else if (ex.engine.fuel < 0.08 && !game.refuelling) warn = '⛽ LOW FUEL';
     else if (Math.max(ex.press.boom, ex.press.stick, ex.press.bucket) > 1) warn = 'RELIEF';
     if (this.warn.textContent !== warn) this.warn.textContent = warn;

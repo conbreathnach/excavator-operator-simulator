@@ -275,6 +275,11 @@ export class Sound {
     this.beep = osc('square', 1080, this.alarmBus);
     this.beepBP = c.createBiquadFilter(); this.beepBP.type = 'bandpass'; this.beepBP.frequency.value = 1080; this.beepBP.Q.value = 4;
     this.beep.o.disconnect(); this.beep.o.connect(this.beepBP).connect(this.beep.g);
+    // the cab monitor's overload buzzer (a piezo: thin and insistent)
+    this.buzz = osc('square', 2350, this.cabBus);
+    this.buzzBP = c.createBiquadFilter(); this.buzzBP.type = 'bandpass'; this.buzzBP.frequency.value = 2350; this.buzzBP.Q.value = 6;
+    this.buzz.o.disconnect(); this.buzz.o.connect(this.buzzBP).connect(this.buzz.g);
+    this._buzzT = 0;
     this.horn = [osc('sawtooth', 311, this.alarmBus), osc('sawtooth', 392, this.alarmBus)];
     this.hornLP = c.createBiquadFilter(); this.hornLP.type = 'lowpass'; this.hornLP.frequency.value = 1500;
     for (const v of this.horn) { v.o.disconnect(); v.o.connect(this.hornLP); }
@@ -344,7 +349,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     if (this.eng) this.eng.g.gain.setTargetAtTime(0, t, 0.1);
     for (const k in this.n) this.n[k].g.gain.setTargetAtTime(0, t, 0.1);
-    for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep, this.sawM]) v.g.gain.setTargetAtTime(0, t, 0.05);
+    for (const v of [this.pump, this.whine, this.turbo, this.swingM, this.auger, this.vibe, this.hum, this.beep, this.sawM, this.buzz]) v.g.gain.setTargetAtTime(0, t, 0.05);
     this.hornG.gain.setTargetAtTime(0, t, 0.05);
     if (this.tk) { this.tk.g.gain.setTargetAtTime(0, t, 0.1); this.tk.beepG.gain.setTargetAtTime(0, t, 0.02); }
     if (this.cq) this.cq.g.gain.setTargetAtTime(0, t, 0.02);
@@ -533,6 +538,10 @@ export class Sound {
     this._alarmT = travelling ? this._alarmT + dt : 0;
     const beepOn = travelling && (this._alarmT % 0.9) < 0.45;
     S(this.beep.g.gain, beepOn ? 0.06 : 0, 0.008);
+    // overload warning: rapid beeps from the monitor while the load moment is near tipping
+    const ol = !!game.ex.overload;
+    this._buzzT = ol ? this._buzzT + dt : 0;
+    S(this.buzz.g.gain, ol && this._buzzT % 0.24 < 0.12 ? 0.045 : 0, 0.004);
     // horn
     S(this.hornG.gain, game.input.state.horn ? 0.11 : 0, 0.015);
     // the tipper lorry, and the quick coupler

@@ -93,7 +93,12 @@ export class Physics {
 
   // the machine jumped (set down by the recovery crane): its kinematic bodies move straight there
   // instead of sweeping across the site and through everything in between
-  teleportMachine() { for (const p of this.parts) p.last.set(1e9, 1e9, 1e9); }
+  // the machine jumped (recovery, loading): its kinematic bodies follow at once and nothing
+  // they were touching before keeps pushing on it
+  teleportMachine() {
+    for (const p of this.parts) { p.last.set(1e9, 1e9, 1e9); p.fs.set(0, 0, 0); p.fRaw.set(0, 0, 0); }
+    this.machineForces.length = 0;
+  }
 
   _chunkCollider(key) {
     const t = this.t, n = t.chunksPerSide, c = t.chunk, W = t.N + 1;
