@@ -60,7 +60,8 @@ export function filletPath(pts, radii, segs = 6) {
   out.push(pts[pts.length - 1]);
   return dedupe(out);
 }
-// offset to the right of the travel direction (the interior of a clockwise outline)
+// offset to the right of the travel direction (the interior of a clockwise outline); d is a
+// distance, or a function of the point's index for an offset that varies along the path
 export function offsetPath(path, d) {
   const n = path.length, out = [];
   for (let i = 0; i < n; i++) {
@@ -68,7 +69,8 @@ export function offsetPath(path, d) {
     let tx = b[0] - a[0], ty = b[1] - a[1];
     const l = Math.hypot(tx, ty) || 1;
     tx /= l; ty /= l;
-    out.push([path[i][0] + ty * d, path[i][1] - tx * d]);
+    const di = typeof d === 'function' ? d(i) : d;
+    out.push([path[i][0] + ty * di, path[i][1] - tx * di]);
   }
   return out;
 }
@@ -402,19 +404,29 @@ function buildBucket(type, d, spec, width, livery) {
   if (type !== 'sieve') {
     b.add(G.extrudeSide(bandShape(path, tShell), innerW, 0.004, 1, 2), col, dirtOpts);
   } else {
-    // solid top, ribbed back & floor
+    // riddle (skeleton) bucket: solid top and side plates, the back and floor made of flat bars
+    // on edge with round bars through them, so the soil falls out between the bars
     const iC = path.findIndex((p) => p[0] > P[2][0] - 1e-6 && p[1] > P[2][1] - 0.05 * R);
     const top = path.slice(0, Math.max(2, iC + 1));
     const ribs = path.slice(Math.max(0, iC));
     b.add(G.extrudeSide(bandShape(top, tShell), innerW, 0.004, 1, 2), col, dirtOpts);
+    // each bar stands proud of the shell line, deepest across the back and flush with the top
+    // plate and the cutting edge at its ends
+    const nP = ribs.length, web = 0.055 * k, tIn = tShell * 1.2;
+    const swell = (j) => web * Math.pow(Math.sin((Math.PI * j) / (nP - 1)), 0.5);
+    const ribSh = G.shape(dedupe([...offsetPath(ribs, (j) => -swell(j)), ...offsetPath(ribs, tIn).reverse()]));
+    const ribT = 0.024 * k;
     const nR = Math.max(3, Math.round(innerW / (0.09 * k + 0.02)));
     for (let i = 0; i < nR; i++) {
-      const x = -innerW / 2 + 0.015 * k + (i / (nR - 1)) * (innerW - 0.03 * k);
-      b.add(G.xf(G.extrudeSide(bandShape(ribs, tShell * 1.5), 0.022 * k, 0.004, 1, 2), x, 0, 0), col, dirtOpts);
+      const x = -innerW / 2 + ribT / 2 + 0.004 + (i / (nR - 1)) * (innerW - ribT - 0.008);
+      b.add(G.xf(G.extrudeSide(ribSh, ribT, 0.004, 1, 2), x, 0, 0), col, dirtOpts);
     }
-    for (let j = 1; j < ribs.length - 1; j += Math.max(1, Math.floor(ribs.length / 6))) {
-      const p = offsetPath(ribs, tShell * 0.75)[j];
-      b.add(G.xf(G.cylX(0.016 * k, innerW, 8), 0, p[1], -p[0]), 0x3a3a38);
+    // cross bars through the middle of the bars' depth, side plate to side plate
+    const mid = offsetPath(ribs, (j) => (tIn - swell(j)) / 2);
+    const nX = 4;
+    for (let m = 1; m <= nX; m++) {
+      const p = mid[Math.round((m / (nX + 1)) * (nP - 1))];
+      b.add(G.xf(G.cylX(0.017 * k, innerW + 0.004, 10), 0, p[1], -p[0]), col, dirtOpts);
     }
   }
   // top front reinforcement bar (spill lip)
@@ -485,7 +497,8 @@ function buildBucket(type, d, spec, width, livery) {
   // wear strips on the heel and lifting eye on the back
   const outer = offsetPath(path, -0.004);
   const iF = path.length - 12;
-  for (const x of [-W * 0.3, 0, W * 0.3]) {
+  // (a riddle bucket has nothing under the heel to bolt them to)
+  for (const x of type === 'sieve' ? [] : [-W * 0.3, 0, W * 0.3]) {
     for (let j = Math.max(1, iF - 16); j < iF; j += 6) {
       const p = outer[j], q = outer[j + 4];
       if (!q) continue;
@@ -495,7 +508,7 @@ function buildBucket(type, d, spec, width, livery) {
     }
   }
   const iD = path.findIndex((p) => p[1] > P[3][1] - 0.02 * R);
-  if (iD > 0) {
+  if (iD > 0 && type !== 'sieve') {
     const p = outer[iD];
     b.add(G.xf(G.torus(0.05 * k, 0.016 * k, 6, 12, Math.PI), 0, p[1] + 0.02 * k, -p[0], 0, Math.PI / 2, -Math.PI / 2), DSTEEL);
   }

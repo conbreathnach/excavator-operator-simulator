@@ -19,6 +19,7 @@ import { Rain } from '../gfx/rain.js';
 import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
+import { interiorBounce } from '../machine/materials.js';
 
 // how high the surroundings stand, seen from the site (the sine of the angle): what puddles mirror near the horizon
 const SURROUND = { city: 0.32, quarry: 0.28, forest: 0.26, countryside: 0.09, winter: 0.1, desert: 0.04, coast: 0.05 };
@@ -215,6 +216,7 @@ export class Game {
     }
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
     if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
     if (!this._lampHint && this.sky.night > 0.6 && !ex.lights && !this.paused) {

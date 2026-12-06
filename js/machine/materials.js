@@ -35,6 +35,21 @@ function envTexture() {
   return t;
 }
 
+// Daylight bounces all round a cab with glass on every side, far more than the sky light that
+// reaches the inside of a roofed box: lift the dark plastics by a share of their own colour.
+// The game scales it with the daylight (uBounce).
+export const interiorBounce = { value: 0.6 };
+function bounceLit(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uBounce = interiorBounce;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBounce;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uBounce;');
+  };
+  m.customProgramCacheKey = () => 'bounce';
+  return m;
+}
+
 export function getMaterials() {
   if (cache) return cache;
   const env = envTexture();
@@ -57,7 +72,7 @@ export function getMaterials() {
     lens: new THREE.MeshBasicMaterial({ color: 0xfff4dc }),
     lensOrange: new THREE.MeshBasicMaterial({ color: 0xff8a10 }),
     lensRed: new THREE.MeshBasicMaterial({ color: 0xc01010 }),
-    interior: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    interior: bounceLit(new THREE.MeshLambertMaterial({ vertexColors: true })),
     decal: (text, color = '#111', w = 512, h = 128, size = 84) => new THREE.MeshLambertMaterial({ map: textTexture(text, { color, w, h, size, italic: true }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   return cache;

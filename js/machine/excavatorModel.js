@@ -542,9 +542,22 @@ function buildCab(spec, livery, M, house) {
     for (const x of [x0 + pr, x1 - pr]) fr.add(G.tube([[x, yr - 0.07, zfTop], [x, yr - 0.07, zr - pr]], pr, 2, 6), frameCol);
     // floor frame
     fr.add(G.tube([[x0 + pr, yf + 0.04, zf + 0.02], [x1 - pr, yf + 0.04, zf + 0.02]], pr, 2, 6), frameCol);
-    // roof with rounded edges and front visor
-    fr.add(G.xf(G.roundBox(cw + 0.05, 0.08, cl - 0.05, 0.035, 3), C.x, yr - 0.01, (zfTop + zr) / 2 + 0.02), livery.paint);
+    // roof with rounded edges and front visor, framing a tinted roof window over the front half:
+    // the operator watches the bucket through it when it is up high, loading a lorry. Two guard
+    // bars run over it
+    const rw0 = x0 + 0.13, rw1 = x1 - 0.13, rz0 = zfTop + 0.1, rz1 = Math.min(zr - 0.35, zfTop + 0.1 + cl * 0.42);
+    const roofSh = G.roundedRectShape(cw + 0.05, cl - 0.05, 0.07, C.x, -((zfTop + zr) / 2 + 0.02));
+    roofSh.holes.push(G.roundedRectShape(rw1 - rw0, rz1 - rz0, 0.04, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
+    fr.add(G.extrudeUpShape(roofSh, 0.08, 0.03, yr - 0.05, 2, 6), livery.paint);
+    // rubber seal lining the opening
+    const seal = G.roundedRectShape(rw1 - rw0 + 0.004, rz1 - rz0 + 0.004, 0.042, (rw0 + rw1) / 2, -(rz0 + rz1) / 2);
+    seal.holes.push(G.roundedRectShape(rw1 - rw0 - 0.05, rz1 - rz0 - 0.05, 0.03, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
+    fr.add(G.extrudeUpShape(seal, 0.084, 0.008, yr - 0.052, 1, 6), 0x161616);
     fr.add(G.xf(G.roundBox(cw * 0.86, 0.03, 0.1, 0.012, 2), C.x, yr + 0.035, zfTop + 0.04), BLACK);
+    for (const f of [-1, 1]) {
+      const gx = (rw0 + rw1) / 2 + (f * (rw1 - rw0)) / 6;
+      fr.add(G.tube([[gx, yr + 0.02, rz0 - 0.08], [gx, yr + 0.055, rz0 - 0.03], [gx, yr + 0.055, rz1 + 0.03], [gx, yr + 0.02, rz1 + 0.08]], 0.013, 14, 6), frameCol);
+    }
     // rear wall lower panel & right lower panel
     fr.add(G.xf(G.roundBox(cw - 0.04, ch * 0.45, 0.04, 0.015), C.x, yf + ch * 0.235, zr - 0.02), livery.paint);
     fr.add(G.xf(G.roundBox(0.04, ch * 0.3, cl - 0.1, 0.015), x1 - 0.02, yf + ch * 0.16, (zf + zr) / 2), livery.paint);
@@ -560,14 +573,27 @@ function buildCab(spec, livery, M, house) {
     gq([[x0 + ins, yf + ch * 0.42, zf + cl * 0.55], [x0 + ins, yf + ch * 0.42, zr - 0.04], [x0 + ins, yr - 0.1, zr - 0.04], [x0 + ins, yr - 0.1, zf + cl * 0.55]]);
     gq([[x1 - ins, yf + ch * 0.34, zf + 0.05], [x1 - ins, yf + ch * 0.34, zr - 0.04], [x1 - ins, yr - 0.1, zr - 0.04], [x1 - ins, yr - 0.1, zfTop + 0.02]]);
     gq([[x0 + 0.03, yf + ch * 0.47, zr - 0.03], [x1 - 0.03, yf + ch * 0.47, zr - 0.03], [x1 - 0.03, yr - 0.1, zr - 0.03], [x0 + 0.03, yr - 0.1, zr - 0.03]]);
+    gq([[rw0 - 0.01, yr - 0.01, rz1 + 0.01], [rw1 + 0.01, yr - 0.01, rz1 + 0.01], [rw1 + 0.01, yr - 0.01, rz0 - 0.01], [rw0 - 0.01, yr - 0.01, rz0 - 0.01]]);
     // wiper (parked on left pillar)
     fr.add(G.xf(G.roundBox(0.012, ch * 0.42, 0.012, 0.004), x0 + 0.07, yWin + ch * 0.25, zf + 0.04 + (zfTop - zf) * 0.75, -0.06, 0, 0.05), BLACK);
     // mirror arm on left pillar
     fr.add(G.tube([[x0, yr - 0.25, zf + 0.12], [x0 - 0.18, yr - 0.15, zf + 0.06], [x0 - 0.25, yr - 0.12, zf + 0.02]], 0.01, 8, 5), DARK);
     fr.add(G.xf(G.roundBox(0.03, 0.2, 0.15, 0.015), x0 - 0.27, yr - 0.12, zf + 0.02, 0, -0.35, 0), BLACK);
-    // interior trim: headliner, rear trim
-    interior.add(G.xf(G.box(cw - 0.06, 0.02, cl - 0.15), C.x, yr - 0.07, (zfTop + zr) / 2), 0x6a6c6e);
-    interior.add(G.xf(G.box(cw - 0.06, ch * 0.44, 0.02), C.x, yf + ch * 0.23, zr - 0.05), 0x3c3e40);
+    // interior trim: headliner round the roof window, rear trim
+    const hl = G.roundedRectShape(cw - 0.06, cl - 0.15, 0.04, C.x, -(zfTop + zr) / 2);
+    hl.holes.push(G.roundedRectShape(rw1 - rw0 + 0.03, rz1 - rz0 + 0.03, 0.05, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
+    interior.add(G.extrudeUpShape(hl, 0.02, 0.006, yr - 0.08, 1, 4), 0xaaa79f);
+    interior.add(G.xf(G.box(cw - 0.06, ch * 0.44, 0.02), C.x, yf + ch * 0.23, zr - 0.05), 0x45484b);
+    // roller sun blind across the top of the windscreen, its pull tab hanging down
+    interior.add(G.xf(G.cylX(0.024, cw - 0.12, 10), C.x, yr - 0.115, zfTop + 0.05), 0x2b2c2d);
+    for (const sx of [-1, 1]) interior.add(G.xf(G.roundBox(0.03, 0.06, 0.05, 0.01), C.x + sx * (cw / 2 - 0.06), yr - 0.11, zfTop + 0.05), 0x2b2c2d);
+    interior.add(G.xf(G.roundBox(0.07, 0.035, 0.012, 0.006), C.x, yr - 0.155, zfTop + 0.06), 0x3a3b3c);
+    // dome light over the seat, speaker grilles in the rear corners of the headliner
+    interior.add(G.xf(G.roundBox(0.15, 0.022, 0.075, 0.01, 2), C.x, yr - 0.09, rz1 + 0.12), 0xd9d5c9);
+    for (const sx of [-1, 1]) interior.add(G.xf(G.cyl(0.05, 0.012, 14), C.x + sx * (cw / 2 - 0.13), yr - 0.088, zr - 0.2), 0x26272a);
+    // grab handle just behind the door pillar
+    const zd = zf + cl * 0.55 + 0.05;
+    interior.add(G.tube([[x0 + pr + 0.005, yf + ch * 0.42, zd], [x0 + pr + 0.045, yf + ch * 0.45, zd], [x0 + pr + 0.045, yf + ch * 0.72, zd], [x0 + pr + 0.005, yf + ch * 0.75, zd]], 0.013, 14, 6), 0x2c2c2c);
     // fire extinguisher and radio
     interior.add(G.xf(G.lathe([[0.04, 0], [0.045, 0.02], [0.045, 0.28], [0.03, 0.31], [0.012, 0.34]], 12), x1 - 0.09, yf + 0.3, zr - 0.1), 0xb01818);
     interior.add(G.xf(G.roundBox(0.24, 0.08, 0.1, 0.015), C.x + 0.1, yr - 0.15, zr - 0.09), 0x1c1c1c);
@@ -591,19 +617,53 @@ function buildCab(spec, livery, M, house) {
   // ----- interior: seat, consoles, joysticks, travel levers, monitor
   const seatX = C.x;
   const seatY = yf + 0.42;
-  interior.add(G.xf(G.roundBox(0.5, 0.11, 0.48, 0.05, 3), seatX, seatY, zSeat), 0x2c2e31);
-  interior.add(G.xf(G.roundBox(0.48, 0.62, 0.12, 0.05, 3), seatX, seatY + 0.36, zSeat + 0.25, -0.12, 0, 0), 0x2c2e31);
-  interior.add(G.xf(G.roundBox(0.28, 0.17, 0.1, 0.04, 3), seatX, seatY + 0.78, zSeat + 0.31, -0.12, 0, 0), 0x2c2e31);
+  // suspension seat: cushion and back with raised side bolsters and a cloth centre panel, the
+  // lap belt lying loose on either side
+  const SEAT = 0x33373c, CLOTH = 0x43484f;
+  interior.add(G.xf(G.roundBox(0.5, 0.1, 0.48, 0.045, 3), seatX, seatY, zSeat), SEAT);
+  interior.add(G.xf(G.roundBox(0.3, 0.03, 0.4, 0.014, 2), seatX, seatY + 0.045, zSeat - 0.01), CLOTH);
+  for (const sx of [-1, 1]) interior.add(G.xf(G.roundBox(0.09, 0.06, 0.44, 0.03, 3), seatX + sx * 0.2, seatY + 0.045, zSeat), SEAT);
+  interior.add(G.xf(G.roundBox(0.48, 0.62, 0.12, 0.05, 3), seatX, seatY + 0.36, zSeat + 0.25, -0.12, 0, 0), SEAT);
+  interior.add(G.xf(G.roundBox(0.3, 0.5, 0.03, 0.014, 2), seatX, seatY + 0.36, zSeat + 0.19, -0.12, 0, 0), CLOTH);
+  for (const sx of [-1, 1]) interior.add(G.xf(G.roundBox(0.08, 0.56, 0.1, 0.035, 3), seatX + sx * 0.2, seatY + 0.35, zSeat + 0.21, -0.12, sx * 0.25, 0), SEAT);
+  interior.add(G.xf(G.roundBox(0.28, 0.17, 0.1, 0.04, 3), seatX, seatY + 0.78, zSeat + 0.31, -0.12, 0, 0), SEAT);
+  for (const sx of [-1, 1]) {
+    interior.add(G.tube([[seatX + sx * 0.25, seatY + 0.02, zSeat + 0.17], [seatX + sx * 0.255, seatY - 0.06, zSeat + 0.08], [seatX + sx * 0.24, seatY - 0.13, zSeat + 0.02]], 0.012, 6, 4), 0xc55a12);
+    interior.add(G.xf(G.roundBox(0.012, 0.06, 0.03, 0.005), seatX + sx * 0.245, seatY - 0.16, zSeat + 0.01), sx < 0 ? 0x9a9a9a : 0x222222);
+  }
   interior.add(G.xf(G.roundBox(0.22, 0.32, 0.22, 0.03), seatX, seatY - 0.22, zSeat + 0.02), 0x1e1e1e);
   // floor mat
-  interior.add(G.xf(G.box(cw - 0.06, 0.01, cl - 0.08), C.x, yf + 0.005, (zf + zr) / 2), 0x202020);
+  interior.add(G.xf(G.box(cw - 0.06, 0.01, cl - 0.08), C.x, yf + 0.005, (zf + zr) / 2), 0x2a2a2a);
+  // auxiliary pedals either side of the travel pedals (boom offset / hammer)
+  for (const sx of [-1, 1]) {
+    const px = seatX + sx * Math.min(0.3, cw / 2 - 0.1), pz = zf + 0.3;
+    interior.add(G.xf(G.roundBox(0.1, 0.05, 0.07, 0.015), px, yf + 0.03, pz + 0.04), 0x2a2a2a);
+    interior.add(G.xf(G.roundBox(0.085, 0.02, 0.19, 0.008), px, yf + 0.085, pz - 0.03, 0.42, 0, 0), 0x3d3d3d, { noise: 0.1 });
+  }
   // consoles
   const consZ = zSeat - 0.02;
   const consoles = [];
   for (const sx of [-1, 1]) {
     const cx = seatX + sx * 0.34;
-    interior.add(G.xf(G.roundBox(0.18, 0.2, 0.62, 0.04, 2), cx, yf + 0.5, consZ + 0.02), 0x303234);
-    interior.add(G.xf(G.roundBox(0.16, 0.06, 0.32, 0.03, 2), cx, yf + 0.63, consZ + 0.14), 0x26282a); // armrest
+    interior.add(G.xf(G.roundBox(0.18, 0.2, 0.62, 0.04, 2), cx, yf + 0.5, consZ + 0.02), 0x3a3d40);
+    if (sx < 0) interior.add(G.xf(G.roundBox(0.16, 0.06, 0.32, 0.03, 2), cx, yf + 0.63, consZ + 0.14), 0x2a2c2f); // armrest
+    else {
+      // right console: a narrower armrest beside a sloping switch strip with the engine speed
+      // dial, the key and a row of switches
+      interior.add(G.xf(G.roundBox(0.11, 0.06, 0.32, 0.03, 2), cx - 0.03, yf + 0.63, consZ + 0.14), 0x2a2c2f);
+      interior.add(G.xf(G.roundBox(0.07, 0.03, 0.34, 0.01, 2), cx + 0.052, yf + 0.612, consZ + 0.12, 0, 0, -0.25), 0x1f2022);
+      const top = (z) => [cx + 0.05, yf + 0.632, z];
+      const [dx, dy, dz] = top(consZ + 0.0);
+      interior.add(G.xf(G.lathe([[0.001, 0], [0.026, 0], [0.026, 0.012], [0.022, 0.024], [0.001, 0.026]], 16), dx, dy - 0.006, dz, 0, 0, -0.25), 0x2e2f31);
+      interior.add(G.xf(G.roundBox(0.004, 0.004, 0.018, 0.0015), dx - 0.006, dy + 0.02, dz - 0.01, 0, 0, -0.25), 0xe0e0e0);
+      for (let i = 0; i < 6; i++) {
+        const [bx, by, bz] = top(consZ + 0.07 + i * 0.03);
+        interior.add(G.xf(G.roundBox(0.03, 0.01, 0.022, 0.004), bx, by, bz, 0, 0, -0.25), i === 1 ? 0xd07a10 : i === 4 ? 0x2e8a3a : 0x3c3e41);
+      }
+      const [kx, ky, kz] = top(consZ + 0.27);
+      interior.add(G.xf(G.cyl(0.013, 0.012, 10), kx, ky, kz, 0, 0, -0.25), 0x8a8a8a);
+      interior.add(G.xf(G.roundBox(0.006, 0.03, 0.022, 0.003), kx - 0.004, ky + 0.02, kz, 0, 0, -0.25), 0x1a1a1a);
+    }
     consoles.push(V(cx, yf + 0.62, consZ - 0.2));
   }
   // safety lock lever
