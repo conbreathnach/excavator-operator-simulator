@@ -26,6 +26,8 @@ const FLEX_GAIN = { boom: 0.9, stick: 0.5, swing: 0.35 };
 // solver stays stable), which would let the arm's reactions rock the machine several times too
 // far; this brings a hard stop of a loaded boom back to the degree or two a real machine gives.
 const REACT_GAIN = 0.5;
+// how hard the end-of-stroke cushions slow each joint (rad/s², for the 22 t machine; smaller is quicker)
+const CUSHION_DECEL = { boom: 1.3, stick: 2.0, bucket: 4.0 };
 
 export class Excavator {
   constructor(env, opts) {
@@ -363,6 +365,12 @@ export class Excavator {
       const [lo, hi] = this.limits[j];
       if ((qd[j] > 0 && hi - q[j] < 0.1) || (qd[j] < 0 && q[j] - lo < 0.1)) a *= 3;
       qd[j] += clamp(d, -a * dt, a * dt);
+      // end-of-stroke cushion: the last few degrees throttle the oil out, so the joint eases into
+      // its stop instead of slamming (a pallet on the forks stays on the forks)
+      const room = qd[j] > 0 ? hi - q[j] : q[j] - lo;
+      const rm = Math.max(0, room);
+      const vEnd = Math.min(Math.sqrt(2 * (CUSHION_DECEL[j] / spec.s) * rm), 8 * rm) + 0.015;
+      if (Math.abs(qd[j]) > vEnd) qd[j] = Math.sign(qd[j]) * vEnd;
     }
     // relief: huge external torques slowly back-drive a stalled joint
     for (const j of ['boom', 'stick', 'bucket']) {
