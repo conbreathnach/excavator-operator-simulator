@@ -63,6 +63,11 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - near the limit the cab monitor beeps and the HUD shows **⚠ OVERLOAD** while the load hangs free. Set it down, bring it in closer, or turn over the tracks;
   - lift too much and it tips. If it goes right over, a recovery crane sets it back on its tracks on level ground nearby (pause menu → **Recover machine**, which also gets you out of a hole you can't climb out of);
   - use the arm as a lever, pushing the bucket down to raise the front of the tracks. Push too hard and too far and it will stand on its counterweight.
+- A working dozer blade on the mini, compact and midi:
+  - standing still, press it down and it lifts the front of the machine, like a foot;
+  - set it level with the tracks and drive, and it shaves off bumps and pushes loose spoil ahead of it;
+  - lower it while driving and it cuts down to where you set it, until the tracks spin. Lift it a touch to get going again;
+  - when the tracks drop into a dip, the blade drops with them and cuts, just as it does on a real machine.
 - Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
 - Trees can be pushed over:
   - push on the trunk with the bucket or the arm; it creaks, leans, and the roots give way bit by bit;

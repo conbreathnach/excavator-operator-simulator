@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ExcavatorRig } from './rig.js';
 import { machineById, LIVERIES, defaultLoadout } from './specs.js';
 import { clamp, damp } from '../core/util.js';
-import { ToolWork } from './toolwork.js';
+import { ToolWork, TRACK_SINK } from './toolwork.js';
 import { Lamps } from './lamps.js';
 
 const GRAV = 9.81;
@@ -155,10 +155,11 @@ export class Excavator {
     for (const f of [0.25, 0.5, 0.75, 0.95]) add(m.stick.group, V(0, -hT * 0.45, -arm.Ls * f), 0.12 * s, ['swing', 'boom', 'stick'], 'arm');
     for (const f of [0.3, 0.7]) add(m.stick.group, V(0, hR * 0.4, -arm.Ls * f), 0.12 * s, ['swing', 'boom', 'stick'], 'arm');
     add(m.stick.group, V(0, arm.E.y, -arm.E.x + 0.1 * s), 0.15 * s, ['swing', 'boom', 'stick'], 'arm');
-    // dozer blade edge
+    // dozer blade edge (right under the cutting edge, see ToolWork: the blade bears on the
+    // ground pressed straight down, and works its way into it driven forward)
     if (m.blade) {
       const B = m.blade;
-      for (const f of [-0.48, 0, 0.48]) add(B.pivot, V(f * B.width, -B.yPivot + 0.04 * s, -B.reach), 0.04 * s, ['blade'], 'blade');
+      for (const f of [-0.48, 0, 0.48]) add(B.pivot, V(f * B.width, -B.yPivot + TRACK_SINK + 0.04 * s, -(B.reach + 0.05 * s)), 0.04 * s, ['blade'], 'blade');
     }
     // attachments
     const tchain = this.rig.loadout.tilt ? ['swing', 'boom', 'stick', 'bucket', 'tilt'] : CHAIN;
@@ -651,7 +652,7 @@ export class Excavator {
     let n = 0;
     const rec = (pr, wall, mu) => {
       let c = pool[n];
-      if (!c) c = pool[n] = { pr: null, nW: V(), rW: V(), vrW: V(), d: 0, mn: 0, jn: 0, jt: V(), mu: 0.6, wall: false };
+      if (!c) c = pool[n] = { pr: null, nW: V(), rW: V(), vrW: V(), d: 0, mn: 0, jn: 0, jt: V(), mu: 0.6, wall: false, sink: 0 };
       c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0); c.item = null; c.tree = null;
       list[n++] = c;
       return c;
@@ -698,6 +699,20 @@ export class Excavator {
       const c = list[k];
       c.rW.copy(c.pr.pb).applyQuaternion(R).add(p).sub(com);
       c.vrW.copy(c.pr.vRel).applyQuaternion(R);
+      // a blade cutting its way forward (ToolWork): lowering it cuts deeper instead of lifting
+      // the machine, and the floor it cuts gives slowly under its weight (the edge cuts at the
+      // end of the frame, wherever the blade has got to)
+      c.sink = 0;
+      if (c.pr.kind === 'blade' && !c.wall && this.work.bladeSweep) {
+        // driven forward it stands on the floor it cuts: the bank ahead pushes back through the
+        // cutting edge (ToolWork), not through the slope of the ground being cut away
+        c.nW.set(0, 1, 0);
+        c.mn = 1 / this._kEff(c.rW, c.nW, M);
+        if (this.work.bladeSink > 0) {
+          c.sink = this.work.bladeSink;
+          c.vrW.set(0, 0, 0);
+        }
+      }
       c.mn = 1 / this._kEff(c.rW, c.nW, M);
       if (c.wall) {
         // knocks for the camera and the sound
@@ -713,7 +728,7 @@ export class Excavator {
         const vp = _pv.crossVectors(w, r).add(vc).add(c.vrW);
         const vn = vp.dot(nn);
         // push out of the surface at a limited rate (no pop-up)
-        const bias = Math.min(Math.max(0, c.d - 0.004) * 8, 0.2);
+        const bias = c.sink ? -c.sink : Math.min(Math.max(0, c.d - 0.004) * 8, 0.2);
         let jNew = Math.max(0, c.jn + c.mn * (bias - vn));
         if (c.wall) {
           if (c.tree) {

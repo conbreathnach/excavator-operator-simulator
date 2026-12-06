@@ -16,6 +16,7 @@ import { soilClumpTexture } from '../gfx/textures.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
 const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardness 1
+export const TRACK_SINK = 0.015; // m: how far the tracks settle into firm ground (Excavator kn1)
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
 const _e = V(), _f = V(), _g = V();
 const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
@@ -244,6 +245,8 @@ export class ToolWork {
     this.edit = { i0: 1e9, j0: 1e9, i1: -1, j1: -1 };
     this.out = { soil: 0, sub: 0, loose: 0, rubble: 0, gravel: 0, bank: 0, hitRock: false, hitCrust: false };
     this.bladeCutter = null;
+    this.bladeSink = 0;
+    this.bladeSweep = false;
     this.onToolChanged();
   }
 
@@ -303,7 +306,13 @@ export class ToolWork {
       const n = Math.max(3, Math.ceil(B.width / 0.18)) + 1;
       for (let i = 0; i < n; i++) {
         const x = -B.width / 2 + 0.03 + (i / (n - 1)) * (B.width - 0.06);
-        edge.push(V(x, -B.yPivot + 0.015 * s, -(B.reach + 0.05 * s)));
+        // right over the blade's contact probes (Excavator), as high above their bottom as the
+        // contact solver lets them settle in (4 mm): driven forward below grade the blade slides
+        // on the floor it has just cut instead of riding up out of the cut, and resting on the
+        // ground it doesn't shave it. Both sit as far above the blade's bottom as the tracks sink
+        // in, so that a blade set level with the tracks skims the ground instead of digging the
+        // machine slowly down into it
+        edge.push(V(x, -B.yPivot + TRACK_SINK + 0.004, -(B.reach + 0.05 * s)));
         for (const f of [0.25, 0.55, 0.85]) face.push(V(x, -B.yPivot + B.height * f, -(B.reach - 0.04 * s - Math.sin(f * 2) * B.height * 0.12)));
       }
       this.bladeCutter = new Cutter(B.pivot, edge, V(0, -0.15, -1), { mode: 'push', chain: ['blade'], width: B.width, hardMul: 1.2 });
@@ -322,6 +331,8 @@ export class ToolWork {
   // the machine was set down somewhere else (spawn, recovery, loading a save): the edges and
   // shell samples start afresh instead of 'cutting' all the way from where they were
   resetMotion() {
+    this.bladeSink = 0;
+    this.bladeSweep = false;
     for (const c of this.cutters) { c.valid = false; c.force.set(0, 0, 0); c.fdir.set(0, 0, 0); c.engaged = 0; c.cutting = false; }
     for (const d of this.displacers) { d.valid = false; d.force.set(0, 0, 0); d.n = 0; }
     this.cutForce = 0;
@@ -386,7 +397,18 @@ export class ToolWork {
       if (t.sample(t.crust, x, z) > 0.005) return h - lo;
       return Math.min(h, t.sample(t.rock, x, z));
     }
-    if (pr.kind === 'tool' || pr.kind === 'thumb' || pr.kind === 'blade') {
+    if (pr.kind === 'blade') {
+      // the lowest of the grid corners around it: right at the edge the interpolated surface
+      // still leans on the uncut ground just ahead
+      const N = t.N, W = N + 1, i = Math.floor(t.gx(x)), j = Math.floor(t.gz(z));
+      let firm = h - t.sample(t.loose, x, z);
+      if (i >= 0 && j >= 0 && i < N && j < N) {
+        const k = j * W + i, H = t.h, L = t.loose;
+        firm = Math.min(firm, H[k] - L[k], H[k + 1] - L[k + 1], H[k + W] - L[k + W], H[k + W + 1] - L[k + W + 1]);
+      }
+      return firm;
+    }
+    if (pr.kind === 'tool' || pr.kind === 'thumb') {
       if (pr.drill && this.augerSpin !== 0) return h - t.sample(t.loose, x, z) - 0.02;
       return h - t.sample(t.loose, x, z);
     }
@@ -725,6 +747,7 @@ export class ToolWork {
     const bc = _e.set(0, 0, 0);
     for (let i = 0; i < n; i++) bc.add(c.E1[i]);
     bc.multiplyScalar(1 / n).sub(ex.p).applyQuaternion(_qi);
+    const edgeY = bc.y; // height above the bottom of the tracks
     if (!c.valid) {
       for (let i = 0; i < n; i++) c.E0[i].copy(c.E1[i]);
       c.B0.copy(bc);
@@ -766,7 +789,30 @@ export class ToolWork {
     c.engaged = eng;
     // ---- sweep: cut every column the edge passed under
     let removed = 0;
-    if (leading || c.mode === 'push') {
+    let sweep = leading || c.mode === 'push';
+    if (c === this.bladeCutter) {
+      // a dozer blade only cuts what it is driven into: pressed straight down it bears on the
+      // ground and lifts the front of the machine; driven forward it shaves whatever stands
+      // above its edge and pushes it along
+      const hl = Math.hypot(c.dirW.x, c.dirW.z) || 1;
+      const fwd = (mot.x * c.dirW.x + mot.z * c.dirW.z) / hl;
+      sweep = fwd > 0.02 * dt && fwd > 0.35 * ml;
+      // Driven forward, set below the tracks: the edge cuts its way down as fast as the blade
+      // is lowered (the soil gives to the cutting edge instead of lifting the machine on it),
+      // and the floor under it yields only slowly to the machine's weight (a few cm/s, slower in
+      // hard ground), so the machine settles back onto its tracks instead of riding on the blade
+      // or dropping onto its nose. Standing still, or resting on the ground, the blade bears like
+      // a foot: pressed down it lifts the front.
+      let sink = 0;
+      if (sweep && TRACK_SINK - edgeY > 0.01) {
+        const E = c.E1[(n / 2) | 0];
+        const k = clamp(Math.round(t.gz(E.z)), 0, t.N) * (t.N + 1) + clamp(Math.round(t.gx(E.x)), 0, t.N);
+        sink = 0.03 / Math.max(0.5, t.hardnessAt(k, t.h[k] - t.loose[k] - 0.02));
+      }
+      this.bladeSink = sink;
+      this.bladeSweep = sweep;
+    }
+    if (sweep) {
       const out = this._resetOut();
       const cell = t.cell;
       for (let s = 0; s < n - 1; s++) {
@@ -804,6 +850,9 @@ export class ToolWork {
     // ---- resistance (world force for the next frame)
     // direction: mostly the arm-driven motion (stable), a little of the travel, low-passed
     const want = _g.copy(armMot).addScaledVector(mot, 0.35);
+    // a dozer blade is held against the soil by the travel: the bank pushes back against that
+    // (lowering the blade into it doesn't lever the machine up on the cut)
+    if (c === this.bladeCutter) want.set(mot.x, 0, mot.z);
     if (want.lengthSq() > 1e-10) {
       want.normalize();
       if (c.fdir.lengthSq() < 0.5) c.fdir.copy(want);
