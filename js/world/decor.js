@@ -309,6 +309,8 @@ function decorMaterial(mat, U, { fade, wind = false, noFlip = false, cap = null,
     sh.uniforms.uHideBox = U.hideBox;
     sh.uniforms.uHideExt = U.hideExt;
     sh.uniforms.uHideSph = U.hideSph;
+    sh.uniforms.uHead = U.head;
+    sh.uniforms.uHeadDir = U.headDir;
     if (cap) { sh.uniforms.uCap = capU; sh.uniforms.uCapCol = capCol; }
     let vs = sh.vertexShader, fs = sh.fragmentShader;
     vs = vs.replace('#include <common>', `#include <common>
@@ -316,6 +318,9 @@ function decorMaterial(mat, U, { fade, wind = false, noFlip = false, cap = null,
       uniform vec3 uFade;
       uniform vec4 uHideBox, uHideSph;
       uniform vec2 uHideExt;
+      uniform vec4 uHead;
+      uniform vec2 uHeadDir;
+      varying float vBeam;
       ${cap ? 'uniform vec4 uCap; varying float vCap;' : ''}`);
     vs = vs.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
@@ -328,6 +333,15 @@ function decorMaterial(mat, U, { fade, wind = false, noFlip = false, cap = null,
         dK *= step(uHideSph.w, distance(dIp, uHideSph.xyz));
         transformed *= dK;
         ${cap ? 'vCap = smoothstep(uCap.x, uCap.y, normalize(mat3(instanceMatrix) * objectNormal).y) * uCap.z;' : ''}
+        // lit by a tipper's headlights like the ground it stands on
+        vBeam = 0.0;
+        if (uHead.w > 0.001) {
+          vec2 hd = dIp.xz - uHead.xz;
+          float along = dot(hd, uHeadDir), across = dot(hd, vec2(-uHeadDir.y, uHeadDir.x));
+          if (along > 0.0 && along < 26.0) vBeam = smoothstep(0.0, 3.0, along) * pow(1.0 - along / 26.0, 1.7) * smoothstep(1.0, 0.35, abs(across) / (1.1 + along * 0.3)) * uHead.w;
+        }
+      #else
+        vBeam = 0.0;
       #endif`);
     if (wind) {
       vs = vs.replace('#include <project_vertex>', THREE.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;', `
@@ -339,6 +353,8 @@ function decorMaterial(mat, U, { fade, wind = false, noFlip = false, cap = null,
         #endif
         mvPosition = modelViewMatrix * mvPosition;`));
     }
+    fs = fs.replace('#include <common>', '#include <common>\nvarying float vBeam;')
+      .replace('#include <opaque_fragment>', 'outgoingLight += diffuseColor.rgb * vec3(1.0, 0.94, 0.82) * vBeam * 1.9;\n#include <opaque_fragment>');
     if (cap) {
       fs = fs.replace('#include <common>', '#include <common>\nvarying float vCap;\nuniform vec3 uCapCol;')
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, uCapCol, vCap);');
@@ -357,7 +373,7 @@ function decorMaterial(mat, U, { fade, wind = false, noFlip = false, cap = null,
     sh.vertexShader = vs;
     sh.fragmentShader = fs;
   };
-  mat.customProgramCacheKey = () => `decor${+wind}${+noFlip}${+!!cap}${alphaBoost}`;
+  mat.customProgramCacheKey = () => `decor2${+wind}${+noFlip}${+!!cap}${alphaBoost}`;
   return mat;
 }
 
@@ -373,7 +389,8 @@ function pickW(list, r) {
 }
 
 export class Decor {
-  constructor(scene, terrain, mapDef, seed, { quality = 'medium', colliders = [] } = {}) {
+  constructor(scene, terrain, mapDef, seed, opts = {}) {
+    const { quality = 'medium', colliders = [] } = opts;
     this.t = terrain;
     this.scene = scene;
     this.map = mapDef;
@@ -397,6 +414,8 @@ export class Decor {
       time: { value: 0 }, wind: { value: 1 },
       hideBox: { value: new THREE.Vector4(0, 0, 1, 0) }, hideExt: { value: new THREE.Vector2(0, 0) },
       hideSph: { value: new THREE.Vector4(0, -1e4, 0, 0) },
+      // a tipper's headlight beam (shared with the terrain shader, which the lorry sets)
+      head: opts.head || { value: new THREE.Vector4(0, 0, 0, 0) }, headDir: opts.headDir || { value: new THREE.Vector2(0, -1) },
     };
     this.P = { k: 0, ground: 0, h: 0, nx: 0, ny: 1, nz: 0 };
     this._b = [];

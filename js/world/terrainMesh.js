@@ -43,6 +43,16 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uTexScale: { value: opts.texScale ?? 0.45 },
     uStrata: { value: new THREE.Vector4(0.35, -1000, 0, 0) },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
+    // wet weather: x rain falling (0..1), y time; the sky and sun the wet ground and puddles reflect
+    uWet: { value: new THREE.Vector2(0, 0) },
+    uSkyHor: { value: new THREE.Color(0.6, 0.65, 0.7) },
+    uSkyZen: { value: new THREE.Color(0.3, 0.4, 0.6) },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunGlint: { value: new THREE.Color(0, 0, 0) },
+    uSurround: { value: new THREE.Vector4(0.1, 0.1, 0.1, 0.1) }, // what puddles mirror near the horizon: colour, height
+    // a tipper's headlights: the bumper's ground point and brightness (w), and the way it faces
+    uHead: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uHeadDir: { value: new THREE.Vector2(0, -1) },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, mat.userData.uniforms);
@@ -74,6 +84,14 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform float uTexScale;
         uniform vec4 uStrata;
         uniform vec3 uTint;
+        uniform vec2 uWet;
+        uniform vec3 uSkyHor;
+        uniform vec3 uSkyZen;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunGlint;
+        uniform vec4 uSurround;
+        uniform vec4 uHead;
+        uniform vec2 uHeadDir;
         varying vec3 vWPos;
         varying vec3 vWN;
         varying vec4 vTerr;
@@ -141,15 +159,63 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         vec3 gcol = acc / max(wsum, 1e-4);
         // break up tiling with large-scale tone variation
         gcol *= mix(0.84, 1.14, mac.r) * mix(vec3(1.04, 0.98, 0.94), vec3(0.95, 1.0, 1.05), mac.g);
-        // wet ground below the water table and in rain
+        // wet ground below the water table and in rain (uStrata.z); puddles on flat, worked ground (uStrata.w)
         float wet = max(smoothstep(uStrata.y + 0.15, uStrata.y - 0.05, vWPos.y), uStrata.z * (1.0 - steep * 0.5));
-        gcol *= 1.0 - wet * 0.38;
+        float puddle = 0.0;
+        float bare = 1.0 - surfW; // worked or dug ground: grass and leaf litter soak it up instead
+        if (uStrata.w > 0.002 && bare > 0.05) {
+          // water gathers in hollows first (ruts, scrapes, the floor of a dig), then in dips on churned mud
+          vec4 mac3 = texture2D(uMacro, vWPos.xz * 0.19 + vec2(0.71, 0.29));
+          float hollow = smoothstep(0.03, 0.12, 1.0 - ao);
+          float n = smoothstep(0.32, 0.68, mac3.r * 0.6 + mac2.g * 0.4);
+          float field = (hollow * 0.7 + mudW * 0.4) * (0.2 + 1.5 * n) - wRock * 0.6;
+          float th = mix(1.0, 0.5, uStrata.w);
+          puddle = smoothstep(th, th + 0.035, field) * smoothstep(0.972, 0.993, tn.y) * smoothstep(0.35, 0.8, bare);
+        }
+        gcol *= 1.0 - wet * mix(0.4, 0.2, surfW);
+        gcol = mix(gcol, gcol * 0.4 + vec3(0.012, 0.011, 0.008), puddle);
         gcol *= uTint;
         diffuseColor.rgb *= gcol * mix(0.45, 1.0, ao);
         `
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+        if (uHead.w > 0.001) {
+          // dipped headlights: a beam widening ahead of the bumper, brightest a few metres out
+          vec2 hd = vWPos.xz - uHead.xz;
+          float along = dot(hd, uHeadDir), across = dot(hd, vec2(-uHeadDir.y, uHeadDir.x));
+          if (along > 0.0 && along < 26.0 && abs(vWPos.y - uHead.y) < 6.0) {
+            float hw = 1.1 + along * 0.3;
+            float beam = smoothstep(0.0, 3.0, along) * pow(1.0 - along / 26.0, 1.7) * smoothstep(1.0, 0.35, abs(across) / hw);
+            beam *= 0.5 + 0.5 * max(dot(tn, normalize(vec3(-uHeadDir.x, 0.6, -uHeadDir.y))), 0.0);
+            outgoingLight += diffuseColor.rgb * vec3(1.0, 0.94, 0.82) * beam * uHead.w * 2.4;
+          }
+        }
+        // wet soil has a dull sheen at grazing angles; puddles mirror the sky and glint in the sun
+        float wetRefl = wet * mix(0.24, 0.07, surfW) + puddle * 0.8;
+        if (wetRefl > 0.003) {
+          vec3 V = normalize(cameraPosition - vWPos);
+          vec3 N = normalize(mix(tn, vec3(0.0, 1.0, 0.0), puddle));
+          if (uWet.x > 0.01 && puddle > 0.01) {
+            // raindrops ruffle the puddles
+            vec2 rip = texture2D(uMacro, vWPos.xz * 1.9 + vec2(uWet.y * 0.37, -uWet.y * 0.29)).rg
+              - texture2D(uMacro, vWPos.xz * 2.7 + vec2(-uWet.y * 0.31, uWet.y * 0.41)).gr;
+            N = normalize(N + vec3(rip.x, 0.0, rip.y) * 0.09 * uWet.x * puddle);
+          }
+          float ndv = max(dot(N, V), 0.0);
+          float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+          vec3 R = reflect(-V, N);
+          // low in the reflection: the trees, walls and buildings round the site; higher up, the sky
+          vec3 skyR = mix(uSurround.rgb, mix(uSkyHor, uSkyZen, smoothstep(0.0, 0.7, R.y)), smoothstep(uSurround.w * 0.6, uSurround.w * 1.25 + 0.02, R.y));
+          outgoingLight = mix(outgoingLight, skyR, clamp(fres * wetRefl * mix(0.45, 1.0, puddle), 0.0, 0.75));
+          float gl = pow(max(dot(R, uSunDir), 0.0), mix(28.0, 700.0, puddle));
+          outgoingLight += uSunGlint * gl * wetRefl * mix(0.12, 2.5, puddle);
+        }
+        #include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'terrainSplat1';
+  mat.customProgramCacheKey = () => 'terrainSplat2';
   return mat;
 }
 

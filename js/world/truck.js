@@ -10,6 +10,7 @@ import { getMaterials } from '../machine/materials.js';
 import { soilClumpTexture } from '../gfx/textures.js';
 import { clamp, lerp, wrapAngle } from '../core/util.js';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
+import { glow } from '../machine/lamps.js';
 
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m3, same as the bucket: soil, clay, rubble, gravel
 const TAU = Math.PI * 2;
@@ -211,6 +212,7 @@ export function buildTruckModel(T, rng = Math.random) {
   const gb = []; // glass
   const lens = { head: [], tail: [], amber: [] };
   const lensAdd = (kind, g) => lens[kind].push(G.paint(g, 0xffffff, { noise: 0 }));
+  const lamps = { head: [], beacon: [] }; // where the lens glows sit, in the cab's own frame
   const dark = 0x1d1e20, trim = 0x2c2e31;
   // ---- cab shell
   const cabG = new THREE.Group();
@@ -282,6 +284,7 @@ export function buildTruckModel(T, rng = Math.random) {
     for (const sx of [-1, 1]) {
       cb.add(G.xf(rbox(0.34, 0.2, 0.05, 0.04), sx * (w / 2 - 0.25), gy + 0.03, -(u1 - 0.005)), 0x111213, { noise: 0 });
       lensAdd('head', G.xf(rbox(0.24, 0.13, 0.04, 0.035), sx * (w / 2 - 0.28), gy + 0.03, -(u1 + 0.014)));
+      lamps.head.push(new THREE.Vector3(sx * (w / 2 - 0.28), gy + 0.03, -(u1 + 0.06)));
       lensAdd('amber', G.xf(rbox(0.07, 0.12, 0.04, 0.02), sx * (w / 2 - 0.12), gy + 0.03, -(u1 + 0.012)));
     }
   } else {
@@ -293,6 +296,7 @@ export function buildTruckModel(T, rng = Math.random) {
     for (const sx of [-1, 1]) {
       cb.add(G.xf(rbox(0.46, 0.2, 0.05, 0.03), sx * (w / 2 - 0.3), C.y0 + 0.14, -(u1 - 0.004)), 0x111213, { noise: 0 });
       lensAdd('head', G.xf(rbox(0.3, 0.13, 0.04, 0.03), sx * (w / 2 - 0.34), C.y0 + 0.14, -(u1 + 0.016)));
+      lamps.head.push(new THREE.Vector3(sx * (w / 2 - 0.34), C.y0 + 0.14, -(u1 + 0.06)));
       lensAdd('amber', G.xf(rbox(0.09, 0.13, 0.04, 0.02), sx * (w / 2 - 0.12), C.y0 + 0.14, -(u1 + 0.014)));
       // side repeater
       lensAdd('amber', G.xf(rbox(0.02, 0.04, 0.09, 0.008), sx * (w / 2 + 0.004), C.y0 + 0.22, -(u1 - 0.3)));
@@ -308,6 +312,7 @@ export function buildTruckModel(T, rng = Math.random) {
     cb.add(G.xf(rbox(Math.min(1.0, w * 0.45), 0.05, 0.18, 0.02), 0, ry + 0.025, rz), dark, { noise: 0 });
     for (const sx of [-1, 1]) {
       lensAdd('amber', G.xf(G.lathe([[0.075, 0], [0.074, 0.05], [0.06, 0.1], [0.03, 0.125], [0.001, 0.13]], 12), sx * Math.min(0.4, w * 0.18), ry + 0.05, rz));
+      lamps.beacon.push(new THREE.Vector3(sx * Math.min(0.4, w * 0.18), ry + 0.12, rz));
     }
   }
   // bumper, fog lights, number plate
@@ -496,7 +501,17 @@ export function buildTruckModel(T, rng = Math.random) {
   for (const im of [tyres, rims]) { im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; root.add(im); }
   root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   heap.mesh.castShadow = false;
-  return { root, cab: cabG, tip, gate, heap, wheels, tyres, rims, colors: { cab: cabCol, body: bodyCol } };
+  // lens glows for the dark (shown by the lorry manager)
+  const glows = { head: [], beacon: [] };
+  for (const k of ['head', 'beacon']) {
+    for (const p of lamps[k]) {
+      const sp = glow(k === 'head' ? 0xfff2d8 : 0xff9a20, k === 'head' ? 0.95 : 0.75);
+      sp.position.copy(p);
+      cabIn.add(sp);
+      glows[k].push(sp);
+    }
+  }
+  return { root, cab: cabG, tip, gate, heap, wheels, tyres, rims, glows, colors: { cab: cabCol, body: bodyCol } };
 }
 
 // ---------------------------------------------------------------------------------------- heap
@@ -972,7 +987,8 @@ export class TruckSystem {
     const tr = this.truck;
     if (!tr) return;
     this.scene.remove(tr.model.root);
-    tr.model.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    tr.model.root.traverse((o) => { if (o.isSprite) o.material.dispose(); else if (o.geometry) o.geometry.dispose(); });
+    this._lightPool(0);
     const st = this.game.statics;
     if (st && st.removeDynamic) for (const b of tr.boxes) st.removeDynamic(b);
     if (tr.kin) this.game.physics.removeKinematic(tr.kin);
@@ -1477,15 +1493,29 @@ export class TruckSystem {
     const tr = this.truck;
     if (!tr) return;
     tr.heap.updateMesh();
-    // lights at dusk, beacons flashing on site
+    // lights at dusk and in heavy rain, beacons flashing on site
     const M = truckMaterials(), night = this.game.sky.night || 0;
-    const on = night > 0.3;
+    const on = night > 0.3 || (this.game.rainAmount || 0) > 0.5;
     M.head.emissive.setRGB(on ? 0.9 : 0, on ? 0.88 : 0, on ? 0.8 : 0);
     const brake = tr.acc < -0.3 || Math.abs(tr.v) < 0.02;
     M.tail.emissive.setRGB(brake ? 0.8 : on ? 0.35 : 0, 0, 0);
     const flash = (this.time * 1.6) % 1 < 0.5;
     M.amber.emissive.setRGB(flash ? 0.85 : 0.05, flash ? 0.42 : 0.02, 0);
+    const gh = on ? Math.min(1, 0.12 + night * 1.1) : 0, gb = flash ? Math.min(1, 0.08 + night * 1.2) : 0;
+    for (const sp of tr.model.glows.head) { sp.visible = gh > 0.05; sp.material.opacity = gh; }
+    for (const sp of tr.model.glows.beacon) { sp.visible = gb > 0.05; sp.material.opacity = gb; }
+    this._lightPool(on ? Math.min(1, night * 1.25) : 0);
     void dt;
+  }
+
+  // the road the headlights light up: a beam the terrain shader adds to the ground ahead of the bumper
+  _lightPool(k) {
+    const U = this.game.terrainMat && this.game.terrainMat.userData.uniforms, tr = this.truck;
+    if (!U || !U.uHead) return;
+    if (k < 0.03 || !tr) { U.uHead.value.w = 0; return; }
+    const s = Math.sin(tr.th), c = Math.cos(tr.th), bz = tr.T.bumperZ;
+    U.uHead.value.set(tr.x + bz * s, tr.y, tr.z + bz * c, k);
+    U.uHeadDir.value.set(-s, -c);
   }
 
   // what calling it would do now (for the pause menu)

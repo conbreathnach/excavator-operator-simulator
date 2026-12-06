@@ -152,6 +152,7 @@ export class Dust {
   constructor(scene, max = 160) {
     this.max = max;
     this.list = [];
+    this.damp = 1; // less dust off wet ground
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const x = c.getContext('2d');
@@ -189,6 +190,8 @@ export class Dust {
   setColor(r, g, b) { this.mat.uniforms.color.value.setRGB(r, g, b); }
 
   puff(x, y, z, size = 1, alpha = 0.5, vy = 0.4) {
+    alpha *= this.damp;
+    if (alpha < 0.02) return;
     if (this.list.length >= this.max) this.list.shift();
     this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: vy * (0.6 + Math.random() * 0.8), vz: (Math.random() - 0.5) * 0.5, s: size * (0.6 + Math.random() * 0.5), a: alpha, age: 0, life: 1.6 + Math.random() * 1.4 });
   }

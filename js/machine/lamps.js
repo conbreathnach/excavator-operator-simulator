@@ -26,7 +26,7 @@ function glowTexture() {
   return glowTex;
 }
 
-function glow(color, size) {
+export function glow(color, size) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
   sp.scale.setScalar(size);
   sp.visible = false;

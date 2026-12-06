@@ -20,6 +20,8 @@ import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
 
+// how high the surroundings stand, seen from the site (the sine of the angle): what puddles mirror near the horizon
+const SURROUND = { city: 0.32, quarry: 0.28, forest: 0.26, countryside: 0.09, winter: 0.1, desert: 0.04, coast: 0.05 };
 const STEP = 1 / 60;
 
 function soilColors(pal) {
@@ -89,14 +91,23 @@ export class Game {
     this.rain = new Rain(scene, { count: q === 'low' ? 1500 : q === 'high' ? 3600 : 2600, snow: !!this.mapDef.snow });
     this.rainAmount = 0;
     this.setRain(o.rain || 0);
+    // how soaked the ground is, and how far the puddles have spread (a site that starts in rain is already wet)
+    const wt = Array.isArray(o.wet) ? o.wet : this.mapDef.snow ? [0, 0] : [(o.rain || 0) * 0.85, (o.rain || 0) * 0.55];
+    this.wetness = +wt[0] || 0;
+    this.puddles = +wt[1] || 0;
+    const TU = this.terrainMat.userData.uniforms;
+    TU.uSkyHor.value = this.sky.uniforms.uHorizon.value;
+    TU.uSkyZen.value = this.sky.uniforms.uZenith.value;
+    TU.uSunDir.value = this.sky.sunDir;
     this.water = new Water(scene, terrain, this.mapDef, this.sky);
-    this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders });
+    this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders, head: this.terrainMat.userData.uniforms.uHead, headDir: this.terrainMat.userData.uniforms.uHeadDir });
     // effects
     this.particles = new SoilParticles(scene, terrain, 700);
     this.dust = new Dust(scene, 160);
     this.particles.dust = this.dust;
     const cols = soilColors(this.mapDef.palette);
     this.particles.setColors(cols);
+    this._mudOpts = { color: cols[0].map((c) => c * 0.62), size: 0.032 };
     const dc = cols[0];
     this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
     progress(0.8, 'Fuelling the machine…');
@@ -112,7 +123,8 @@ export class Game {
     // tipper lorries coming and going to be loaded
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
-    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1 };
+    this.stickyBase = this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1;
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     this.env.trees = this.trees;
@@ -211,6 +223,18 @@ export class Game {
       this.hud.toast(`It's getting dark: ${key} for the work lights.`, 4200);
     }
     this.rain.update(this.paused ? 0 : dt, this.camera.position, 1 - this.sky.night * 0.85, this._pxH);
+    {
+      const TU = this.terrainMat.userData.uniforms, sun = this.sky.sun;
+      TU.uStrata.value.z = this.wetness;
+      TU.uStrata.value.w = this.puddles;
+      TU.uWet.value.set(this.mapDef.snow ? 0 : this.rainAmount, this.time % 1000);
+      TU.uSunGlint.value.copy(sun.color).multiplyScalar(sun.intensity * (this.sky.night > 0.5 ? 0.6 : 1));
+      if (this.puddles > 0.002) {
+        // the site's surroundings as a puddle sees them: dark, in the colour of the haze
+        const f = this.scene.fog.color, su = TU.uSurround.value;
+        su.set(f.r * 0.32, f.g * 0.32, f.b * 0.3, SURROUND[this.mapDef.id] ?? 0.12);
+      }
+    }
     this.scenery.update(dt, this.camera.position);
     this.props.update();
     this.trees.update();
@@ -255,7 +279,43 @@ export class Game {
     // on its side or roof for a while: the HUD offers the recovery crane
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
     this._fuel(dt);
+    this._soak(dt);
     this.emit('step', dt);
+  }
+
+  // ---------------------------------------------------------------- wet weather
+  // Rain soaks the ground in a minute or two (darker, slicker, sticky in the bucket) and puddles
+  // spread over flat, worked ground in heavy rain; once it stops the site dries out over a few minutes.
+  _soak(dt) {
+    const r = this.mapDef.snow ? 0 : this.rainAmount, dry = this.mapDef.id === 'desert' ? 2.5 : 1;
+    if (r > 0) {
+      this.wetness = Math.min(1, this.wetness + (dt * r) / 50);
+      this.puddles = r > 0.3 ? Math.min(r, this.puddles + (dt * (r - 0.3)) / 70) : Math.max(0, this.puddles - dt / 600);
+    } else {
+      this.wetness = Math.max(0, this.wetness - (dt * dry) / 240);
+      this.puddles = Math.max(0, this.puddles - (dt * dry) / 300);
+    }
+    this.env.wet = this.wetness;
+    this.env.sticky = this.stickyBase * (1 + this.wetness * 0.6);
+    this.dust.damp = 1 - this.wetness * 0.8; // wet spoil doesn't raise dust
+    // mud flicked up where the tracks turn round the sprocket and idler
+    if (this.wetness > 0.3) {
+      const ex = this.ex, Tr = ex.spec.track, acc = this._mudAcc || (this._mudAcc = [0, 0]);
+      const v = this._mudV || (this._mudV = [new THREE.Vector3(), new THREE.Vector3()]);
+      for (let side = 0; side < 2; side++) {
+        const b = ex.belt[side];
+        if (Math.abs(b) < 0.35 || ex.lifted > 0.6) { acc[side] = 0; continue; }
+        acc[side] += dt * (Math.abs(b) - 0.25) * (this.wetness - 0.2) * (Tr.rubber ? 9 : 14);
+        while (acc[side] >= 1) {
+          acc[side] -= 1;
+          // forward (b > 0) the belt leaves the ground at the back and throws mud back and up
+          const back = b > 0 ? 1 : -1;
+          const p = v[0].set((side ? 0.5 : -0.5) * Tr.gauge + (Math.random() - 0.5) * Tr.shoe * 0.7, Tr.height * (0.55 + Math.random() * 0.3), back * Tr.length * 0.5).applyQuaternion(ex.R).add(ex.p);
+          const u = v[1].set((Math.random() - 0.5) * 0.6, 1.2 + Math.random() * 1.6, back * (0.6 + Math.abs(b) * 0.9)).applyQuaternion(ex.R).add(ex.v);
+          this.particles.emit(p, u, 0, 0, 1, 0.05, this._mudOpts);
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- fuel
@@ -453,7 +513,7 @@ export class Game {
   serialize() {
     return {
       v: 1, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
-      overcast: this.overcast, rain: this.rainAmount, timeFlow: this.timeFlow, playTime: this.playTime,
+      overcast: this.overcast, rain: this.rainAmount, wet: [+this.wetness.toFixed(3), +this.puddles.toFixed(3)], timeFlow: this.timeFlow, playTime: this.playTime,
       machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(),
     };
   }

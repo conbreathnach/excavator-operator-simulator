@@ -399,6 +399,7 @@ export class ToolWork {
     const lo = t.sample(t.loose, x, z);
     if (lo > 0.04) g *= 0.86;
     if (this.env.snow) g *= 0.82;
+    if (this.env.wet) g *= 1 - 0.3 * this.env.wet; // rain-soaked ground: the grousers slip
     return g;
   }
 
