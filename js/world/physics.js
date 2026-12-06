@@ -43,6 +43,7 @@ export class Physics {
     this.parts = [];
     this.machineForces = [];
     this.holds = [];
+    this.toolLoad = { mass: 0, n: 0, label: '' }; // what the attachment carries (kg), for the HUD
     this.time = 0;
     this._chunkTimer = 0;
     this._dirtyTimer = 0;
@@ -356,7 +357,7 @@ export class Physics {
     if (!this.machineForces.length) return;
     _qi.copy(ex.R).invert();
     for (const f of this.machineForces) {
-      ex.extForces.push({ pb: _v.copy(f.p).sub(ex.p).applyQuaternion(_qi).clone(), f: _w.copy(f.f).applyQuaternion(_qi).clone(), chain: f.chain });
+      ex.extForces.push({ pb: _v.copy(f.p).sub(ex.p).applyQuaternion(_qi).clone(), f: _w.copy(f.f).applyQuaternion(_qi).clone(), chain: f.chain, prop: true });
     }
   }
 
@@ -548,6 +549,8 @@ export class Physics {
     mf.length = 0;
     const contacts = this._contacts || (this._contacts = new Map());
     contacts.clear();
+    const carry = this._carry || (this._carry = new Map());
+    carry.clear();
     for (const pt of this.parts) { pt.fRaw.set(0, 0, 0); pt.pRaw.set(0, 0, 0); pt.wRaw = 0; }
     this.events.drainContactForceEvents((e) => {
       const h1 = e.collider1(), h2 = e.collider2();
@@ -570,6 +573,8 @@ export class Physics {
       mp.fRaw.add(_v);
       mp.pRaw.addScaledVector(_w, fl + 1e-3);
       mp.wRaw += fl + 1e-3;
+      // weight resting on the attachment (forks under a pallet, a log across the grapple)
+      if ((mp.role === 'tool' || mp.role === 'thumb') && _v.y < 0) carry.set(prop, (carry.get(prop) || 0) - _v.y);
       let set = contacts.get(prop);
       if (!set) contacts.set(prop, (set = new Set()));
       set.add(mp);
@@ -611,6 +616,27 @@ export class Physics {
       const p = h.prop.body.worldCom();
       mf.push({ p: new THREE.Vector3(p.x, p.y, p.z), f: new THREE.Vector3(0, -h.prop.mass * 9.81, 0), chain: h.part.chain });
     }
+    // what the attachment is carrying, for the load readout: whatever it holds, and anything
+    // resting on it with a good share of its own weight
+    // (contact forces flicker from step to step: follow each prop's push smoothed over a few steps)
+    const tl = this.toolLoad, sm = this._carryS || (this._carryS = new Map()), kc = 1 - Math.exp(-dt / 0.15);
+    for (const [pr, fd] of carry) sm.set(pr, (sm.get(pr) || 0) + (fd - (sm.get(pr) || 0)) * kc);
+    for (const [pr, fs] of sm) {
+      if (carry.has(pr)) continue;
+      const v = fs * (1 - kc);
+      if (v < 50 || !this.props.includes(pr)) sm.delete(pr); else sm.set(pr, v);
+    }
+    let mass = 0, label = '', n = 0;
+    for (const h of this.holds) { mass += h.prop.mass; n++; label = h.prop.def.label || label; }
+    for (const [pr, fd] of sm) {
+      if (pr.held || fd < pr.mass * 9.81 * 0.3) continue;
+      mass += Math.min(pr.mass, fd / 9.81);
+      n++;
+      label = pr.def.label || label;
+    }
+    tl.mass = n ? (tl.n ? tl.mass + (mass - tl.mass) * Math.min(1, dt * 6) : mass) : 0;
+    tl.n = n;
+    tl.label = n > 1 ? `${n} loads` : label;
     this._gripLogic(contacts);
     // stats
     let awake = 0;

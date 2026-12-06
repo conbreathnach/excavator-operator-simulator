@@ -140,12 +140,20 @@ export class Hud {
       this.q('.p-title').textContent = 'AUGER';
       this.q('.p-fill i').style.width = `${Math.min(100, Math.abs(w.augerSpin) / 7.5 * 100)}%`;
       this.q('.p-text').textContent = `${w.augerSpin >= 0 ? 'drill' : 'reverse'} · depth ${Math.max(0, game.terrain.heightAt(...this._xz(ex)) - ex.rig.toolTipWorld(this._v || (this._v = ex.p.clone())).y).toFixed(2)} m`;
-    } else if (tool.kind === 'magnet') {
+    } else if (tool.kind === 'forks' || tool.kind === 'grapple' || tool.kind === 'magnet') {
+      // lifting: what hangs on the tool, and a load-moment bar like the machine's own indicator
+      // (how much of the tipping load the attachment and its load use; it warns at 80 %)
       this.payload.style.display = '';
-      this.q('.p-title').textContent = 'MAGNET';
-      this.q('.p-fill i').style.width = w.magnetOn ? '100%' : '0%';
-      this.q('.p-text').textContent = w.magnetOn ? 'ON' : 'OFF';
+      const L = (game.physics && game.physics.toolLoad) || { mass: 0, n: 0, label: '' };
+      this.q('.p-title').textContent = tool.kind === 'magnet' ? `MAGNET · ${w.magnetOn ? 'ON' : 'OFF'}` : tool.saw ? 'GRAPPLE SAW' : tool.kind === 'forks' ? 'FORKS' : 'GRAPPLE';
+      const lm = Math.max(0, ex.loadMoment || 0);
+      const fi = this.q('.p-fill i');
+      fi.style.width = `${Math.min(100, lm * 100)}%`;
+      fi.classList.add('lift');
+      fi.classList.toggle('over', lm > 0.8);
+      this.q('.p-text').textContent = `${L.n ? `${L.label} · ${(L.mass / 1000).toFixed(2)} t` : 'No load'} · ${Math.round(Math.min(lm, 9.99) * 100)} %`;
     } else this.payload.style.display = 'none';
+    if (tool.kind !== 'forks' && tool.kind !== 'grapple' && tool.kind !== 'magnet') this.q('.p-fill i').classList.remove('lift', 'over');
     if (tool.kind === 'bucket') this.q('.p-title').textContent = 'BUCKET';
     // grade: tool tip height relative to the zero reference
     if (this.grade.on) {

@@ -415,10 +415,20 @@ export class Excavator {
     if (gb.y > -0.3) return 0;
     const proj = (c, o) => { const k = c.y / -gb.y; o[0] = c.x + gb.x * k; o[1] = c.z + gb.z * k; return o; };
     const B = proj(this.comBase, this._pB || (this._pB = [0, 0])), T = proj(this.comTool, this._pT || (this._pT = [0, 0]));
+    // loads the attachment carries or holds (pallets on the forks, a log in the grapple, steel on
+    // the magnet) bear down on the arm through the physics: count each by the weight it puts on
+    const hang = this._hang || (this._hang = []);
+    hang.length = 0;
+    for (const ef of this.extForces) {
+      if (!ef.prop || !ef.chain || !ef.chain.length) continue;
+      const down = ef.f.dot(gb) / 9.81;
+      if (down > 1) hang.push(down, ...proj(ef.pb, [0, 0]));
+    }
     let worst = 0;
     // outward normals (x, z) and offsets of the four edges
     for (const [nx, nz, d] of [[0, -1, -zf], [0, 1, zr], [1, 0, xs], [-1, 0, xs]]) {
-      const over = this.massTool * (nx * T[0] + nz * T[1] - d);
+      let over = this.massTool * (nx * T[0] + nz * T[1] - d);
+      for (let i = 0; i < hang.length; i += 3) over += hang[i] * (nx * hang[i + 1] + nz * hang[i + 2] - d);
       if (over <= 0) continue;
       const hold = this.massBase * (d - (nx * B[0] + nz * B[1]));
       worst = Math.max(worst, hold > 1e-6 ? over / hold : 9);

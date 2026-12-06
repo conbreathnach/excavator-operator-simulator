@@ -252,6 +252,8 @@ body.touch .g-icons .ic { padding: 5px 9px; font-size: 13px; }
 .p-fill { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: hidden; }
 .p-fill i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8a6a45, #b88d5c); transition: width 0.12s linear; }
 .p-fill i.heap { background: linear-gradient(90deg, #8a6a45, #e7b366); }
+.p-fill i.lift { background: linear-gradient(90deg, #4f7a52, #8fb36a); }
+.p-fill i.lift.over { background: linear-gradient(90deg, #b5452c, var(--danger)); }
 .p-text { margin-top: 5px; font-size: 12px; }
 .hud-grade { position: absolute; left: 50%; bottom: calc(12px + var(--safe-b)); transform: translateX(-50%); background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 7px 14px; display: flex; gap: 10px; align-items: baseline; }
