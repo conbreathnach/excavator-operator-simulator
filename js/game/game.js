@@ -218,6 +218,7 @@ export class Game {
     this.sky.update(dt, ex.root.position);
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
+    ex.cabRain.update(this.paused ? 0 : dt, this);
     if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
     if (!this._lampHint && this.sky.night > 0.6 && !ex.lights && !this.paused) {
       this._lampHint = true;

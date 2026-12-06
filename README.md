@@ -97,6 +97,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - The machine burns diesel. Every site has a fuel bowser or tank (⛽ on the site map): park beside it and the tank fills. Run it dry and the engine dies; call the bowser out from the pause menu and it cranks back into life.
 - Time of day and weather: sunrise to night, overcast and rain. The work lights light the site at night, and the tippers come in with their headlights on.
 - Rain soaks the ground: it darkens and shines, puddles gather in ruts, scrapes and the bottom of the dig, the tracks lose grip and flick up mud, and clay sticks in the bucket. It dries out again once the rain stops.
+- Rain (or snow on the highlands) gathers on the cab glass, and the wiper sweeps the windscreen: back to back in heavy rain, every few seconds in light rain. The cab has a roof window too, for watching the bucket when it's up high.
 - A site map, a cut/fill view, a grade readout with an adjustable zero, and an inclinometer.
 
 **Everything else**

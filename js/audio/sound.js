@@ -450,6 +450,12 @@ export class Sound {
     S(this.cabLP.frequency, this.inCab ? 2300 : 14000, 0.15);
     S(this.distG.gain, this.inCab ? 1 : clamp(10 / Math.max(10, dist), 0.05, 1) * 1.15, 0.15);
     S(this.cabBus.gain, (this.inCab ? 1 : clamp(6 / Math.max(6, dist), 0.03, 1) * 0.6) * this.vol.engine * 0.8, 0.15);
+    // wiper strokes
+    const cr = ex.cabRain;
+    if (cr && cr.strokes !== this._wipes) {
+      if (this._wipes !== undefined && this.inCab) this._wipe(cr.T1);
+      this._wipes = cr.strokes;
+    }
     // diesel
     if (this.eng) {
       const idleRate = ex.spec.klass === 'mini' ? 1.15 : 1;
@@ -641,6 +647,33 @@ export class Sound {
   }
 
   // a crown falling through the air: a rising rush of noise, cut off when it lands
+  // one wiper stroke: the rubber swishing over the wet glass and the motor's soft whirr
+  _wipe(dur) {
+    const c = this.ctx, t = c.currentTime, out = this.cabBus || this.fxBus;
+    const s = c.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(1200, t);
+    bp.frequency.linearRampToValueAtTime(1800, t + dur * 0.5);
+    bp.frequency.linearRampToValueAtTime(1300, t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.03, t + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const o = c.createOscillator(), og = c.createGain();
+    o.type = 'triangle'; o.frequency.value = 92;
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.012, t + 0.08);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(bp).connect(g).connect(out);
+    o.connect(og).connect(out);
+    s.start(t, Math.random() * 2); s.stop(t + dur + 0.05);
+    o.start(t); o.stop(t + dur + 0.05);
+    s.onended = () => { s.disconnect(); bp.disconnect(); g.disconnect(); o.disconnect(); og.disconnect(); };
+  }
+
   _swish(g, dur) {
     const c = this.ctx, t = c.currentTime;
     const s = c.createBufferSource();

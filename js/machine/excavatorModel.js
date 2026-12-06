@@ -517,6 +517,7 @@ function buildCab(spec, livery, M, house) {
   fr.add(G.xf(G.roundBox(cw, 0.08, cl, 0.02), C.x, yf - 0.04, (zf + zr) / 2), DARK);
   const interior = new G.PartBuilder();
   const zSeat = zf + cl * 0.6;
+  let wiper = null;
   if (C.canopy) {
     // ROPS canopy: 4 posts + roof
     const posts = [[x0 + 0.04, zr - 0.06], [x1 - 0.04, zr - 0.06], [x0 + 0.05, zf + 0.1], [x1 - 0.05, zf + 0.1]];
@@ -574,8 +575,33 @@ function buildCab(spec, livery, M, house) {
     gq([[x1 - ins, yf + ch * 0.34, zf + 0.05], [x1 - ins, yf + ch * 0.34, zr - 0.04], [x1 - ins, yr - 0.1, zr - 0.04], [x1 - ins, yr - 0.1, zfTop + 0.02]]);
     gq([[x0 + 0.03, yf + ch * 0.47, zr - 0.03], [x1 - 0.03, yf + ch * 0.47, zr - 0.03], [x1 - 0.03, yr - 0.1, zr - 0.03], [x0 + 0.03, yr - 0.1, zr - 0.03]]);
     gq([[rw0 - 0.01, yr - 0.01, rz1 + 0.01], [rw1 + 0.01, yr - 0.01, rz1 + 0.01], [rw1 + 0.01, yr - 0.01, rz0 - 0.01], [rw0 - 0.01, yr - 0.01, rz0 - 0.01]]);
-    // wiper (parked on left pillar)
-    fr.add(G.xf(G.roundBox(0.012, ch * 0.42, 0.012, 0.004), x0 + 0.07, yWin + ch * 0.25, zf + 0.04 + (zfTop - zf) * 0.75, -0.06, 0, 0.05), BLACK);
+    // wiper: pivots at the bottom left of the upper windscreen, parks up the left pillar and sweeps
+    // a quarter circle across the glass (CabRain runs it in the rain)
+    {
+      const [A, B, , D] = glass[0];
+      const u = V(B[0] - A[0], B[1] - A[1], B[2] - A[2]), pw = u.length();
+      u.normalize();
+      const v = V(D[0] - A[0], D[1] - A[1], D[2] - A[2]);
+      v.addScaledVector(u, -v.dot(u));
+      const ph = v.length();
+      v.normalize();
+      const n = V().crossVectors(u, v); // into the cab: the wiper sits outside, at local z < 0
+      const piv = [0.055, 0.05], L = Math.min(pw - 0.12, ph - 0.08);
+      const wg = new THREE.Group();
+      wg.position.set(A[0], A[1], A[2]).addScaledVector(u, piv[0]).addScaledVector(v, piv[1]).addScaledVector(n, -0.024);
+      wg.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, v, n));
+      const wb = new G.PartBuilder();
+      wb.add(G.cylZ(0.017, 0.034, 12), BLACK);
+      wb.add(G.xf(G.cylZ(0.008, 0.012, 8), 0, 0, -0.022), 0x555555);
+      wb.add(G.xf(G.roundBox(L * 0.98, 0.012, 0.008, 0.003), L * 0.49, 0, -0.004), BLACK);
+      wb.add(G.xf(G.roundBox(L * 0.7, 0.01, 0.01, 0.003), L * 0.63, 0, 0.009), 0x1c1c1c);
+      wb.add(G.xf(G.box(L * 0.7, 0.004, 0.012), L * 0.63, 0, 0.018), 0x0d0d0d);
+      const arm = mesh(wb.build(), M.paint, false);
+      arm.rotation.z = Math.PI / 2;
+      wg.add(arm);
+      grp.add(wg);
+      wiper = { arm, pivot: piv, r0: L * 0.27, r1: L + 0.005, a0: Math.PI / 2, a1: Math.PI / 2 - 1.5 };
+    }
     // mirror arm on left pillar
     fr.add(G.tube([[x0, yr - 0.25, zf + 0.12], [x0 - 0.18, yr - 0.15, zf + 0.06], [x0 - 0.25, yr - 0.12, zf + 0.02]], 0.01, 8, 5), DARK);
     fr.add(G.xf(G.roundBox(0.03, 0.2, 0.15, 0.015), x0 - 0.27, yr - 0.12, zf + 0.02, 0, -0.35, 0), BLACK);
@@ -733,7 +759,7 @@ function buildCab(spec, livery, M, house) {
     grp.add(gm);
   }
   const eye = V(seatX, seatY + 0.79, zSeat - 0.1);
-  return { group: grp, joys, travel, screen, screenCanvas, screenTex, beacon, beaconDome, eye, lights: lightLens, box: { x0, x1, yf, yr, zf, zr } };
+  return { group: grp, joys, travel, screen, screenCanvas, screenTex, beacon, beaconDome, eye, lights: lightLens, box: { x0, x1, yf, yr, zf, zr }, panes: glass, wiper };
 }
 
 // --------------------------------------------------------------------------- boom

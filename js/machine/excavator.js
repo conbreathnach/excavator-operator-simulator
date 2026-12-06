@@ -9,6 +9,7 @@ import { machineById, LIVERIES, defaultLoadout } from './specs.js';
 import { clamp, damp } from '../core/util.js';
 import { ToolWork, TRACK_SINK } from './toolwork.js';
 import { Lamps } from './lamps.js';
+import { CabRain } from './cabRain.js';
 
 const GRAV = 9.81;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -105,6 +106,7 @@ export class Excavator {
     this._marks = { t: 0, i0: 1e9, j0: 1e9, i1: -1, j1: -1 };
     this.work = new ToolWork(this, env);
     this.lamps = new Lamps(this);
+    this.cabRain = new CabRain(this);
     this._buildProbes();
     this.place(opts.x || 0, opts.z || 0, opts.yaw || 0);
   }
