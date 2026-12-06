@@ -282,6 +282,18 @@ export class SiteMap {
         ctx.restore();
       }
     }
+    // fuel bowsers and tanks
+    ctx.font = `${Math.round(Math.max(12, Math.min(18, s * 3.2)))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const f of g.scenery.fuelPoints || []) {
+      const [x, y] = this._m(f.x, f.z), r = Math.max(8.5, (f.r + 3) * s * 0.5);
+      ctx.fillStyle = 'rgba(40, 140, 70, 0.85)';
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillText('⛽', x, y + 1);
+    }
     const ex = g.ex, P = ex.p, yaw = ex.yaw, sw = ex.q.swing;
     const [mx, my] = this._m(P.x, P.z);
     const spec = ex.spec, Tr = spec.track;
@@ -339,7 +351,7 @@ export class SiteMap {
 
   _legendHtml() {
     if (this.mode === 'cutfill') return '<span class="lg-cf"><i></i></span><small>cut 2.5 m</small><small>0</small><small>fill 2.5 m</small>';
-    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#f08a24"></i>spare tools</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
+    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#f08a24"></i>spare tools</span><span><i style="background:#288c46"></i>fuel</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
   }
 
   dispose() {

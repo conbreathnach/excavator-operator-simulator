@@ -77,7 +77,7 @@ export class Excavator {
     // probe contact: a single probe can carry the whole machine at ~5 cm
     this.kp = W / 0.05;
     this.cp = 2 * 0.6 * Math.sqrt(this.kp * M * 0.25);
-    this.engine = { rpm: 900, target: 900, idleTimer: 0, load: 0, running: true, autoIdle: true, hours: 0, fuel: 1 };
+    this.engine = { rpm: 900, target: 900, idleTimer: 0, load: 0, running: true, crank: 0, autoIdle: true, hours: 0, fuel: 1 };
     this.rpmIdle = 950;
     this.rpmWork = spec.klass === 'mini' ? 2300 : spec.klass === 'mass' ? 1800 : 1950;
     this.engine.rpm = this.rpmIdle;
@@ -254,9 +254,11 @@ export class Excavator {
     const anyInput = Math.abs(c.boom) + Math.abs(c.stick) + Math.abs(c.bucket) + Math.abs(c.swing) + Math.abs(c.trackL) + Math.abs(c.trackR)
       + Math.abs(c.blade) + Math.abs(c.tilt) + Math.abs(c.rotate) + Math.abs(c.offset) + c.aux1 + c.aux2 > 0.04;
     if (anyInput) eng.idleTimer = 0; else eng.idleTimer += dt;
-    eng.target = !eng.running ? 0 : (eng.autoIdle && eng.idleTimer > 4 ? this.rpmIdle : this.rpmWork);
+    // a starved engine dies within a second (the pumps drag it down); a restart cranks on the starter first
+    if (eng.crank > 0) eng.crank = Math.max(0, eng.crank - dt);
+    eng.target = !eng.running ? 0 : eng.crank > 0 ? 190 : (eng.autoIdle && eng.idleTimer > 4 ? this.rpmIdle : this.rpmWork);
     const tgt = Math.max(0, eng.target - eng.load * 140);
-    eng.rpm += clamp(tgt - eng.rpm, -900 * dt, 1400 * dt);
+    eng.rpm += clamp(tgt - eng.rpm, (eng.running ? -900 : -2400) * dt, 1400 * dt);
     const rpmF = clamp((eng.rpm - 500) / (this.rpmWork - 500), 0, 1.05);
     const dm = {
       boom: Math.abs(c.boom) * (c.boom > 0 ? 1.15 : 0.7), stick: Math.abs(c.stick), bucket: Math.abs(c.bucket) * 0.75,
@@ -380,7 +382,8 @@ export class Excavator {
     this.stats.dist += this.speed * dt;
     eng.load = clamp(this.flow * 0.5 + Math.max(this.press.boom, this.press.stick, this.press.bucket) * 0.5 + (Math.abs(this.belt[0]) + Math.abs(this.belt[1])) * 0.1, 0, 1.2);
     eng.hours += dt / 3600;
-    eng.fuel = Math.max(0, eng.fuel - dt * (0.0000025 + eng.load * 0.000008) * (eng.rpm / 2000));
+    // share of the tank burnt per second of real diesel use (about 12 L/h digging on a 20 t machine); the game scales it
+    eng.burn = (0.000004 + eng.load * 0.000008) * (eng.rpm / 2000);
     this.hydroTemp = damp(this.hydroTemp, 45 + eng.load * 30, 0.01, dt);
   }
 
@@ -827,6 +830,7 @@ export class Excavator {
     this.p.fromArray(d.p); this.R.fromArray(d.R);
     Object.assign(this.q, d.q);
     this.engine.hours = d.hours || 0; this.engine.fuel = d.fuel ?? 1;
+    if (this.engine.fuel <= 0) { this.engine.running = false; this.engine.rpm = 0; }
     if (d.stats) Object.assign(this.stats, d.stats);
     if (d.work) this.work.restore(d.work);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);

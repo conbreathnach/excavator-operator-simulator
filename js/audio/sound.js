@@ -246,6 +246,7 @@ export class Sound {
     nv('amb2', 'lowpass', 220, 0.5, this.ambBus);
     nv('rain', 'highpass', 2200, 0.3, this.ambBus);
     nv('chain', 'bandpass', 3400, 1.3, this.fxBus);
+    nv('fuel', 'bandpass', 520, 2.2, this.fxBus);
     // tonal voices
     const osc = (type, f, dest, g0 = 0) => {
       const o = c.createOscillator(); o.type = type; o.frequency.value = f;
@@ -373,6 +374,29 @@ export class Sound {
     else this._play(pick(B.thud), g * 0.7, 0.8 + Math.random() * 0.4);
   }
 
+  // the starter motor turning the engine over: a geared whine chopped by the compression strokes
+  crank(dur = 0.9) {
+    if (!this.ready || this.ctx.state !== 'running') return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.linearRampToValueAtTime(175, t + dur);
+    lp.type = 'lowpass'; lp.frequency.value = 1100; lp.Q.value = 2;
+    lfo.type = 'square'; lfo.frequency.setValueAtTime(5.5, t); lfo.frequency.linearRampToValueAtTime(8, t + dur);
+    lg.gain.setValueAtTime(0.045, t);
+    lg.gain.linearRampToValueAtTime(0, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.07, t + 0.06);
+    g.gain.setValueAtTime(0.07, t + dur - 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    lfo.connect(lg).connect(g.gain);
+    o.connect(lp).connect(g).connect(this.cabBus || this.fxBus);
+    o.start(t); lfo.start(t);
+    o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    o.onended = () => { o.disconnect(); lfo.disconnect(); lg.disconnect(); g.disconnect(); lp.disconnect(); };
+  }
+
   ui(kind = 'move') {
     if (!this.ready || this.ctx.state !== 'running') return;
     const c = this.ctx, t = c.currentTime;
@@ -412,7 +436,7 @@ export class Sound {
     const ex = game.ex, c = this.ctx, t = c.currentTime, w = ex.work, fx = w.fx;
     if (ex !== this.ex) this.setMachine(ex);
     const S = (p, v, k = 0.06) => p.setTargetAtTime(v, t, k);
-    const eng = ex.engine, rpm = eng.running ? eng.rpm : 0, load = clamp(eng.load, 0, 1.2);
+    const eng = ex.engine, rpm = eng.rpm, load = clamp(eng.load, 0, 1.2);
     const rpmN = clamp(rpm / ex.rpmWork, 0, 1.1);
     // listener: in the cab the exterior is muffled; outside, distance attenuates
     const mode = game.camRig.mode;
@@ -494,6 +518,10 @@ export class Sound {
     S(this.auger.o.frequency, 30 + Math.abs(w.augerSpin || 0) * 9, 0.1);
     S(this.vibe.g.gain, (fx.vibe || 0) * 0.12, 0.05);
     S(this.hum.g.gain, w.magnetOn ? 0.035 : 0, 0.1);
+    // diesel running into the tank at the bowser: a gurgling rush
+    const fuelling = game.refuelling ? 1 : 0;
+    S(this.n.fuel.g.gain, fuelling * (0.035 + 0.02 * Math.sin(this.ctx.currentTime * 9.3) * Math.sin(this.ctx.currentTime * 2.1)), 0.05);
+    S(this.n.fuel.fl.frequency, 420 + 260 * game.ex.engine.fuel + Math.random() * 60, 0.05);
     // grapple saw: the motor screams up free and bogs down in the wood, the chain rasps
     const sawOn = fx.saw || 0, inWood = fx.sawCut || 0;
     S(this.sawM.g.gain, sawOn * (0.035 + inWood * 0.03), 0.04);

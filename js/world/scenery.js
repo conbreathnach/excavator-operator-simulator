@@ -912,6 +912,7 @@ export class Scenery {
     this.noise = new Noise(this.rng.int(1, 1e9));
     this.time = 0;
     this.blockers = []; // [x, z, r] footprints that trees / props avoid
+    this.fuelPoints = []; // fuel bowsers and tanks the machine can fill up beside: [{x, y, z}]
     this.colliders = [];
     this.route = info.truckEntry || [];
     this.cranes = [];
@@ -938,6 +939,12 @@ export class Scenery {
   _block(x, z, r) { this.blockers.push([x, z, r]); }
 
   // Level a rectangular pad (w x d, rotated ry) with a gravel surface and smooth batters.
+  // r: how far the bowser or tank reaches from that point (the hose reaches 3 m past it)
+  _fuelAt(m, r = 1.6) {
+    const p = new THREE.Vector3().setFromMatrixPosition(m);
+    this.fuelPoints.push({ x: p.x, y: p.y, z: p.z, r });
+  }
+
   _pad(cx, cz, w, d, ry, gravel = true, margin = 3) {
     const t = this.t, c = Math.cos(ry), s = Math.sin(ry);
     let sum = 0, n = 0;
@@ -1003,6 +1010,7 @@ export class Scenery {
       portaloo(B, T(-7.6, 1.8));
       portaloo(B, T(-6.3, 1.8), 0x2f8a3a);
       bowser(B, T(5.5, 3.6, 0.4));
+      this._fuelAt(T(5.5, 3.6, 0.4));
       signBoard(B, T(-2.5, 4.6), 'SITE OFFICE · PPE REQUIRED', this.mats, this.group);
       this._block(x, z, 10);
     };
@@ -1070,7 +1078,7 @@ export class Scenery {
       crusher(B, M4(cx, y, cz, -a));
       this._block(cx, cz, 9);
       const f = this._findSpot(20, 30, 4);
-      if (f) { const ry = rng.range(0, TAU); const yy = this._pad(f[0], f[1], 6, 3, ry, true, 2.5); fuelTank(B, M4(f[0], yy, f[1], ry)); this._block(f[0], f[1], 4); }
+      if (f) { const ry = rng.range(0, TAU); const yy = this._pad(f[0], f[1], 6, 3, ry, true, 2.5); fuelTank(B, M4(f[0], yy, f[1], ry)); this._fuelAt(M4(f[0], yy, f[1], ry), 2.6); this._block(f[0], f[1], 4); }
       const o = this._findSpot(22, 32, 4);
       if (o) { const ry = faceSpawn(o[0], o[1]); const yy = this._pad(o[0], o[1], 7, 3.5, ry, true, 2.5); siteCabin(B, M4(o[0], yy, o[1], ry), { color: 0xd8dad6 }); this._block(o[0], o[1], 5); }
     } else if (id === 'forest') {
@@ -1085,7 +1093,16 @@ export class Scenery {
         if (p) { stump(B, M4(p[0], this._gh(p[0], p[1]), p[1], rng.range(0, TAU)), rng); this._block(p[0], p[1], 1.4); }
       }
       const h = this._findSpot(28, 38, 4);
-      if (h) { const ry = faceSpawn(h[0], h[1]); const y = this._pad(h[0], h[1], 6, 5, ry, false, 2.5); hut(B, M4(h[0], y, h[1], ry), false); this._block(h[0], h[1], 5); }
+      if (h) {
+        const ry = faceSpawn(h[0], h[1]); const y = this._pad(h[0], h[1], 6, 5, ry, false, 2.5); hut(B, M4(h[0], y, h[1], ry), false); this._block(h[0], h[1], 5);
+        // the fuel bowser parked in front of the hut (inside its clearing, so nothing else moves)
+        const c = Math.cos(ry), s = Math.sin(ry), lx = -1.3, lz = 3.7;
+        const bx = h[0] + lx * c + lz * s, bz = h[1] - lx * s + lz * c;
+        let by = 1e9;
+        for (const [ax, az] of [[-1.4, -0.8], [2, -0.8], [-1.4, 0.8], [2, 0.8], [0.3, 0]]) by = Math.min(by, this._gh(bx + ax * c + az * s, bz - ax * s + az * c));
+        bowser(B, M4(bx, by - 0.02, bz, ry));
+        this._fuelAt(M4(bx, by - 0.02, bz, ry));
+      }
     } else if (id === 'desert') {
       const a = info.pipeA || 0;
       const ox = Math.cos(a + Math.PI / 2) * 9, oz = Math.sin(a + Math.PI / 2) * 9;
@@ -1098,7 +1115,7 @@ export class Scenery {
         this._block(x, z, 6.5);
       }
       const f = this._findSpot(24, 36, 4);
-      if (f) { const ry = rng.range(0, TAU); const y = this._pad(f[0], f[1], 6, 3, ry, true, 2.5); fuelTank(B, M4(f[0], y, f[1], ry)); this._block(f[0], f[1], 4); }
+      if (f) { const ry = rng.range(0, TAU); const y = this._pad(f[0], f[1], 6, 3, ry, true, 2.5); fuelTank(B, M4(f[0], y, f[1], ry)); this._fuelAt(M4(f[0], y, f[1], ry), 2.6); this._block(f[0], f[1], 4); }
       for (let i = 0; i < 7; i++) {
         const p = this._findSpot(40, 95, 1.5);
         if (p) { deadTree(B, M4(p[0], this._gh(p[0], p[1]), p[1], rng.range(0, TAU)), rng); this._block(p[0], p[1], 1.5); }

@@ -386,16 +386,22 @@ export class MenuUI {
     const info = this.ctx.gameInfo();
     // on its side, on its roof or stuck: a recovery crane sets it back on its tracks nearby
     const over = !!(this.ctx.overturned && this.ctx.overturned());
+    // out of fuel: the bowser comes first (after the crane, if it is on its side as well)
+    const dry = !over && !!(this.ctx.dry && this.ctx.dry());
+    const urgent = over || dry;
     const recover = btn('Recover machine', over ? 'primary' : '', () => this.ctx.recover(), over ? { 'data-first': '' } : {});
+    const fuel = this.ctx.lowFuel && this.ctx.lowFuel() ? btn('Call the fuel bowser', dry ? 'primary' : '', () => this.ctx.callBowser(), dry ? { 'data-first': '' } : {}) : null;
     const el = h('div', { class: 'screen dim pause-screen' },
       h('div', { class: 'menu-main pause' },
-        h('div', { class: 'pause-title' }, over ? 'Machine overturned' : 'Paused'),
+        h('div', { class: 'pause-title' }, over ? 'Machine overturned' : dry ? 'Out of fuel' : 'Paused'),
         h('div', { class: 'pause-info' }, info),
         ...(over ? [recover] : []),
-        btn('Resume', over ? '' : 'primary', () => this.ctx.resume(), over ? {} : { 'data-first': '' }),
+        ...(dry && fuel ? [fuel] : []),
+        btn('Resume', urgent ? '' : 'primary', () => this.ctx.resume(), urgent ? {} : { 'data-first': '' }),
         btn('Change attachment', '', () => this.showToolSwap()),
         btn('Change machine', '', () => this.showMachineSwap()),
         ...(over ? [] : [recover]),
+        ...(!dry && fuel ? [fuel] : []),
         btn('Site map', '', () => this.ctx.showMap()),
         ...(this.ctx.truckLabel && this.ctx.truckLabel() ? [btn(this.ctx.truckLabel(), '', () => this.ctx.callTruck())] : []),
         btn('Time & weather', '', () => this.showTime()),
@@ -508,12 +514,17 @@ export class MenuUI {
         range('Alarms & horn', s.audio.alarms, 0, 1, 0.05, (v) => { s.audio.alarms = v; set(); }, pct),
         h('div', { class: 'tog-list' }, toggle('Mute', s.audio.muted, (v) => { s.audio.muted = v; set(); }))),
       () => h('div', null,
+        field('Fuel use', seg([['Off', 'off'], ['Normal', 'normal'], ['Real time', 'real']], s.game.fuel, (v) => { s.game.fuel = v; set(); })),
+        h('p', { class: 'note' }, 'Normal: a full tank lasts an hour or two of digging. Real time: real diesel use, so a tank lasts a working day. Fill up beside the fuel bowser, marked ⛽ on the site map.'),
+        field('Tipper lorries', seg([['Automatic', 'auto'], ['On call', 'call'], ['Off', 'off']], s.game.lorries, (v) => { s.game.lorries = v; set(); })),
+        h('p', { class: 'note' }, 'Automatic: the next lorry turns up on its own. On call: one comes only when you sound the horn twice. Off: no lorries come to the site.')),
+      () => h('div', null,
         field('On-screen controls', seg([['Automatic', 'auto'], ['Always', 'on'], ['Never', 'off']], s.touch.mode, (v) => { s.touch.mode = v; set(); })),
         h('p', { class: 'note' }, 'Automatic shows the touch levers and pedals on phones and tablets and hides them when a controller is used.'),
         range('Control size', s.touch.size, 0.7, 1.4, 0.05, (v) => { s.touch.size = v; set(); }, pct),
         range('Control opacity', s.touch.opacity, 0.3, 1, 0.05, (v) => { s.touch.opacity = v; set(); }, pct)),
     ];
-    const tabs = tabbed(['Controls', 'Display', 'Audio', 'Touch'], (i) => renders[i]());
+    const tabs = tabbed(['Controls', 'Display', 'Audio', 'Gameplay', 'Touch'], (i) => renders[i]());
     d.foot.append(btn('Reset to defaults', 'small', () => { this.ctx.resetSettings(); this.pop(); this.showSettings(); }), btn('Done', 'primary', () => this.pop(), { 'data-first': '' }));
     d.box.append(tabs.bar, tabs.body, d.foot);
     tabs.set(0);

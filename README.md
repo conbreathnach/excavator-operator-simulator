@@ -87,6 +87,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   | Harbour coast | Beach and dunes that flood when you dig near the sea |
 
 - Tipper lorries come in on graded haul roads, wait to be loaded and drive off with what you put in them. Call one in, or send it off, whenever you like.
+- The machine burns diesel. Every site has a fuel bowser or tank (⛽ on the site map): park beside it and the tank fills. Run it dry and the engine dies; call the bowser out from the pause menu and it cranks back into life.
 - Time of day and weather: sunrise to night, overcast and rain. The work lights light the site at night.
 - A site map, a cut/fill view, a grade readout with an adjustable zero, and an inclinometer.
 
@@ -97,7 +98,8 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - lever pattern, dead zone, expo and sensitivity;
   - graphics quality, shadows, field of view and render scale;
   - touch control size and opacity;
-  - audio levels.
+  - audio levels;
+  - fuel use (off, normal, or real diesel use) and whether tipper lorries come on their own, only when called, or not at all.
 - Installs as a fullscreen landscape app on phones, and plays offline once it has loaded.
 - Light on hardware: simple shaders with detailed shapes and textures, instanced scenery and streamed terrain.
 

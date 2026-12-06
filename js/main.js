@@ -208,6 +208,8 @@ async function startGame(opts, setup) {
     g.on('machine', (ex) => { sound.setMachine(ex); touch.configure(ex); });
     // the machine set down on its tracks: a heavy thump and the clank of the running gear
     g.on('recovered', () => { sound.impact('earth', 1); sound.impact('steel', 0.6); });
+    g.on('refuelled', () => sound.impact('steel', 0.35));
+    g.on('started', () => sound.crank(0.9));
     g.on('weather', (r) => sound.setAmbient(g.mapDef.id, r));
     sound.bindPhysics(g.physics, g);
     sound.setMachine(g.ex);
@@ -370,6 +372,12 @@ const menus = new MenuUI(ui, input, {
   recover: () => {
     resume();
     game.recoverMachine();
+  },
+  lowFuel: () => !!game && game.ex.engine.fuel < 0.9,
+  dry: () => !!game && !game.ex.engine.running,
+  callBowser: () => {
+    resume();
+    game.callBowser();
   },
   truckLabel: () => (game && game.trucks ? game.trucks.actionLabel() : ''),
   callTruck: () => {

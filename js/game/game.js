@@ -83,6 +83,7 @@ export class Game {
     this.overcast = o.overcast ?? this.mapDef.sky.overcast;
     this.sky.overcast = this.overcast;
     this.timeFlow = !!o.timeFlow;
+    this.fuelScale = 24; // diesel burns 24 times faster than real (Settings → Gameplay → Fuel use)
     this.playTime = o.playTime || 0;
     // rain, or snowfall on the winter site
     this.rain = new Rain(scene, { count: q === 'low' ? 1500 : q === 'high' ? 3600 : 2600, snow: !!this.mapDef.snow });
@@ -253,7 +254,51 @@ export class Game {
     this.terrain.relax(10);
     // on its side or roof for a while: the HUD offers the recovery crane
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
+    this._fuel(dt);
     this.emit('step', dt);
+  }
+
+  // ---------------------------------------------------------------- fuel
+  // Park beside a fuel bowser or tank and the tank fills (about half a minute from empty). Run it
+  // dry and the engine stalls until the bowser comes out to you.
+  _fuel(dt) {
+    const ex = this.ex, eng = ex.engine, Tr = ex.spec.track;
+    eng.fuel = Math.max(0, eng.fuel - dt * (eng.burn || 0) * this.fuelScale);
+    if (eng.fuel < 0.15 && eng.fuel > 0.01 && eng.running && !this._fuelWarned) {
+      this._fuelWarned = true;
+      this.hud.toast('⛽ Fuel is getting low: park beside the fuel bowser to fill up (it is marked ⛽ on the site map).', 5200);
+    } else if (eng.fuel > 0.3) this._fuelWarned = false;
+    // the gap between the tracks' footprint and the bowser, in the undercarriage's frame
+    const hw = (Tr.gauge + Tr.shoe) / 2, hl = Tr.length / 2, c = Math.cos(ex.yaw), s = Math.sin(ex.yaw);
+    const near = (this.scenery.fuelPoints || []).some((p) => {
+      const dx = p.x - ex.p.x, dz = p.z - ex.p.z;
+      const gx = Math.max(0, Math.abs(dx * c - dz * s) - hw), gz = Math.max(0, Math.abs(dx * s + dz * c) - hl);
+      return Math.hypot(gx, gz) < p.r + 3;
+    });
+    this.refuelling = near && Math.abs(ex.speed) < 0.25 && eng.fuel < 0.999;
+    if (this.refuelling) {
+      eng.fuel = Math.min(1, eng.fuel + dt / 30);
+      if (eng.fuel >= 1) { this.refuelling = false; this.hud.toast('⛽ Tank full', 2000); }
+    }
+    if (eng.fuel <= 0 && eng.running) {
+      eng.running = false;
+      this.hud.toast('⛽ Out of fuel: the engine has stalled', 3000);
+      this.emit('stalled');
+    } else if (!eng.running && eng.fuel > 0.005) {
+      eng.running = true;
+      eng.crank = 0.9;
+      this.emit('started');
+    }
+  }
+
+  // the fuel bowser drives out and fills the machine where it stands
+  get tankLitres() { return Math.round(18 * this.ex.mass / 1000); }
+
+  callBowser() {
+    const eng = this.ex.engine, add = (1 - eng.fuel) * this.tankLitres;
+    eng.fuel = 1;
+    this.hud.toast(add >= 1 ? `⛽ The fuel bowser came out and put in ${Math.round(add)} litres` : '⛽ The tank is already full', 3000);
+    this.emit('refuelled');
   }
 
   // ---------------------------------------------------------------- recovery
@@ -343,6 +388,7 @@ export class Game {
       case 'help': hud.showHelp = !hud.showHelp; break;
       case 'truck': this.trucks.call(); break;
       case 'recover': this.recoverMachine(); break;
+      case 'bowser': this.callBowser(); break;
       case 'stats': hud.showStats = !hud.showStats; break;
       default: this.emit('event', ev);
     }
@@ -357,6 +403,9 @@ export class Game {
     this.sky.setShadowQuality(g.shadows);
     this.hud.showLevers = s.hud.levers;
     this.hud.showHelp = s.hud.help;
+    const gm = s.game || {};
+    this.fuelScale = { off: 0, normal: 24, real: 1 }[gm.fuel] ?? 24;
+    this.trucks.setMode(gm.lorries || 'auto');
   }
 
   setTime(h) { this.sky.hours = ((h % 24) + 24) % 24; }

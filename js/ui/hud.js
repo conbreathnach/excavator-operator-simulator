@@ -63,6 +63,12 @@ export class Hud {
     this.recover.style.display = 'none';
     this.recover.querySelector('button').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.onAction) this.onAction('recover'); });
     this.root.appendChild(this.recover);
+    // out of fuel: call the fuel bowser (same banner style)
+    this.dry = el('div', 'hud-recover');
+    this.dry.innerHTML = '<b>Out of fuel</b><button class="btn primary">⛽ Call the fuel bowser</button><small></small>';
+    this.dry.style.display = 'none';
+    this.dry.querySelector('button').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.onAction) this.onAction('bowser'); });
+    this.root.appendChild(this.dry);
     this._recKey = '';
     // control hints for the device in use
     this.help = el('div', 'hud-help');
@@ -166,10 +172,17 @@ export class Hud {
       this.recover.style.display = over ? '' : 'none';
       this.recover.querySelector('small').textContent = rk === 'gamepad' ? 'or press ☰ and pick Recover machine' : rk === 'touch' ? '' : 'or press Esc and pick Recover machine';
     }
+    const dry = !over && !ex.engine.running && ex.engine.fuel <= 0.005;
+    const dk = dry ? input.lastDevice || 'keyboard' : '';
+    if (dk !== this._dryKey) {
+      this._dryKey = dk;
+      this.dry.style.display = dry ? '' : 'none';
+      this.dry.querySelector('small').textContent = dk === 'gamepad' ? 'or press ☰ and pick Call the fuel bowser' : dk === 'touch' ? '' : 'or press Esc and pick Call the fuel bowser';
+    }
     let warn = '';
-    if (over) warn = '';
+    if (over || dry) warn = '';
     else if (deg > 24) warn = '⚠ TIP-OVER RISK';
-    else if (ex.engine.fuel < 0.08) warn = '⛽ LOW FUEL';
+    else if (ex.engine.fuel < 0.08 && !game.refuelling) warn = '⛽ LOW FUEL';
     else if (Math.max(ex.press.boom, ex.press.stick, ex.press.bucket) > 1) warn = 'RELIEF';
     if (this.warn.textContent !== warn) this.warn.textContent = warn;
     this.warn.style.display = warn ? '' : 'none';
@@ -193,7 +206,7 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
-    const ht = (game.yard && game.yard.hint) || (tool.saw && w.sawHint) || '';
+    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || '';
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';

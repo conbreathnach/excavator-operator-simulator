@@ -16,6 +16,9 @@ export const DEFAULTS = {
   graphics: { quality: 'medium', shadows: 'medium', fov: 70, renderScale: 1.0, autoLook: true, dynRes: true },
   audio: { master: 0.8, engine: 0.8, effects: 0.9, alarms: 0.6, muted: false },
   hud: { levers: true, help: true },
+  // fuel: off | normal (a tank lasts an hour or two of play) | real (real diesel use, a tank lasts a working day)
+  // lorries: auto (the next tipper turns up on its own) | call (only when you sound the horn twice) | off
+  game: { fuel: 'normal', lorries: 'auto' },
 };
 
 function merge(base, over) {

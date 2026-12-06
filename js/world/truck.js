@@ -918,6 +918,7 @@ export class TruckSystem {
     this.items = saved?.items || 0;
     this.truck = null;
     this.called = false;
+    this.mode = 'auto'; // auto: the next tipper turns up on its own · call: only when sent for · off: none come
     this._hornPrev = false;
     this._lastHorn = -10;
     this.time = 0;
@@ -1069,12 +1070,30 @@ export class TruckSystem {
   }
 
   // ---------------------------------------------------------------- control
+  setMode(m) {
+    if (m === this.mode) return;
+    this.mode = m;
+    // sent for in on-call mode: the lorry is already on its way, so it keeps coming
+    if (m !== 'call' && this.state === 'away') this.called = false;
+  }
+
   call() {
     const s = this.state;
     if (s === 'waiting') return this._plan('in');
     if (s === 'loading') return this._leave(true);
     if (s === 'arriving') { this.called = true; this._toast('The tipper will come straight in when it gets here.'); return; }
-    if (s === 'away') { this._toast(`Next tipper is ${Math.max(1, Math.round(this.timer))} s away.`); return; }
+    if (s === 'away') {
+      if (!this.route) return;
+      if (this.mode === 'off') { this._toast('Tipper lorries are switched off (Settings → Gameplay).'); return; }
+      if (this.mode === 'call' && !this.called) {
+        this.called = true;
+        this.timer = Math.min(this.timer, 12);
+        this._toast(`A tipper is on its way: about ${Math.max(1, Math.round(this.timer))} s.`);
+        return;
+      }
+      this._toast(`Next tipper is ${Math.max(1, Math.round(this.timer))} s away.`);
+      return;
+    }
     if (s === 'approach' || s === 'planning') this._toast('The tipper is on its way in.');
   }
 
@@ -1173,6 +1192,7 @@ export class TruckSystem {
     this.audio.reversing = false;
     switch (this.state) {
       case 'away': {
+        if (this.mode === 'off' || (this.mode === 'call' && !this.called)) break;
         this.timer -= dt;
         if (this.timer <= 0) {
           this._spawn(this._typeForMachine(), this.route[0]);
@@ -1478,7 +1498,10 @@ export class TruckSystem {
   status() {
     const tr = this.truck;
     switch (this.state) {
-      case 'away': return this.route ? `🚚 next tipper ${Math.max(1, Math.round(this.timer))} s` : '';
+      case 'away':
+        if (!this.route || this.mode === 'off') return '';
+        if (this.mode === 'call' && !this.called) return `🚚 on call · ${this._hornKey()} ${this._hornKey()} to send for one`;
+        return `🚚 next tipper ${Math.max(1, Math.round(this.timer))} s`;
       case 'arriving': return '🚚 tipper arriving';
       case 'waiting': return `🚚 waiting · ${this._hornKey()} ${this._hornKey()} to call in`;
       case 'planning': return this.planWhy === 'in' ? '🚚 coming in' : '🚚 leaving';
