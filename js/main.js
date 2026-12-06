@@ -196,7 +196,7 @@ async function startGame(opts, setup) {
   try {
     const g = new Game(renderer, input, {
       ...opts,
-      settings: { quality: settings.graphics.quality, shadows: settings.graphics.shadows, fov: settings.graphics.fov, autoLook: settings.graphics.autoLook, hud: { ...settings.hud } },
+      settings: { quality: settings.graphics.quality, shadows: settings.graphics.shadows, fov: settings.graphics.fov, autoLook: settings.graphics.autoLook, sway: settings.graphics.sway, hud: { ...settings.hud } },
     });
     await g.init(progress);
     game = g;

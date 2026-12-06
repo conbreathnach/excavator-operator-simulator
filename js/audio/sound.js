@@ -170,6 +170,7 @@ export class Sound {
     this._alarmT = 0;
     this._lastBlows = 0;
     this._hitLatch = 0;
+    this._thudLatch = 0;
     this._birdT = 3;
     this._ambient = null;
     this.inCab = true;
@@ -525,6 +526,14 @@ export class Sound {
       if (game.input.rumble) game.input.rumble(fx.hit * 0.8, fx.hit * 0.4, 90);
     }
     this._hitLatch -= dt;
+    // the bucket landing on the ground: a dull thump, felt through the seat
+    if (fx.thud > 0.1 && this._thudLatch <= 0) {
+      this.impact('soil', fx.thud, dist);
+      this._play(this.bufs.boom, 0.25 * fx.thud * this.sizeGain, 1.1 + Math.random() * 0.2);
+      this._thudLatch = 0.3;
+      if (game.input.rumble) game.input.rumble(fx.thud * 0.9, fx.thud * 0.5, 110);
+    }
+    this._thudLatch -= dt;
     S(this.auger.g.gain, clamp((fx.auger || 0) * 0.04, 0, 0.04), 0.1);
     S(this.auger.o.frequency, 30 + Math.abs(w.augerSpin || 0) * 9, 0.1);
     S(this.vibe.g.gain, (fx.vibe || 0) * 0.12, 0.05);

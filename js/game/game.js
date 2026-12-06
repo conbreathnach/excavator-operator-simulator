@@ -107,6 +107,9 @@ export class Game {
     this.particles = new SoilParticles(scene, terrain, 700);
     this.dust = new Dust(scene, 160);
     this.particles.dust = this.dust;
+    // diesel exhaust from the stack
+    this.smoke = new Dust(scene, 90);
+    this.smoke.setColor(0.05, 0.048, 0.045);
     const cols = soilColors(this.mapDef.palette);
     // the palette is in sRGB (the ground textures are painted from it); the clods and the
     // falling soil are lit as they are, so they get the linear colour
@@ -146,6 +149,7 @@ export class Game {
     this.camRig.statics = this.statics;
     if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
     if (this.settings.autoLook === false) this.camRig.autoLook = false;
+    if (typeof this.settings.sway === 'number') this.camRig.sway = this.settings.sway;
     this.hud = new Hud(document.getElementById('ui'));
     this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
     this.hud.onAction = (ev) => { if (!this.paused) this.handleEvent(ev); };
@@ -168,6 +172,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.dust.setPixelScale(h * this.renderer.getPixelRatio());
+    this.smoke.setPixelScale(h * this.renderer.getPixelRatio());
     this._pxH = h * this.renderer.getPixelRatio();
   }
 
@@ -253,10 +258,27 @@ export class Game {
     this.decor.update(dt, this.camera.position);
     this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
     this.dust.update(dt);
+    this._exhaust(dt);
+    this.smoke.update(dt);
     this.stream.sync(this.camera, this.sky.sunDir);
     this.hud.update(dt, this);
     this.emit('frame', dt);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // The exhaust: a faint plume at idle, grey while it works, and a dark puff when a heavy demand
+  // hits the engine before the turbo has spooled up (slam a lever after idling and it coughs).
+  _exhaust(dt) {
+    const ex = this.ex, eng = ex.engine, e = ex.rig.model.house.exhaust;
+    if (this.paused || !e || !eng.running || eng.rpm < 300) return;
+    this._smokeAcc = (this._smokeAcc || 0) + (1.2 + eng.load * 6 + eng.smoke * 24) * dt;
+    if (this._smokeAcc < 1) return;
+    const p = ex.rig.model.house.group.localToWorld((this._ev || (this._ev = new THREE.Vector3())).set(e[0], e[1], e[2]));
+    const s = ex.spec.s;
+    while (this._smokeAcc >= 1) {
+      this._smokeAcc -= 1;
+      this.smoke.puff(p.x, p.y + 0.04 * s, p.z, (0.22 + eng.smoke * 0.3) * (0.5 + 0.5 * s), Math.min(0.75, 0.05 + eng.load * 0.1 + eng.smoke * 0.55), 1.1 + eng.load * 0.8);
+    }
   }
 
   // grass and stones under the tracks and the bucket are pressed flat
@@ -468,9 +490,10 @@ export class Game {
   // ---------------------------------------------------------------- live changes from the menus
   applySettings(s) {
     const g = s.graphics;
-    this.settings = { ...this.settings, quality: this.settings.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, hud: { ...s.hud } };
+    this.settings = { ...this.settings, quality: this.settings.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, sway: g.sway, hud: { ...s.hud } };
     this.camRig.fovCab = g.fov;
     this.camRig.autoLook = g.autoLook;
+    this.camRig.sway = g.sway ?? 1;
     this.sky.setShadowQuality(g.shadows);
     this.hud.showLevers = s.hud.levers;
     this.hud.showHelp = s.hud.help;

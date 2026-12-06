@@ -20,6 +20,12 @@ const _sn = { x: 0, y: 1, z: 0, item: null };
 const _q1 = new THREE.Quaternion(), _qInv = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
+// how strongly each joint's oil column lets the arm nod past a hard stop
+const FLEX_GAIN = { boom: 0.9, stick: 0.5, swing: 0.35 };
+// The ground springs under the tracks are several times softer than firm ground (so the contact
+// solver stays stable), which would let the arm's reactions rock the machine several times too
+// far; this brings a hard stop of a loaded boom back to the degree or two a real machine gives.
+const REACT_GAIN = 0.5;
 
 export class Excavator {
   constructor(env, opts) {
@@ -82,7 +88,19 @@ export class Excavator {
     // probe contact: a single probe can carry the whole machine at ~5 cm
     this.kp = W / 0.05;
     this.cp = 2 * 0.6 * Math.sqrt(this.kp * M * 0.25);
-    this.engine = { rpm: 900, target: 900, idleTimer: 0, load: 0, running: true, crank: 0, autoIdle: true, hours: 0, fuel: 1 };
+    this.engine = { rpm: 900, target: 900, idleTimer: 0, load: 0, running: true, crank: 0, autoIdle: true, hours: 0, fuel: 1, sag: 0, smoke: 0 };
+    // weight: the main spools lag the levers, the joints speed up and slow down only as fast as
+    // the cylinders can move the arm's inertia, the arm flexes on its oil columns, and whatever
+    // the arm and house do pushes back on the undercarriage
+    this.spool = { boom: 0, stick: 0, bucket: 0 };
+    this.flex = { boom: 0, stick: 0, swing: 0 };
+    this.flexV = { boom: 0, stick: 0, swing: 0 };
+    this._flexDrive = { boom: 0, stick: 0, swing: 0 };
+    this._qdPrev = { boom: 0, stick: 0, swing: 0 };
+    this.jointI = { boom: 1, stick: 1, bucket: 1 };
+    this._accB = V(); this._angB = V(); this._vPrev = V(); this._wPrev = V();
+    this._react = null;
+    this._toolHeld = 0;
     this.rpmIdle = 950;
     this.rpmWork = spec.klass === 'mini' ? 2300 : spec.klass === 'mass' ? 1800 : 1950;
     this.engine.rpm = this.rpmIdle;
@@ -120,6 +138,7 @@ export class Excavator {
     this._houseBox = null;
     this._buildProbes();
     this.work.onToolChanged();
+    this._settleDynamics();
     this._poseLocal();
     this._finishPose();
     if (this.env.physics && this.env.physics.ex === this) this.env.physics.setMachine(this);
@@ -184,6 +203,7 @@ export class Excavator {
   // ------------------------------------------------------------------ placement
   place(x, z, yaw = 0) {
     const t = this.env.terrain;
+    this._settleDynamics();
     this.R.setFromAxisAngle(V(0, 1, 0), yaw);
     let hmax = -1e9;
     for (const c of this.contacts) {
@@ -199,7 +219,18 @@ export class Excavator {
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     for (const p of this.probes) p.init = false;
     this.work.resetMotion();
+    this._settleDynamics();
     this._finishPose();
+  }
+
+  // forget the arm's motion history (after a teleport, a restore or a tool change), so nothing
+  // reads a jump in the pose as a violent acceleration
+  _settleDynamics() {
+    for (const k in this.flex) { this.flex[k] = 0; this.flexV[k] = 0; this._flexDrive[k] = 0; this._qdPrev[k] = this.qd[k] || 0; }
+    for (const k in this.spool) this.spool[k] = this.qd[k] || 0;
+    this._react = null;
+    this._accB.set(0, 0, 0); this._angB.set(0, 0, 0);
+    this._vPrev.copy(this.v); this._wPrev.copy(this.w);
   }
 
   // raise the boom until the attachment clears the ground (spawning / restoring)
@@ -233,6 +264,7 @@ export class Excavator {
     q.stick = clamp(-1.75, L.stick[0], L.stick[1]);
     q.bucket = clamp(-0.9, L.bucket[0], L.bucket[1]);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
+    this._settleDynamics();
     for (const c of this.contacts) { c.dt = c.dl = 0; c.on = false; c.fn = 0; }
     this._poseLocal();
   }
@@ -267,7 +299,7 @@ export class Excavator {
     // a starved engine dies within a second (the pumps drag it down); a restart cranks on the starter first
     if (eng.crank > 0) eng.crank = Math.max(0, eng.crank - dt);
     eng.target = !eng.running ? 0 : eng.crank > 0 ? 190 : (eng.autoIdle && eng.idleTimer > 4 ? this.rpmIdle : this.rpmWork);
-    const tgt = Math.max(0, eng.target - eng.load * 140);
+    const tgt = Math.max(0, eng.target - eng.load * 140 - eng.sag);
     eng.rpm += clamp(tgt - eng.rpm, (eng.running ? -900 : -2400) * dt, 1400 * dt);
     const rpmF = clamp((eng.rpm - 500) / (this.rpmWork - 500), 0, 1.05);
     const dm = {
@@ -282,8 +314,9 @@ export class Excavator {
     this.flow = Math.min(total, cap) / cap;
     const fl = share * rpmF;
     this.rpmF = rpmF;
-    // ---- arm cylinders: joint rate = cylinder speed / (dL/dangle), spool lag, end cushioning
-    const lagK = 1 - Math.exp(-dt / 0.09);
+    // ---- arm cylinders: joint rate = cylinder speed / (dL/dangle), spool lag, end cushioning.
+    // The pilot pressure moves the main spools a beat behind the levers (longer on big machines)
+    const lagK = 1 - Math.exp(-dt / (0.07 + 0.05 * spec.s));
     const jointRate = (name, cmd, dLdA) => {
       if (Math.abs(cmd) < 1e-3) return 0;
       const vmax = this.cylSpeed[name][cmd > 0 ? 0 : 1];
@@ -307,9 +340,28 @@ export class Excavator {
     const st = this.stall;
     // horsepower control: above ~45 % of relief pressure the pump trades flow for pressure
     const hp = (j) => clamp(0.45 / Math.max(0.45, this.press[j]), 0.35, 1);
-    qd.boom += (cushion('boom', tBoom * st.boom * hp('boom')) - qd.boom) * lagK;
-    qd.stick += (cushion('stick', tStick * st.stick * hp('stick')) - qd.stick) * lagK;
-    qd.bucket += (cushion('bucket', tBucket * st.bucket * hp('bucket')) - qd.bucket) * lagK;
+    const want = this._want || (this._want = { boom: 0, stick: 0, bucket: 0 });
+    want.boom = cushion('boom', tBoom * st.boom * hp('boom'));
+    want.stick = cushion('stick', tStick * st.stick * hp('stick'));
+    want.bucket = cushion('bucket', tBucket * st.bucket * hp('bucket'));
+    // then the arm only speeds up and slows down as fast as the cylinders can swing its inertia:
+    // a full bucket out at full reach is slow to get going and carries on a little when you let
+    // go; gravity helps one way and holds back the other. The port reliefs stop it harder than
+    // the pump can start it, and the end-of-stroke cushions harder still.
+    this._jointInertia();
+    const tmax = this._tmax();
+    for (const j of ['boom', 'stick', 'bucket']) {
+      const sp = (this.spool[j] += (want[j] - this.spool[j]) * lagK);
+      const d = sp - qd[j];
+      if (d === 0) continue;
+      const slowing = qd[j] !== 0 && (d > 0) !== (qd[j] > 0);
+      const k = slowing ? 1.1 : 0.75;
+      const tq = Math.max(0.15 * k * tmax[j], k * tmax[j] + Math.sign(d) * this.tauExt[j]);
+      let a = tq / this.jointI[j];
+      const [lo, hi] = this.limits[j];
+      if ((qd[j] > 0 && hi - q[j] < 0.1) || (qd[j] < 0 && q[j] - lo < 0.1)) a *= 3;
+      qd[j] += clamp(d, -a * dt, a * dt);
+    }
     // relief: huge external torques slowly back-drive a stalled joint
     for (const j of ['boom', 'stick', 'bucket']) {
       const over = this.press[j] - 1.3;
@@ -335,6 +387,7 @@ export class Excavator {
     simple('blade', c.blade, 0.55);
     simple('tilt', this.rig.tilt ? c.tilt : 0, 0.9);
     simple('rotate', this.rig.tilt || this.rig.tool.kind === 'grapple' ? c.rotate : 0, 1.6);
+    this._flexStep(dt);
     const prev = { boom: q.boom, stick: q.stick, bucket: q.bucket, offset: q.offset, tilt: q.tilt, swing: q.swing, rotate: q.rotate, blade: q.blade };
     for (const n of ['boom', 'stick', 'bucket', 'offset', 'blade', 'tilt']) {
       q[n] += qd[n] * dt;
@@ -361,6 +414,9 @@ export class Excavator {
     if (pen > 0.001 && pen > (this._lastPen || 0) + 0.0005) {
       Object.assign(q, prev);
       qd.boom *= -0.1; qd.stick *= -0.1; qd.bucket *= -0.1; qd.swing = 0; qd.offset = 0; qd.tilt = 0; qd.blade = 0;
+      for (const k in this.spool) this.spool[k] = qd[k];
+      for (const k in this.flex) { this.flex[k] = 0; this.flexV[k] = 0; }
+      this._react = null;
       this._poseLocal();
       this._lastPen = this._selfCollision();
       this.work.bump(0.6);
@@ -375,6 +431,7 @@ export class Excavator {
     // tool work produces external forces (base frame)
     this.extForces.length = 0;
     this.work.preStep(dt);
+    this._reactions(dt);
     // pushes from loose objects (pallets, boulders, logs...) and loads hanging on the tool
     if (this.env.physics) this.env.physics.applyMachineForces(this);
     // ---- base physics substeps
@@ -383,6 +440,7 @@ export class Excavator {
     for (let i = 0; i < nsub; i++) this._stepBase(h, false);
     for (const p of this.probes) p.fAcc.multiplyScalar(1 / nsub);
     this._jointLoads(dt);
+    this._baseAccel(dt);
     // ---- final world pose
     this._finishPose();
     this.work.postStep(dt);
@@ -390,7 +448,13 @@ export class Excavator {
     for (const side of [0, 1]) this.trackOff[side] += this.belt[side] * dt;
     this.speed = Math.hypot(this.v.x, this.v.z);
     this.stats.dist += this.speed * dt;
+    const load0 = eng.load;
     eng.load = clamp(this.flow * 0.5 + Math.max(this.press.boom, this.press.stick, this.press.bucket) * 0.5 + (Math.abs(this.belt[0]) + Math.abs(this.belt[1])) * 0.1, 0, 1.2);
+    // a sudden heavy demand drags the revs down before the governor and the turbo catch up, and
+    // the stack puffs dark smoke until the boost comes in
+    const jump = eng.running && eng.crank <= 0 ? Math.max(0, eng.load - load0) : 0;
+    eng.sag = clamp(eng.sag + jump * 420 - 380 * dt, 0, 230);
+    eng.smoke = clamp(eng.smoke + jump * 2.2 + (Math.max(0, eng.target - eng.rpm) * 0.002 - 1.3) * dt, 0, 1);
     eng.hours += dt / 3600;
     // share of the tank burnt per second of real diesel use (about 12 L/h digging on a 20 t machine); the game scales it
     eng.burn = (0.000004 + eng.load * 0.000008) * (eng.rpm / 2000);
@@ -398,9 +462,15 @@ export class Excavator {
     // overload warning device: the load moment is getting close to tipping the machine while
     // the attachment hangs free (resting on the ground or working in it, it props the machine)
     this.loadMoment = damp(this.loadMoment, this._stability(), 8, dt);
-    let rests = false;
-    for (const p of this.probes) if (p.on && p.kind !== 'house' && p.kind !== 'houseHi' && p.kind !== 'under') { rests = true; break; }
-    if (!rests) for (const c of this.work.cutters) if (c.engaged > 0.02) { rests = true; break; }
+    let rests = false, held = false;
+    for (const p of this.probes) {
+      if (!p.on || p.kind === 'house' || p.kind === 'houseHi' || p.kind === 'under') continue;
+      rests = true;
+      if (p.kind !== 'blade') { held = true; break; }
+    }
+    if (!rests) for (const c of this.work.cutters) if (c.engaged > 0.02) { rests = true; held = true; break; }
+    if (!held) for (const c of this.work.cutters) if (c.engaged > 0.02 || c.cutting) { held = true; break; }
+    this._toolHeld = held ? 1 : 0;
     // (like the real devices it warns at about the rated load: 75-80 % of the tipping load)
     this.overload = eng.running && !rests && this.loadMoment > 0.8 && this.tilt < 0.6;
   }
@@ -436,6 +506,102 @@ export class Excavator {
     return Math.min(worst, 9);
   }
 
+  // the most torque the cylinders put on each joint at working pressure
+  _tmax() {
+    if (this.tmax) return this.tmax;
+    const s = this.spec, M = this.mass, digF = s.maxDigForce * 1000;
+    return (this.tmax = {
+      boom: 1.7 * M * GRAV * this.arm.Lb * 0.5,
+      stick: 0.8 * digF * (this.arm.Ls + s.bucketR),
+      bucket: digF * s.bucketR,
+      swing: 0.35 * M * GRAV * 1.2,
+    });
+  }
+
+  // moments of inertia of the arm about each pin, from where its parts and the load are now
+  _jointInertia() {
+    const P = this._partP, piv = this.piv, I = this.jointI;
+    if (!P || !piv || !piv.boom.ok) return;
+    const B = P[1], S = P[2], T = P[3];
+    const Lb = this.arm.Lb, Ls = this.arm.Ls, R2 = 0.1 * this.spec.bucketR * this.spec.bucketR;
+    I.boom = B.m * (B.p.distanceToSquared(piv.boom.o) + Lb * Lb / 16) + S.m * (S.p.distanceToSquared(piv.boom.o) + Ls * Ls / 12) + T.m * (T.p.distanceToSquared(piv.boom.o) + R2) + 1;
+    I.stick = S.m * (S.p.distanceToSquared(piv.stick.o) + Ls * Ls / 12) + T.m * (T.p.distanceToSquared(piv.stick.o) + R2) + 1;
+    I.bucket = T.m * (T.p.distanceToSquared(piv.bucket.o) + R2) + 1;
+  }
+
+  // The arm on its oil columns: stop it hard and it nods on past and springs back; a jolt through
+  // the tracks or the machine rocking makes it bob. Resting on or working in the ground, it can't.
+  _flexStep(dt) {
+    const fx = this.flex, fv = this.flexV, fd = this._flexDrive, qd = this.qd, piv = this.piv;
+    const tmax = this._tmax(), I = this.jointI;
+    // what the base's own motion does to the boom (about its pin): the arm's mass lags behind
+    let cb = 0;
+    if (piv && piv.boom.ok && this._partP) {
+      const B = this._partP[1], S = this._partP[2], T = this._partP[3], m = B.m + S.m + T.m;
+      const r = _tmp.set(0, 0, 0).addScaledVector(B.p, B.m).addScaledVector(S.p, S.m).addScaledVector(T.p, T.m).multiplyScalar(1 / m).sub(piv.boom.o);
+      const r2 = Math.max(1, r.lengthSq());
+      cb = -_tmp2.crossVectors(r, this._accB).dot(piv.boom.a) / r2 - this._angB.dot(piv.boom.a);
+    }
+    const held = this._toolHeld > 0;
+    const om = this._flexW || (this._flexW = { boom: 0, stick: 0, swing: 0 });
+    om.boom = Math.min(45, Math.sqrt((85 * tmax.boom) / I.boom));
+    om.stick = Math.min(45, Math.sqrt((100 * tmax.stick) / I.stick));
+    om.swing = (2 * Math.PI * 1.8) / Math.sqrt(this._swingInertiaFactor() * this.spec.s);
+    const lp = 1 - Math.exp(-dt / 0.05);
+    const n = 4, h = dt / n;
+    for (const j of ['boom', 'stick', 'swing']) {
+      const acc = clamp((qd[j] - this._qdPrev[j]) / Math.max(dt, 1e-4), -12, 12);
+      this._qdPrev[j] = qd[j];
+      fd[j] += (acc + (j === 'boom' ? clamp(cb, -12, 12) : 0) - fd[j]) * lp;
+      const w = om[j], z = held ? 1.5 : j === 'swing' ? 0.3 : 0.18, g = (held ? 0.15 : 1) * FLEX_GAIN[j];
+      for (let i = 0; i < n; i++) {
+        fv[j] += (-w * w * fx[j] - 2 * z * w * fv[j] - g * fd[j]) * h;
+        fx[j] += fv[j] * h;
+      }
+      if (Math.abs(fx[j]) > 0.03) { fx[j] = Math.sign(fx[j]) * 0.03; fv[j] *= 0.5; }
+    }
+  }
+
+  // Whatever the arm and the house do pushes back on the undercarriage: swing a loaded bucket
+  // round and the machine leans away from it, stop a loaded boom hard and the whole machine
+  // nods, lift fast and it squats. (-m a of each moving part, applied where that part is.)
+  _reactions(dt) {
+    const P = this._partP;
+    if (!P || dt < 1e-4) return;
+    let H = this._react;
+    if (!H) {
+      this._react = P.map((pt) => ({ p1: pt.p.clone(), p2: pt.p.clone(), a: V(), n: 0, ef: { pb: V(), f: V(), chain: [] } }));
+      return;
+    }
+    const k = 1 / (dt * dt);
+    for (let i = 0; i < P.length; i++) {
+      const h = H[i], p = P[i].p, m = P[i].m;
+      if (h.n >= 1) {
+        _tmp.copy(p).addScaledVector(h.p1, -2).add(h.p2).multiplyScalar(k);
+        if (_tmp.lengthSq() > 1600) _tmp.setLength(40);
+        h.a.lerp(_tmp, 0.5);
+        if (m * h.a.length() > 20) {
+          h.ef.pb.copy(p);
+          h.ef.f.copy(h.a).multiplyScalar(-m * REACT_GAIN);
+          this.extForces.push(h.ef);
+        }
+      }
+      h.p2.copy(h.p1); h.p1.copy(p);
+      if (h.n < 2) h.n++;
+    }
+  }
+
+  // the base's own acceleration (base frame), felt by the arm through its pins
+  _baseAccel(dt) {
+    if (dt < 1e-4) return;
+    _q1.copy(this.R).invert();
+    _tmp.subVectors(this.v, this._vPrev).multiplyScalar(1 / dt).applyQuaternion(_q1).clampLength(0, 30);
+    this._accB.lerp(_tmp, 0.5);
+    _tmp.subVectors(this.w, this._wPrev).multiplyScalar(1 / dt).applyQuaternion(_q1).clampLength(0, 30);
+    this._angB.lerp(_tmp, 0.5);
+    this._vPrev.copy(this.v); this._wPrev.copy(this.w);
+  }
+
   _swingInertiaFactor() {
     const reach = Math.max(1, this.work.toolReach());
     const load = this.work.loadMass() + this.work.toolMass();
@@ -453,7 +619,7 @@ export class Excavator {
     const hs = this.work.hangSwing;
     this._hangDir = (this._hangDir || V()).set(hs.x, -1, hs.z).normalize().applyQuaternion(_qInv);
     this.rig.pose({
-      swing: q.swing, boom: q.boom, stick: q.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
+      swing: q.swing + this.flex.swing, boom: q.boom + this.flex.boom, stick: q.stick + this.flex.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
       tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, saw: this.work.saw.phase,
       trackL: this.trackOff[0], trackR: this.trackOff[1], leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
       hangDir: this._hangDir,
@@ -494,10 +660,15 @@ export class Excavator {
     }
     out.set(0, 0, 0);
     let tot = 0;
-    for (const pt of this._massParts) {
+    // the moving parts (house, boom, stick, tool + load) are kept for the arm's inertia and the
+    // reactions on the undercarriage
+    const P = this._partP || (this._partP = [0, 1, 2, 3].map(() => ({ p: V(), m: 0 })));
+    for (let i = 0; i < this._massParts.length; i++) {
+      const pt = this._massParts[i];
       _tmp.copy(pt.p).applyMatrix4(pt.obj.matrixWorld);
       out.addScaledVector(_tmp, pt.w * M);
       tot += pt.w * M;
+      if (i > 0) { P[i - 1].p.copy(_tmp); P[i - 1].m = pt.w * M; }
     }
     // kept apart for the load moment: the machine itself, and what hangs on the coupler
     (this.comBase || (this.comBase = V())).copy(out).multiplyScalar(1 / tot);
@@ -506,6 +677,7 @@ export class Excavator {
     this.work.toolCOM(_tmp);
     (this.comTool || (this.comTool = V())).copy(_tmp);
     this.massTool = tm;
+    P[3].p.copy(_tmp); P[3].m = tm;
     out.addScaledVector(_tmp, tm);
     tot += tm;
     this.totalMass = tot;
@@ -730,6 +902,10 @@ export class Excavator {
         // knocks for the camera and the sound
         const vn = _pv.crossVectors(w, c.rW).add(vc).add(c.vrW).dot(c.nW);
         if (vn < -0.25) this.work.bump(Math.min(1, -vn * 0.8));
+      } else if (c.pr.kind !== 'blade') {
+        // the bucket (or the arm) coming down on firm ground
+        const vn = _pv.crossVectors(w, c.rW).add(vc).add(c.vrW).dot(c.nW);
+        if (vn < -0.3) this.work.thud(Math.min(1, (-vn - 0.2) * 0.9) * (0.55 + 0.45 * Math.min(1.3, this.spec.s)));
       }
     }
     const capJ = 1.8 * M * GRAV * h, capW = 4 * M * GRAV * h;
@@ -815,13 +991,7 @@ export class Excavator {
     addT('boom', stickC, fS); addT('stick', stickC, fS);
     const fT = g.clone().multiplyScalar(tm);
     addT('boom', toolC, fT); addT('stick', toolC, fT); addT('bucket', toolC, fT);
-    const s = this.spec, digF = s.maxDigForce * 1000;
-    const tmax = this.tmax || (this.tmax = {
-      boom: 1.7 * M * GRAV * this.arm.Lb * 0.5,
-      stick: 0.8 * digF * (this.arm.Ls + s.bucketR),
-      bucket: digF * s.bucketR,
-      swing: 0.35 * M * GRAV * 1.2,
-    });
+    const tmax = this._tmax();
     for (const j of ['boom', 'stick', 'bucket', 'swing']) {
       const dir = this.cmdDir[j];
       // boom-down pushes on the rod side of the cylinders (half the area) against a lowering
@@ -908,6 +1078,7 @@ export class Excavator {
     if (d.stats) Object.assign(this.stats, d.stats);
     if (d.work) this.work.restore(d.work);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
+    this._settleDynamics();
     this._poseLocal();
     for (let i = 0; i < 20; i++) this._stepBase(1 / 240, true);
     for (const p of this.probes) p.init = false;

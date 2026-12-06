@@ -461,6 +461,7 @@ function buildHouse(spec, livery, M, arm) {
   boomBase.add(boomBaseMesh);
 
   // exhaust stack & air cleaner
+  const exhaust = H.zeroTail ? [Wh * 0.32, hoodY + 0.18 * s, zCW + 0.2 * s] : [Wh * 0.3, hoodY + 0.36 * s, zCW - 0.25 * s];
   if (!H.zeroTail) {
     pb.add(G.xf(G.lathe([[0.065 * s, 0], [0.065 * s, 0.32 * s], [0.07 * s, 0.34 * s], [0.07 * s, 0.38 * s]], 14), Wh * 0.3, hoodY - 0.02 * s, zCW - 0.25 * s), 0x2a2a2a);
     pb.add(G.xf(G.lathe([[0.09 * s, 0], [0.1 * s, 0.05 * s], [0.1 * s, 0.25 * s], [0.08 * s, 0.3 * s], [0.03 * s, 0.32 * s]], 14), -Wh * 0.05, hoodY - 0.02 * s, zCW - 0.55 * s), 0x2c2c2c);
@@ -495,7 +496,7 @@ function buildHouse(spec, livery, M, arm) {
   decal.position.set(0, cwTop * 0.82, R + 0.006 * s);
   if (!H.zeroTail) grp.add(decal);
 
-  return { group: grp, boomBase, F, zFront, floorY, roofY, hoodY, rcTop, deckT, zCW, R, Wh };
+  return { group: grp, boomBase, F, zFront, floorY, roofY, hoodY, rcTop, deckT, zCW, R, Wh, exhaust };
 }
 
 // --------------------------------------------------------------------------- cab / canopy

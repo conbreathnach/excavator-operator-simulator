@@ -61,6 +61,13 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - a lorry body catches the stream and the load builds up in it.
 
 **Physics**
+- The machine has weight:
+  - the main spools follow the levers a beat behind, and the arm only speeds up and slows down as fast as the cylinders can move its mass. A full bucket out at full reach is slow to get going and carries on a little when you let go;
+  - whatever the arm and the house do pushes back on the undercarriage. Stop a loaded boom hard and the whole machine nods on its tracks, lift fast and it squats, swing a loaded bucket round and it leans away;
+  - the arm flexes on its oil: stop it sharply and it nods on past and springs back, stop a swing and it wobbles back, drive over a bump and it bobs;
+  - in the cab your head sways a little as the machine starts, stops, rocks and bumps (**Settings → Graphics → Head movement in the cab** turns it down or off);
+  - load the engine suddenly and it lugs down before the governor catches up, and the stack puffs dark smoke until the turbo spools up;
+  - the bucket landing on firm ground gives a dull thump you hear and feel through the controller.
 - Collisions between every part of the machine (house, tracks, boom, stick, tool) and the ground, buildings, cabins, fences and loose objects.
 - Real loads on the machine:
   - press down hard enough and the tracks lift off the ground;

@@ -283,7 +283,7 @@ export class ToolWork {
     this._hangVel = V();
     this._hangP = [V(), V()];
     this._hangInit = 0;
-    this.fx = { cut: 0, scrape: 0, spill: 0, blows: 0, rock: 0, auger: 0, vibe: 0, scoop: 0, dozer: 0, magnet: 0, hit: 0, saw: 0, sawCut: 0 };
+    this.fx = { cut: 0, scrape: 0, spill: 0, blows: 0, rock: 0, auger: 0, vibe: 0, scoop: 0, dozer: 0, magnet: 0, hit: 0, thud: 0, saw: 0, sawCut: 0 };
     // grapple saw: phase 0 stowed .. 1 through the cut; state idle / cut / back
     this.saw = { phase: 0, state: 'idle', t: 0, T: 1, hold: 0, latch: false, target: null, cuts: 0, msg: '', msgT: 0 };
     this.shake = 0; this.shakeOffset = 0; this._shakePh = 0;
@@ -446,6 +446,8 @@ export class ToolWork {
   }
 
   bump(v) { this.fx.hit = Math.max(this.fx.hit, v); }
+  // the tool or the arm landing on the ground (a dull thump through the machine)
+  thud(v) { this.fx.thud = Math.max(this.fx.thud, v); }
 
   // what each kind of probe collides with
   probeSurface(pr, x, z) {
@@ -777,7 +779,7 @@ export class ToolWork {
     const ex = this.ex, t = this.t, rig = ex.rig, tool = rig.tool;
     const fx = this.fx;
     fx.cut = damp(fx.cut, 0, 6, dt); fx.scrape = damp(fx.scrape, 0, 8, dt); fx.spill = damp(fx.spill, 0, 5, dt);
-    fx.rock = damp(fx.rock, 0, 8, dt); fx.hit = damp(fx.hit, 0, 10, dt); fx.scoop = 0; fx.dozer = damp(fx.dozer, 0, 5, dt);
+    fx.rock = damp(fx.rock, 0, 8, dt); fx.hit = damp(fx.hit, 0, 10, dt); fx.thud = damp(fx.thud, 0, 10, dt); fx.scoop = 0; fx.dozer = damp(fx.dozer, 0, 5, dt);
     // reach for swing inertia
     rig.tool.group.getWorldPosition(_a);
     rig.model.houseG.getWorldPosition(_b);

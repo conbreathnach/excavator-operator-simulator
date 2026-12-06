@@ -6,6 +6,7 @@ import { clamp, damp, wrapAngle } from '../core/util.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const _a = V(), _b = V(), _c = V(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
+const _d = V(), _f = V(), _g = V(), _q3 = new THREE.Quaternion(), _q4 = new THREE.Quaternion(), _q5 = new THREE.Quaternion();
 
 export const CAMERA_MODES = ['cab', 'chase', 'orbit'];
 
@@ -26,6 +27,7 @@ export class CameraRig {
     this.orbit = { yaw: 2.4, pitch: 0.38, dist: 16, target: V() };
     this.chase = { pos: V(), init: false };
     this.shake = 0;
+    this.sway = 1; // how much the operator's head moves with the cab's accelerations (settings)
     this._time = 0;
     this.statics = null; // set by the game: walls and cabins the outside cameras must not see through
     this._occ = { chase: 1, orbit: 1 };
@@ -98,9 +100,20 @@ export class CameraRig {
       const rpmK = ex.engine.rpm / 2000;
       const vib = (0.0006 + 0.0012 * ex.engine.load) * rpmK + this.shake * 0.006;
       this.shake = damp(this.shake, 0, 8, dt);
-      _e.set(pitch + Math.sin(this._time * 83) * vib, yaw + Math.sin(this._time * 61 + 1) * vib * 0.6, Math.sin(this._time * 47) * vib * 0.5, 'YXZ');
+      const hm = this._head(dt, eye, qh);
+      // trundling over the track links: a judder that quickens with the belt speed (steel
+      // tracks clatter, rubber ones only hum)
+      const bs = Math.max(Math.abs(ex.belt[0]), Math.abs(ex.belt[1]));
+      let jud = 0;
+      if (bs > 0.02 && this.sway > 0) {
+        this._jud = ((this._jud || 0) + (bs / (0.19 * s + 0.03)) * dt * Math.PI * 2) % 1000;
+        const amp = (ex.spec.track.rubber ? 0.0012 : 0.0032) * Math.min(1, bs / 0.8) * Math.min(1, this.sway);
+        jud = (Math.sin(this._jud) + 0.4 * Math.sin(this._jud * 2.7 + 1.3)) * amp;
+      }
+      _e.set(pitch + hm.pitch + jud * 0.5 + Math.sin(this._time * 83) * vib, yaw + hm.yaw + Math.sin(this._time * 61 + 1) * vib * 0.6, hm.roll + Math.sin(this._time * 47) * vib * 0.5, 'YXZ');
       cam.quaternion.copy(qh).multiply(_q2.setFromEuler(_e));
-      cam.position.copy(eye);
+      cam.position.copy(eye).add(hm.pos);
+      cam.position.y += jud;
       this._fov(this.fovCab, 0.04);
       return;
     }
@@ -140,6 +153,64 @@ export class CameraRig {
     cam.lookAt(o.target);
     this._fov(this.fovOut, 0.2);
     void wrapAngle;
+  }
+
+  // The operator's head on the seat. It lags the cab's accelerations a little and settles back:
+  // pushed back as the machine pulls away, thrown forward when it stops, a bob over every bump, a
+  // lurch when a loaded boom is stopped hard or the bucket lands. Rotations lag a touch too.
+  // (sway: 0 = head bolted to the cab, 1 = as felt in a real seat)
+  _head(dt, eye, qh) {
+    const H = this.head || (this.head = {
+      p1: V(), p2: V(), n: 0, d: V(), dv: V(), a: V(), q1: new THREE.Quaternion(), w1: V(), al: V(), r: V(), rv: V(),
+      out: { pos: V(), pitch: 0, yaw: 0, roll: 0 },
+    });
+    const out = H.out, k = this.sway;
+    if (!(dt > 0) || dt > 0.1 || k <= 0 || H.p1.distanceToSquared(eye) > 0.25) {
+      // a jump (teleport, new machine) or a stall in the frame rate: start over
+      H.n = 0; H.d.set(0, 0, 0); H.dv.set(0, 0, 0); H.a.set(0, 0, 0); H.r.set(0, 0, 0); H.rv.set(0, 0, 0); H.w1.set(0, 0, 0); H.al.set(0, 0, 0);
+      H.p1.copy(eye); H.p2.copy(eye); H.q1.copy(qh);
+      out.pos.set(0, 0, 0); out.pitch = out.yaw = out.roll = 0;
+      return out;
+    }
+    const qi = _q3.copy(qh).invert();
+    if (H.n >= 2) {
+      // the eye's acceleration, in the cab's frame
+      const acc = _d.copy(eye).addScaledVector(H.p1, -2).add(H.p2).multiplyScalar(1 / (dt * dt)).clampLength(0, 30).applyQuaternion(qi);
+      H.a.lerp(acc, 0.5);
+      // the cab's angular acceleration (cab frame)
+      const dq = _q4.copy(qh).multiply(_q5.copy(H.q1).invert());
+      if (dq.w < 0) { dq.x = -dq.x; dq.y = -dq.y; dq.z = -dq.z; dq.w = -dq.w; }
+      const wv = _f.set(dq.x, dq.y, dq.z).multiplyScalar(2 / dt).applyQuaternion(qi);
+      H.al.lerp(_g.subVectors(wv, H.w1).multiplyScalar(1 / dt).clampLength(0, 40), 0.5);
+      H.w1.copy(wv);
+    } else if (H.n === 1) {
+      const dq = _q4.copy(qh).multiply(_q5.copy(H.q1).invert());
+      if (dq.w < 0) { dq.x = -dq.x; dq.y = -dq.y; dq.z = -dq.z; dq.w = -dq.w; }
+      H.w1.set(dq.x, dq.y, dq.z).multiplyScalar(2 / dt).applyQuaternion(qi);
+    }
+    H.p2.copy(H.p1); H.p1.copy(eye); H.q1.copy(qh);
+    if (H.n < 2) H.n++;
+    // head on the neck: a soft spring for moving, a stiffer one for turning
+    const w = 2 * Math.PI * 1.6, z = 0.5, wr = 2 * Math.PI * 3, zr = 0.7, n = 3, h = dt / n;
+    for (let i = 0; i < n; i++) {
+      H.dv.x += (-w * w * H.d.x - 2 * z * w * H.dv.x - k * H.a.x) * h;
+      H.dv.y += (-w * w * H.d.y - 2 * z * w * H.dv.y - k * H.a.y) * h;
+      H.dv.z += (-w * w * H.d.z - 2 * z * w * H.dv.z - k * H.a.z) * h;
+      H.d.addScaledVector(H.dv, h);
+      H.rv.x += (-wr * wr * H.r.x - 2 * zr * wr * H.rv.x - 0.3 * k * H.al.x) * h;
+      H.rv.y += (-wr * wr * H.r.y - 2 * zr * wr * H.rv.y - 0.3 * k * H.al.y) * h;
+      H.rv.z += (-wr * wr * H.r.z - 2 * zr * wr * H.rv.z - 0.3 * k * H.al.z) * h;
+      H.r.addScaledVector(H.rv, h);
+    }
+    const lim = 0.07;
+    if (H.d.length() > lim) { H.d.setLength(lim); H.dv.multiplyScalar(0.5); }
+    if (H.r.length() > 0.03) { H.r.setLength(0.03); H.rv.multiplyScalar(0.5); }
+    out.pos.copy(H.d).applyQuaternion(qh);
+    // the neck bends with the head: thrown forward it nods down, thrown sideways it tilts
+    out.pitch = H.d.z * 0.45 + H.r.x;
+    out.yaw = H.r.y;
+    out.roll = -H.d.x * 0.35 + H.r.z;
+    return out;
   }
 
   // f is the vertical field of view on a 16:9 screen; wider screens (phones in landscape) keep
