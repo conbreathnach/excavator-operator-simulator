@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import * as G from '../gfx/geom.js';
 import { getMaterials } from '../machine/materials.js';
-import { soilClumpTexture } from '../gfx/textures.js';
+import { soilMaterial } from '../gfx/textures.js';
 import { clamp, lerp, wrapAngle } from '../core/util.js';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
 import { glow } from '../machine/lamps.js';
@@ -94,7 +94,7 @@ function truckMaterials() {
     head: new THREE.MeshLambertMaterial({ color: 0xdfe3e6, emissive: 0x000000 }),
     tail: new THREE.MeshLambertMaterial({ color: 0x9a1612, emissive: 0x000000 }),
     amber: new THREE.MeshLambertMaterial({ color: 0xd8820f, emissive: 0x000000 }),
-    soil: new THREE.MeshLambertMaterial({ vertexColors: true, map: soilClumpTexture(128, 71) }),
+    soil: soilMaterial(128, 71, true),
   };
   MATS.soil.map.wrapS = MATS.soil.map.wrapT = THREE.RepeatWrapping;
   return MATS;
@@ -1080,7 +1080,8 @@ export class TruckSystem {
     if (_v.x < H.x0 || _v.x > H.x1 || _v.z < H.z0 || _v.z > H.z1) return false;
     const top = H.floor + H.heightAt(_v.x, _v.z);
     if (_v.y > top + 0.03 || _v.y < H.floor - 0.6) return false;
-    const cols = this.game.particles.colors;
+    // the heap is drawn with the soil texture over the palette colour, like the load in a bucket
+    const cols = (this.game.env && this.game.env.soilColors) || this.game.particles.colors;
     H.add(_v.x, _v.z, vol, type, cols[type] || cols[0]);
     this.audio.caught += vol;
     this._lastLoad = this.time;

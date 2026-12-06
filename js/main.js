@@ -426,6 +426,8 @@ if (params.get('map') || params.has('play')) {
   if (params.get('size')) lo.size = +params.get('size');
   if (params.get('tilt')) lo.tilt = params.get('tilt') === '1';
   if (params.get('thumb')) lo.thumb = params.get('thumb') === '1';
+  // a size the chosen attachment doesn't come in (?tool=grading keeps the bucket's) -> its usual one
+  fixLoadout({ machine, loadout: lo });
   if (params.get('q')) settings.graphics.quality = params.get('q');
   startGame({
     map: params.get('map') || 'countryside', seed: params.get('seed') || 'groundwork', machine, livery: params.get('liv') || 'yellow', loadout: lo,

@@ -9,7 +9,7 @@ const TYPE_COLORS = {
   [LOOSE_GRAVEL]: [0.55, 0.52, 0.47],
 };
 
-function clodGeometry() {
+export function clodGeometry() {
   const g = new THREE.IcosahedronGeometry(1, 0);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {

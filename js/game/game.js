@@ -12,6 +12,7 @@ import { Statics } from '../world/statics.js';
 import { Physics, loadRapier } from '../world/physics.js';
 import { Props } from '../world/props.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
+import { SoilStream } from '../gfx/soilstream.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
 import { Hud } from '../ui/hud.js';
@@ -107,7 +108,10 @@ export class Game {
     this.dust = new Dust(scene, 160);
     this.particles.dust = this.dust;
     const cols = soilColors(this.mapDef.palette);
-    this.particles.setColors(cols);
+    // the palette is in sRGB (the ground textures are painted from it); the clods and the
+    // falling soil are lit as they are, so they get the linear colour
+    this.particles.setColors(cols.map((c) => c.map((v) => Math.pow(v, 2.2))));
+    this.stream = new SoilStream(scene, terrain, this.particles, this.dust);
     this._mudOpts = { color: cols[0].map((c) => c * 0.62), size: 0.032 };
     const dc = cols[0];
     this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
@@ -125,7 +129,7 @@ export class Game {
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
     this.stickyBase = this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1;
-    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     this.env.trees = this.trees;
@@ -249,6 +253,7 @@ export class Game {
     this.decor.update(dt, this.camera.position);
     this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
     this.dust.update(dt);
+    this.stream.sync(this.camera, this.sky.sunDir);
     this.hud.update(dt, this);
     this.emit('frame', dt);
     this.renderer.render(this.scene, this.camera);
@@ -280,6 +285,7 @@ export class Game {
     this.trucks.step(dt);
     this.physics.step(dt);
     this.particles.update(dt);
+    this.stream.update(dt);
     this.terrain.relax(10);
     // on its side or roof for a while: the HUD offers the recovery crane
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;

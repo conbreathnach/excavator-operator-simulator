@@ -5,13 +5,15 @@
 //    from the engaged section ahead of the edge and the soil hardness.
 //  * Displacers: sample points on the bucket shell / blade face push loose material aside.
 //  * Payload: the bucket's real inner profile is clipped by a gravity-level free surface to
-//    find how much it can hold in its current orientation; the excess spills as clods.
+//    find how much it can hold in its current orientation; the excess runs over the lip as a
+//    falling curtain of soil (gfx/soilstream.js), rubble as lumps.
 //  * Auxiliary hydraulics: thumb, grapple, hammer, auger, compaction plate, magnet, shake.
 import * as THREE from 'three';
 import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
 import { clamp, damp, smoothstep } from '../core/util.js';
 import { offsetPath } from './attachments.js';
-import { soilClumpTexture } from '../gfx/textures.js';
+import { soilMaterial } from '../gfx/textures.js';
+import { clodGeometry } from '../gfx/particles.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
@@ -19,6 +21,7 @@ const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardnes
 export const TRACK_SINK = 0.015; // m: how far the tracks settle into firm ground (Excavator kn1)
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
 const _e = V(), _f = V(), _g = V();
+const _s1 = V(), _s2 = V(), _s3 = V(); // effects only: _scoopFx runs in the middle of _cut
 const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
 
 // ------------------------------------------------------------------ 2D polygon helpers
@@ -67,7 +70,7 @@ function resample(path, step) {
 
 let fillMat = null;
 function getFillMaterial() {
-  if (!fillMat) fillMat = new THREE.MeshLambertMaterial({ map: soilClumpTexture(128, 66), vertexColors: true });
+  if (!fillMat) fillMat = soilMaterial(128, 66, true);
   return fillMat;
 }
 
@@ -177,6 +180,58 @@ class FillMesh {
   }
 }
 
+// ------------------------------------------------------------------ soil rolling in over the teeth
+// Lumps carried over the cutting edge as the bucket fills. They ride in the bucket's own frame,
+// tumble in across the cut and sink into the load: only for show, the volume is already counted.
+let clodMat = null;
+class InflowClods {
+  constructor(parent) {
+    if (!clodMat) clodMat = soilMaterial(64, 67, false);
+    this.max = 56;
+    const m = new THREE.InstancedMesh(clodGeometry(), clodMat, this.max);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.max * 3), 3);
+    m.count = 0;
+    m.frustumCulled = false;
+    m.castShadow = true;
+    parent.add(m);
+    this.mesh = m;
+    this.list = [];
+    this._m = new THREE.Matrix4();
+    this._q = new THREE.Quaternion();
+    this._eu = new THREE.Euler();
+    this._p = V();
+    this._s = V();
+  }
+  // from, to: local points; up: local direction the lumps arc towards on the way in
+  spawn(from, to, up, size, col, life) {
+    if (this.list.length >= this.max) this.list.shift();
+    this.list.push({ f: from.clone(), t: to.clone(), up: up.clone(), s: size, c: col, life, age: 0, rx: Math.random() * 6, ry: Math.random() * 6, w: 4 + Math.random() * 6 });
+  }
+  update(dt) {
+    const L = this.list;
+    for (let i = L.length - 1; i >= 0; i--) if ((L[i].age += dt) >= L[i].life) L.splice(i, 1);
+    const m = this._m, q = this._q, e = this._eu, p = this._p, sc = this._s, ic = this.mesh.instanceColor;
+    for (let i = 0; i < L.length; i++) {
+      const o = L[i], k = o.age / o.life;
+      const ease = 1 - (1 - k) * (1 - k);
+      p.lerpVectors(o.f, o.t, ease).addScaledVector(o.up, Math.sin(k * Math.PI) * o.s * 1.6);
+      e.set(o.rx + o.age * o.w, o.ry + o.age * o.w * 0.6, 0);
+      q.setFromEuler(e);
+      const r = o.s * (1 - k * k * 0.8);
+      sc.set(r, r * 0.85, r);
+      m.compose(p, q, sc);
+      this.mesh.setMatrixAt(i, m);
+      ic.setXYZ(i, o.c[0], o.c[1], o.c[2]);
+    }
+    this.mesh.count = L.length;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (L.length) ic.needsUpdate = true;
+  }
+  clear() { this.list.length = 0; this.mesh.count = 0; }
+  dispose() { this.mesh.parent && this.mesh.parent.remove(this.mesh); this.mesh.dispose(); }
+}
+
 // ------------------------------------------------------------------ cutting edge
 class Cutter {
   constructor(obj, pts, dirLocal, opts) {
@@ -254,6 +309,9 @@ export class ToolWork {
   onToolChanged() {
     const ex = this.ex, rig = ex.rig, tool = rig.tool, s = ex.spec.s;
     if (this.fillMesh) { this.fillMesh.dispose(); this.fillMesh = null; }
+    if (this.inflow) { this.inflow.dispose(); this.inflow = null; }
+    this._inflowAcc = 0;
+    this._dribble = 0;
     this.cutters = [];
     this.displacers = [];
     const tchain = rig.loadout.tilt ? ['swing', 'boom', 'stick', 'bucket', 'tilt'] : ['swing', 'boom', 'stick', 'bucket'];
@@ -283,6 +341,7 @@ export class ToolWork {
       this.centroid = [cu / m.interior.length, cv / m.interior.length];
       this.mouthW = Math.hypot(m.mouth[1][0] - m.mouth[0][0], m.mouth[1][1] - m.mouth[0][1]);
       this.fillMesh = new FillMesh(tool.group, m.innerW, tool.R);
+      this.inflow = new InflowClods(tool.group);
     } else if (tool.kind === 'ripper') {
       const tip = m.tip;
       this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), V(0, -0.9, -0.45), { mode: 'loosen', chain: tchain, width: 0.12 * s + 0.05, hardMul: 0.35 }));
@@ -725,8 +784,11 @@ export class ToolWork {
     this.reach = Math.hypot(_a.x - _b.x, _a.z - _b.z);
     for (const c of this.cutters) this._cut(c, dt);
     for (const d of this.displacers) this._displace(d, dt);
-    if (tool.kind === 'bucket') this._payload(dt);
-    else if (this.fillMesh) this.fillMesh.update(null);
+    if (tool.kind === 'bucket') {
+      this._payload(dt);
+      this._dribbleFx(dt);
+      if (this.inflow) this.inflow.update(dt);
+    } else if (this.fillMesh) this.fillMesh.update(null);
     if (tool.kind === 'auger') this._drill(dt);
     if (tool.kind === 'compactor') this._compact(dt);
     if (tool.hangs) this._pendulum(dt);
@@ -845,6 +907,8 @@ export class ToolWork {
       if (removed > 0) {
         t.stats.dug += out.bank;
         this._takeCut(c, out, removed, md);
+        // soil on the teeth and the outside of the bucket, shaken off once it comes out
+        if (c.mode === 'collect') this._dribble = 1.6;
       }
     }
     // ---- resistance (world force for the next frame)
@@ -890,6 +954,7 @@ export class ToolWork {
       const f = take / removed;
       for (let i = 0; i < 4; i++) this.load[i] += parts[i] * f;
       this.fx.scoop += take;
+      if (take > 0) this._scoopFx(take, parts, removed);
       const rest = removed - take;
       if (rest > 1e-5) {
         // bucket full: material is bulldozed ahead of the edge
@@ -989,6 +1054,58 @@ export class ToolWork {
     for (let i = 0; i < n; i++) d.prev[i].copy(d.cur[i]);
   }
 
+  // what the eye sees of the cut: lumps tumbling in over the teeth, a little dust off dry ground
+  _scoopFx(take, parts, removed) {
+    const m = this.ex.rig.tool.meta, R = this.ex.rig.tool.R, fl = this.inflow;
+    if (fl) {
+      this._inflowAcc += take * (260 / Math.max(0.6, R * R));
+      const cols = this.env.soilColors;
+      let n = 0;
+      while (this._inflowAcc >= 1 && n++ < 4) {
+        this._inflowAcc -= 1;
+        // which kind of lump: by what the cut took
+        let r = Math.random() * removed, ty = 0;
+        for (let i = 0; i < 4; i++) { r -= parts[i]; if (r <= 0) { ty = i; break; } }
+        const c = cols ? cols[ty] : [0.3, 0.22, 0.14], k = 0.75 + Math.random() * 0.45;
+        const x = (Math.random() - 0.5) * this.innerW * 0.85;
+        const tip = m.tip, lip = this.mouth[1], ctr = this.centroid;
+        const from = _s1.set(x, tip[1] * 0.6 + lip[1] * 0.4, -(tip[0] * 0.6 + lip[0] * 0.4));
+        const f = 0.45 + Math.random() * 0.5;
+        const to = _s2.set(x * 0.8, lip[1] + (ctr[1] - lip[1]) * f, -(lip[0] + (ctr[0] - lip[0]) * f));
+        // arc away from the bucket floor, towards the open mouth
+        const up = _s3.set(0, this.mouth[0][1] - ctr[1], -(this.mouth[0][0] - ctr[0])).normalize();
+        const sz = (0.028 + Math.random() * 0.045) * (0.6 + R * 0.4) * (ty === 2 ? 1.5 : 1);
+        fl.spawn(from, to, up, sz, [c[0] * k, c[1] * k, c[2] * k], 0.22 + Math.random() * 0.22);
+      }
+      if (this._inflowAcc > 6) this._inflowAcc = 6;
+    }
+    // dust off dry cuts
+    const D = this.env.dust, cu = this.cutters[0];
+    if (D && cu && Math.random() < Math.min(0.5, take * 25)) D.puff(cu.at.x, cu.at.y + 0.25, cu.at.z, 0.45 + R * 0.25, 0.22, 0.45);
+  }
+
+  // after the bucket breaks out: bits stuck to the teeth and the outside drop off for a while
+  _dribbleFx(dt) {
+    if (this._dribble <= 0) return;
+    this._dribble -= dt;
+    const P = this.env.particles, cu = this.cutters[0];
+    if (!P || !cu || cu.cutting || cu.engaged > 0.002) return;
+    const tool = this.ex.rig.tool, m = tool.meta, R = tool.R;
+    const g = this.t.heightAt(cu.at.x, cu.at.z);
+    if (cu.at.y < g + 0.08) return;
+    const rate = 14 * this._dribble * (0.5 + 0.5 * Math.min(1, this.fill));
+    if (Math.random() > rate * dt) return;
+    const lin = (c) => [Math.pow(c[0], 2.2) * 0.9, Math.pow(c[1], 2.2) * 0.9, Math.pow(c[2], 2.2) * 0.9];
+    const col = lin(this._loadColor());
+    // off the teeth, or down the side plates
+    const onTeeth = Math.random() < 0.6;
+    const x = onTeeth ? (Math.random() - 0.5) * tool.width : (Math.random() < 0.5 ? -1 : 1) * tool.width * 0.5;
+    const pt = onTeeth ? m.tip : m.path[(Math.random() * m.path.length) | 0];
+    const p = tool.group.localToWorld(_s1.set(x, pt[1], -pt[0]));
+    const v = _s2.copy(cu.motion).multiplyScalar(0.6 / Math.max(dt, 1e-3));
+    P.emit(p, v, 0, 0, 1, 0.02, { color: col, size: (0.012 + Math.random() * 0.022) * (0.7 + R * 0.3) });
+  }
+
   // ---------------------------------------------------------------- bucket payload
   _payload(dt) {
     const ex = this.ex, tool = ex.rig.tool, t = this.t, m = tool.meta;
@@ -1024,9 +1141,9 @@ export class ToolWork {
     const V0 = this.loadVolume();
     let excess = V0 - Math.max(this.capNow, Math.min(V0, sticky));
     if (this.shake > 0.05) excess = Math.max(excess, V0 - this.capNow * (1 - 0.15 * this.shake));
-    // spill point: lowest mouth corner
+    // spill point: the lowest corner of the mouth (the lip, once the bucket is opened out)
     const sp = h0 < h1 ? m0 : m1;
-    const spW = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, sp[1], -sp[0]));
+    const spW = tool.group.localToWorld(_b.set(0, sp[1], -sp[0]));
     const ground = t.heightAt(spW.x, spW.z);
     // velocity of the spill point from the cutter motion
     const cutter = this.cutters[0];
@@ -1034,9 +1151,18 @@ export class ToolWork {
     const inSoil = !!cutter && cutter.mode === 'collect' && (cutter.engaged > 0.002 || cutter.cutting);
     const buried = inSoil || spW.y < ground + 0.03;
     const vel = _c.copy(cutter ? cutter.motion : _c.set(0, 0, 0)).multiplyScalar(1 / Math.max(dt, 1e-3));
+    if (excess <= 1e-4 || buried) this._pouring = false;
     if (excess > 1e-4 && !buried) {
-      const rate = excess * (1 - Math.exp(-dt / (0.2 - 0.08 * this.shake))) + Math.min(excess, 0.02 * dt);
-      this._spill(rate, spW, vel, [mx, my]);
+      // it runs over the lip like water over a weir: the deeper the soil stands above the lip
+      // (the further the bucket is opened past the point where it starts to go), the faster it
+      // comes. Crack it open and a thin stream trickles out; roll it right out and the whole load
+      // slides out in a second or so. Sticky clay hangs on and comes away in lumps.
+      const head = Math.sqrt(1.4 * excess / iw);
+      const clay = this.load[1] / Math.max(1e-6, V0);
+      const cohesion = clamp(clay * 0.45 * (this.env.sticky ?? 1), 0, 0.6) * (1 - this.shake);
+      const Q = 0.62 * iw * 3.13 * head * Math.sqrt(head) * (1 + 1.5 * this.shake) * (1 - cohesion);
+      const rate = Math.min(excess, Q * dt + 0.004 * dt);
+      this._spill(rate, spW, vel, [mx, my], { Q, head, upx: up.x, sp, clay, cohesion });
     }
     // riddle bucket: fines fall through the ribs
     if (m.sieve) {
@@ -1096,36 +1222,86 @@ export class ToolWork {
     return best ? _d.copy(best) : null;
   }
 
-  _spill(vol, at, vel, mouthN) {
+  // what runs out over the lip: a falling curtain of soil (rubble tumbles out as lumps)
+  _spill(vol, at, vel, mouthN, o = null) {
     const V0 = this.loadVolume();
     if (V0 <= 0) return;
     vol = Math.min(vol, V0);
     const tool = this.ex.rig.tool;
     const f = 1 - vol / V0;
     // spill proportionally from every type
-    const types = [];
-    for (let i = 0; i < 4; i++) { const dv = this.load[i] * (1 - f); this.load[i] *= f; types.push(dv); }
+    const types = this._spillT || (this._spillT = [0, 0, 0, 0]);
+    for (let i = 0; i < 4; i++) { types[i] = this.load[i] * (1 - f); this.load[i] *= f; }
     this.fx.spill = Math.max(this.fx.spill, Math.min(1, vol / Math.max(0.01, this.capacity) * 20));
-    const P = this.env.particles;
-    if (!P) {
+    const P = this.env.particles, S = this.env.stream;
+    if (!P && !S) {
       for (let i = 0; i < 4; i++) if (types[i] > 0) this.t.deposit(at.x, at.z, types[i], i, 0.4);
       return;
     }
-    // outward push along the mouth normal (world)
-    const n = _a.set(0, mouthN[1], -mouthN[0]).transformDirection(tool.group.matrixWorld);
-    const R = tool.R;
+    const M = tool.group.matrixWorld;
+    // outward along the mouth normal, and across the lip (world)
+    const n = _a.set(0, mouthN[1], -mouthN[0]).transformDirection(M);
+    const R = tool.R, iw = this.innerW;
+    // a curtain needs a steady lip: flung off a bucket that is being whipped round, or spilt
+    // right at the ground, it comes off as lumps
+    const lowLip = at.y - this.t.heightAt(at.x, at.z) < 0.3;
+    const whipped = vel.lengthSq() > 3.2 * 3.2;
+    if (S && o && (o.Q > 0.006 || this._pouring) && !lowLip && !whipped) {
+      this._pouring = o.Q > 0.003;
+      // a trickle runs off the middle of the lip (or its low corner, tilted sideways); a full
+      // pour spreads the whole width
+      const fw = clamp(0.22 + 0.78 * Math.sqrt(o.Q / (1.3 * iw)), 0.22, 1);
+      const sideT = smoothstep(0.04, 0.3, Math.abs(o.upx));
+      const xc = -Math.sign(o.upx) * (iw / 2) * (1 - fw) * sideT;
+      const w = Math.max(0.06, iw * fw * 0.94 * (1 - 0.35 * sideT));
+      const vOut = 0.25 + 0.45 * Math.sqrt(9.81 * o.head);
+      const thick = clamp(o.Q / Math.max(0.05, w * (vOut + 0.4)), 0.025, 0.55);
+      const ax = _e.set(1, 0, 0).transformDirection(M);
+      // from the lip, a little out over it
+      const p0 = tool.group.localToWorld(_f.set(xc, o.sp[1], -o.sp[0])).addScaledVector(n, Math.min(0.06, thick * 0.5));
+      // thrown with the lip (a bucket rolled out briskly flings it a little way)
+      const v = _g.copy(vel).multiplyScalar(0.85).clampLength(0, 1.8).addScaledVector(n, vOut);
+      const lump = clamp(0.15 + o.clay * 0.7 + o.cohesion, 0, 1);
+      if (types[2] > 1e-6 && P) this._lumps(types[2], 2, p0, v, ax, w, R);
+      const vs = this._pourV || (this._pourV = [0, 0, 0, 0]);
+      vs[0] = types[0]; vs[1] = types[1]; vs[2] = 0; vs[3] = types[3];
+      if (vs[0] + vs[1] + vs[3] > 1e-8) S.pour(this, p0.x, p0.y, p0.z, v.x, v.y, v.z, ax, w, thick, vs, lump);
+      // a few clods ride the edges of the curtain; clay comes away in more and bigger lumps
+      if (P && Math.random() < Math.min(0.8, o.Q * 1.6 + lump * 0.25)) {
+        const k = (Math.random() - 0.5) * w;
+        const cp = _s1.copy(p0).addScaledVector(ax, k);
+        const cv = _s2.copy(v).addScaledVector(ax, (Math.random() - 0.5) * 0.5).addScaledVector(n, Math.random() * 0.3);
+        const col = this._loadColor();
+        const sz = (0.012 + Math.random() * 0.022) * (0.75 + R * 0.25) * (1 + lump);
+        P.emit(cp, cv, 0, 0, 1, 0.02, { color: [Math.pow(col[0], 2.2) * 0.85, Math.pow(col[1], 2.2) * 0.85, Math.pow(col[2], 2.2) * 0.85], size: sz });
+      }
+      return;
+    }
+    this._pouring = false;
     const clod = 0.0035 * R * R * R + 0.0002;
     for (let i = 0; i < 4; i++) {
       const dv = types[i];
       if (dv < 1e-6) continue;
-      const cnt = Math.max(1, Math.min(6, Math.round(dv / clod)));
+      const cnt = Math.max(1, Math.min(3, Math.round(dv / clod)));
       for (let c = 0; c < cnt; c++) {
-        const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * this.innerW * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_c)).add(at);
+        const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_c)).add(at);
         const v = _d.copy(vel).multiplyScalar(0.8).addScaledVector(n, 0.35 + Math.random() * 0.4);
         P.emit(p, v, dv / cnt, i, 1, 0.06 * R);
       }
     }
     if (this.env.dust && Math.random() < vol * 12) this.env.dust.puff(at.x, at.y - 0.5, at.z, 0.6 + R * 0.4, 0.22, -0.3);
+  }
+
+  // broken rock tumbles out as separate lumps carrying the volume
+  _lumps(vol, type, p0, v, ax, w, R) {
+    const P = this.env.particles;
+    const clod = 0.0035 * R * R * R + 0.0002;
+    const cnt = Math.max(1, Math.min(5, Math.round(vol / clod)));
+    for (let c = 0; c < cnt; c++) {
+      const p = _b.copy(p0).addScaledVector(ax, (Math.random() - 0.5) * w);
+      const vv = _d.copy(v).addScaledVector(ax, (Math.random() - 0.5) * 0.4);
+      P.emit(p, vv, vol / cnt, type, 1, 0.04 * R);
+    }
   }
 
   // ---------------------------------------------------------------- auger / compactor / pendulum

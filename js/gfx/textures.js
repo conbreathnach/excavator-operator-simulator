@@ -667,3 +667,19 @@ export function textTexture(text, opts = {}) {
 export function soilClumpTexture(size = 128, seed = 66) {
   return groundTexture2D('dirt', { dirt: [0.4, 0.3, 0.2] }, size, seed);
 }
+
+// Loose soil in a bucket, a lorry body or tumbling about: the dirt pattern in grey, coloured by
+// the site's palette colour (given in sRGB like the palette, as vertex or instance colours, and
+// turned linear in the shader so it comes out the same shade as the ground it was dug from).
+export function soilMaterial(size = 128, seed = 66, vertexColors = true) {
+  const map = groundTexture2D('dirt', { dirt: [1, 1, 1], dirtDark: [0.74, 0.74, 0.74] }, size, seed);
+  const m = new THREE.MeshLambertMaterial({ map, vertexColors });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `
+      #if defined( USE_COLOR )
+        diffuseColor.rgb *= pow( max( vColor.rgb, vec3( 0.0 ) ), vec3( 2.2 ) ) * 1.3;
+      #endif`);
+  };
+  m.customProgramCacheKey = () => 'soil-srgb';
+  return m;
+}

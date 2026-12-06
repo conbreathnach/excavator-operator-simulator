@@ -53,7 +53,12 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - A deformable, layered terrain over the whole site, at 20 cm resolution. Topsoil, clay, sand and gravel sit over bedrock that has to be broken before it can be dug.
 - Loose spoil slumps to its natural angle. Sand runs, wet ground sags, and holes near water flood.
 - Small stones and pebbles, grass tufts that get pressed flat, and track marks.
-- What you dig piles up in the bucket and pours out where you dump it.
+- What you dig piles up in the bucket and pours out where you dump it:
+  - as the bucket drags through the cut, soil rolls in over the teeth, and clods drop off the sides when it breaks out;
+  - open the bucket and the soil runs over the lip like water over a weir. Crack it open and a thin stream trickles out; roll it right out and the whole load comes down as a curtain that breaks into streaks and lumps before it lands;
+  - the stream builds a cone where it lands and kicks up dust. Sand runs, clay comes away in lumps, rubble falls as stones, and a tilted bucket pours from its low corner;
+  - lift with the bucket only half curled, or swing too hard, and some of the load goes over the back or the side;
+  - a lorry body catches the stream and the load builds up in it.
 
 **Physics**
 - Collisions between every part of the machine (house, tracks, boom, stick, tool) and the ground, buildings, cabins, fences and loose objects.
