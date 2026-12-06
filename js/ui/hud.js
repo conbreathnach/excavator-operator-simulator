@@ -90,11 +90,22 @@ export class Hud {
   }
 
   toast(text, ms = 2600, cls = '') {
+    // the same message again while it is still up: keep that one up longer instead of stacking a copy
+    for (const c of this.toastBox.children) {
+      if (c._text === text && !c._leaving) { clearTimeout(c._timer); c._timer = setTimeout(() => this._dropToast(c), ms); return; }
+    }
     const t = el('div', 'toast ' + cls, text);
+    t._text = text;
     this.toastBox.appendChild(t);
     requestAnimationFrame(() => t.classList.add('show'));
-    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, ms);
+    t._timer = setTimeout(() => this._dropToast(t), ms);
     while (this.toastBox.children.length > 4) this.toastBox.firstChild.remove();
+  }
+
+  _dropToast(t) {
+    t._leaving = true;
+    t.classList.remove('show');
+    setTimeout(() => t.remove(), 400);
   }
 
   setVisible(v) {

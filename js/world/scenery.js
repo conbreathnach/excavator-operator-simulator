@@ -95,12 +95,23 @@ function coniferTierTexture(size = 256, seed = 35) {
   return t;
 }
 
+// Leaves let light through: the sun wraps round the crown and glows through it when the tree is
+// backlit, and the sky lights the underside more than the ground darkens it. Without this a tree
+// between you and the sun is a black blob next to its distant (impostor) neighbours.
+const LEAF_DIRECT = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+  'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+  'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.6 ) / 1.6 ) + 0.4 * pow( saturate( dot( -geometryViewDir, directLight.direction ) ), 3.0 );');
+const LEAF_SKY = THREE.ShaderChunk.lights_fragment_begin.replace(
+  'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );',
+  'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], normalize( geometryNormal + 0.9 * ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );');
+
 // foliage materials: optional no-flip normals (soft card lighting) and snow from an attribute
 export function foliageMaterial(map, { noFlip = false, snow = false, basic = false, alphaTest = 0.45 } = {}) {
   const M = basic ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial;
   const m = new M({ map, vertexColors: true, alphaTest, side: THREE.DoubleSide });
-  if (noFlip || snow) {
+  if (noFlip || snow || !basic) {
     m.onBeforeCompile = (sh) => {
+      if (!basic) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_pars_fragment>', LEAF_DIRECT).replace('#include <lights_fragment_begin>', LEAF_SKY);
       if (noFlip) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
       if (snow) {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSnow;\nvarying float vSnow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSnow = aSnow;');

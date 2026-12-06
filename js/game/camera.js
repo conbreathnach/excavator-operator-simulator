@@ -55,6 +55,9 @@ export class CameraRig {
   setMode(m) {
     this.mode = m;
     this.chase.init = false;
+    // start the new view where it belongs, not sliding in from where it was last used
+    this.orbit.init = false;
+    if (this._occ[m] !== undefined) this._occ[m] = 1;
   }
 
   next() {
@@ -144,6 +147,7 @@ export class CameraRig {
     o.pitch = clamp(o.pitch + look.y * 1.2, -0.1, 1.45);
     if (wheel) o.dist = clamp(o.dist * (1 + wheel * 0.1), 3, 90);
     const target = _b.copy(ex.root.position).add(_c.set(0, 1.8 * s, 0));
+    if (!o.init) { o.target.copy(target); o.init = true; }
     o.target.lerp(target, 1 - Math.exp(-dt * 6));
     const cp = Math.cos(o.pitch);
     cam.position.set(o.target.x + Math.sin(o.yaw) * cp * o.dist, o.target.y + Math.sin(o.pitch) * o.dist, o.target.z + Math.cos(o.yaw) * cp * o.dist);
