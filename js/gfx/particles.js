@@ -1,5 +1,6 @@
 // Falling soil clods (carry real volume that is deposited where they land) and dust puffs.
 import * as THREE from 'three';
+import { mergeVertices } from '../lib/BufferGeometryUtils.js';
 import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
 
 const TYPE_COLORS = {
@@ -9,13 +10,27 @@ const TYPE_COLORS = {
   [LOOSE_GRAVEL]: [0.55, 0.52, 0.47],
 };
 
+// A lumpy, rounded clod. The corners the faces share move together (welded first), so it stays a
+// closed lump with soft shading instead of a crumple of loose triangles.
 export function clodGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 0);
+  let g = new THREE.IcosahedronGeometry(1, 1);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    const k = 0.75 + ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * 0.45;
-    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.8, p.getZ(i) * k);
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    const k = 0.8 + (h - Math.floor(h)) * 0.36;
+    p.setXYZ(i, x * k, y * k * 0.8, z * k);
   }
+  // a seamless projection for the soil texture (noise, so the stretch on the sides doesn't show)
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    uv[i * 2] = (p.getX(i) + p.getZ(i) * 0.5) * 0.5 + 0.5;
+    uv[i * 2 + 1] = (p.getY(i) + p.getZ(i) * 0.3) * 0.5 + 0.5;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.computeVertexNormals();
   return g;
 }

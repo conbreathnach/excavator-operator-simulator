@@ -736,7 +736,7 @@ export class ToolWork {
     for (const c of this.cutters) addForce(c.at, c.force, c.chain);
     for (const d of this.displacers) addForce(d.at, d.force, d.chain);
     // the tip probe of a breaker (for anti-blank-fire)
-    if (ex.rig.tool.kind === 'breaker') this._tipProbe = ex.probes.find((p) => p.kind === 'tool');
+    if (ex.rig.tool.kind === 'breaker') this._tipProbe = ex.probes.find((p) => p.tip) || null;
     else this._tipProbe = null;
     void dt;
   }

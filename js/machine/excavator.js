@@ -189,7 +189,9 @@ export class Excavator {
       if (!part.probes) continue;
       const isThumb = part === this.rig.thumb;
       const chain = isThumb ? ['swing', 'boom', 'stick', 'thumb'] : tchain;
-      for (const pr of part.probes) add(pr.obj, pr.p, pr.r, chain, isThumb ? 'thumb' : 'tool', part === tool && tool.kind === 'auger' ? { drill: true } : null);
+      // the tool's first probe is its working point (breaker chisel, auger tip...): marked so the tool
+      // code finds it whatever the coupler and tiltrotator in front of it add
+      part.probes.forEach((pr, i) => add(pr.obj, pr.p, pr.r, chain, isThumb ? 'thumb' : 'tool', part === tool ? { drill: tool.kind === 'auger', tip: i === 0 } : null));
     }
     // cutting edge / tooth tips: ride on rock & slabs, cut soil
     if (tool.meta && tool.meta.cutPts) for (const p of tool.meta.cutPts) add(tool.group, p, 0.02, tchain, 'edge');

@@ -141,22 +141,27 @@ const GEN = {
       o[0] = c[0] * k; o[1] = c[1] * k; o[2] = c[2] * k; o[3] = 0.4 + n * 0.2;
     });
     const s = size / 512;
-    // bucket-tooth smears: long gentle streaks
-    for (let i = 0; i < 26 * s; i++) {
-      const y0 = rng.range(0, size), x0 = rng.range(0, size), len = rng.range(80, 260) * s, k = rng.range(0.88, 1.12);
+    // bucket-tooth smears: gentle streaks, short and curving, any which way
+    for (let i = 0; i < 30 * s; i++) {
+      let x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3);
+      const len = rng.range(40, 120) * s, k = rng.range(0.9, 1.1), bend = rng.range(-0.012, 0.012) / s;
       for (let t = 0; t < len; t += 1) {
-        const yy = y0 + Math.sin((t / len) * 3 + i) * 5 * s;
-        p.mul(x0 + t, yy, k);
-        p.mul(x0 + t, yy + 1, 0.5 + k * 0.5);
+        a += bend;
+        x += Math.cos(a); y += Math.sin(a);
+        const fade = Math.sin((t / len) * Math.PI);
+        p.mul(x, y, 1 + (k - 1) * fade);
+        p.mul(x - Math.sin(a), y + Math.cos(a), 1 + (k - 1) * 0.5 * fade);
       }
     }
-    // fine shrinkage cracks
+    // fine shrinkage cracks, only where the clay has dried out (patches), never a tiled floor
     const wr = new TileWorley(rng.int(1, 9999), 9);
     const tmp = { f1: 0, f2: 0, id: 0 };
-    p.shade((u, v, o) => {
+    p.shade((u, v, o, x, y) => {
+      const dry = smoothstep(0.05, 0.3, F.mid.at(x + 61, y + 17));
+      if (dry <= 0) return;
       wr.eval(u, v, tmp);
-      const e = tmp.f2 - tmp.f1;
-      if (e < 0.04) { const k = 0.82 + e * 4.5; o[0] *= k; o[1] *= k; o[2] *= k; o[3] *= 0.6; }
+      const e = tmp.f2 - tmp.f1 + F.high.at(x + 5, y + 77) * 0.012;
+      if (e < 0.025) { const k = 1 - (0.16 - e * 4) * dry; o[0] *= k; o[1] *= k; o[2] *= k; o[3] *= 1 - 0.35 * dry; }
     });
     sprinkleStones(p, rng, 120 * s * s, 1.3, 4, pal.stones || [[0.55, 0.52, 0.48], [0.45, 0.42, 0.4]], { shadow: 0.3 });
     return p;
@@ -184,10 +189,12 @@ const GEN = {
       else if (r < 0.16) c = mix3(c, pal.rockFeldspar || [0.72, 0.6, 0.55], 0.6);
       else if (r < 0.3) c = scale3(c, 1.18);
       else c = scale3(c, 0.95 + F.high.at(x, y) * 0.1);
-      // fracture lines
-      if (e1 < 0.035) { const k = 0.45 + e1 * 12; c = scale3(c, k); }
-      else if (e1 < 0.06) c = scale3(c, 1.1); // edge highlight
-      if (e2 < 0.02) c = scale3(c, 0.8 + e2 * 8);
+      // joints: they open and close along their length, so the blocks never read as paving
+      const open = smoothstep(-0.25, 0.35, F.mid.at(x + 13, y + 150));
+      const ej = e1 + F.high.at(x + 70, y + 3) * 0.01;
+      if (ej < 0.03) { const k = 0.5 + ej * 14; c = scale3(c, 1 - (1 - k) * open); }
+      else if (ej < 0.05) c = scale3(c, 1 + 0.08 * open); // edge highlight
+      if (e2 < 0.015) c = scale3(c, 0.88 + e2 * 8);
       o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; o[3] = clamp(0.45 + (1 - Math.min(e1, 0.2) * 5) * -0.4 + n * 0.3 + 0.4, 0, 1);
     });
     return p;
@@ -206,15 +213,18 @@ const GEN = {
     for (let i = 0; i < 2500 * s * s; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(0.6, 1.4) * s, [0.25, 0.25, 0.25], 0.7, 0.1);
     // stains
     for (let i = 0; i < 8; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(20, 70) * s, [0.42, 0.4, 0.36], 0.18);
-    // rebar-free saw cuts / cracks
-    for (let i = 0; i < 4; i++) {
-      let x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3);
-      for (let k = 0; k < 30; k++) {
-        const nx = x + Math.cos(a) * 6 * s, ny = y + Math.sin(a) * 6 * s;
-        p.line(x, y, nx, ny, 1 * s, 0.25, 0.24, 0.22, 0.8, 0);
-        x = nx; y = ny; a += rng.range(-0.5, 0.5);
+    // hairline cracks: jagged, but they hold a heading (a random walk reads as hairs on the slab)
+    const crack = (x, y, a0, n, depth) => {
+      let a = a0;
+      for (let k = 0; k < n; k++) {
+        a = a0 + (a - a0) * 0.6 + rng.range(-0.45, 0.45);
+        const nx = x + Math.cos(a) * 4 * s, ny = y + Math.sin(a) * 4 * s;
+        p.line(x, y, nx, ny, 0.9 * s, base[0] * 0.55, base[1] * 0.55, base[2] * 0.55, 0.55 - (k / n) * 0.25, 0.1);
+        x = nx; y = ny;
+        if (depth < 1 && rng.next() < 0.05) crack(x, y, a0 + rng.range(0.5, 1.1) * (rng.next() < 0.5 ? -1 : 1), (n - k) >> 1, depth + 1);
       }
-    }
+    };
+    for (let i = 0; i < 3; i++) crack(rng.range(0, size), rng.range(0, size), rng.range(0, 6.3), (rng.range(20, 45) * s) | 0, 0);
     return p;
   },
 
@@ -319,24 +329,36 @@ const GEN = {
   },
 
   mud(size, rng, pal) {
+    // Ground churned by tracks and tools. It is drawn whichever way the machine went, so it has no
+    // direction of its own (no tread stripes): clods, smears and wet hollows.
     const F = fields(size), p = new Pixmap(size, size);
     const c0 = pal.mud || [0.25, 0.19, 0.13];
     p.shade((u, v, o, x, y) => {
-      const n = F.low.at(x + 70, y + 7), w = F.warp.at(x + 3, y + 33), h = F.high.at(x + 9, y + 1);
-      let k = 1 + n * 0.25 + h * 0.15;
-      // tread imprint stripes
-      const stripe = Math.abs(((v * 12 + w * 0.3) % 1) - 0.5);
-      if (stripe < 0.06) k *= 0.8;
-      else if (stripe < 0.1) k *= 1.12;
+      const n = F.low.at(x + 70, y + 7), m = F.mid.at(x + 31, y + 90), h = F.high.at(x + 9, y + 1);
+      // clods: the bright tops of lumps, dark creases between them
+      const lump = Math.abs(m);
+      let k = 1 + n * 0.22 + (0.16 - lump) * 0.6 + h * 0.14;
       // wet sheen in low spots
       const wet = smoothstep(0.1, 0.35, -n);
       k = k * (1 - wet * 0.25) + wet * 0.15;
-      o[0] = c0[0] * k; o[1] = c0[1] * k; o[2] = c0[2] * k; o[3] = 0.3 + (stripe < 0.06 ? 0 : 0.3);
+      o[0] = c0[0] * k; o[1] = c0[1] * k; o[2] = c0[2] * k; o[3] = clamp(0.5 - lump * 1.2 + h * 0.15, 0, 1);
     });
     const s = size / 512;
-    for (let i = 0; i < 200 * s * s; i++) {
-      const r = rng.range(2, 6) * s;
-      p.stone(rng, rng.range(0, size), rng.range(0, size), r, r * 0.7, rng.range(0, 6.3), jitter3(rng, scale3(c0, 1.2), 0.3), { flat: 0.6, shadow: 0.3 });
+    // smears where a shoe or the bucket slid through, in every direction
+    for (let i = 0; i < 40 * s * s; i++) {
+      let x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3);
+      const len = rng.range(14, 40) * s, k = rng.range(0.82, 1.14), wd = rng.range(1.5, 3.5) * s;
+      const col = scale3(c0, k);
+      for (let t = 0; t < len; t += 2 * s) {
+        a += rng.range(-0.12, 0.12);
+        const x1 = x + Math.cos(a) * 2 * s, y1 = y + Math.sin(a) * 2 * s;
+        p.line(x, y, x1, y1, wd, col[0], col[1], col[2], 0.35, 0.4);
+        x = x1; y = y1;
+      }
+    }
+    for (let i = 0; i < 320 * s * s; i++) {
+      const r = rng.range(2, 7) * s;
+      p.stone(rng, rng.range(0, size), rng.range(0, size), r, r * 0.7, rng.range(0, 6.3), jitter3(rng, scale3(c0, 1.3), 0.3), { flat: 0.6, shadow: 0.4 });
     }
     if (pal.mudGrass) {
       for (let i = 0; i < 1600 * s * s; i++) {
