@@ -23,6 +23,8 @@ export const TRACK_SINK = 0.015; // m: how far the tracks settle into firm groun
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
 const _e = V(), _f = V(), _g = V();
 const _s1 = V(), _s2 = V(), _s3 = V(); // effects only: _scoopFx runs in the middle of _cut
+// _spill's own copies of where and how fast the soil leaves (the caller passes shared temporaries)
+const _spAt = V(), _spVel = V(), _spT = V(), _rv = V();
 const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
 
 // ------------------------------------------------------------------ 2D polygon helpers
@@ -1177,7 +1179,7 @@ export class ToolWork {
         if (low && low.y > t.heightAt(low.x, low.z) + 0.02) {
           const f0 = this.load[0] / fines;
           this.load[0] -= dv * f0; this.load[1] -= dv * (1 - f0);
-          if (this.env.particles) this.env.particles.emit(low, _d.set(vel.x * 0.5, -0.5, vel.z * 0.5), dv, f0 > 0.5 ? LOOSE_SOIL : LOOSE_SUB, Math.max(1, Math.min(4, Math.round(dv / 0.0008))), 0.25 * tool.width);
+          if (this.env.particles) this.env.particles.emit(low, _rv.set(vel.x * 0.5, -0.5, vel.z * 0.5), dv, f0 > 0.5 ? LOOSE_SOIL : LOOSE_SUB, Math.max(1, Math.min(4, Math.round(dv / 0.0008))), 0.25 * tool.width);
         }
       }
     }
@@ -1229,6 +1231,7 @@ export class ToolWork {
   _spill(vol, at, vel, mouthN, o = null) {
     const V0 = this.loadVolume();
     if (V0 <= 0) return;
+    at = _spAt.copy(at); vel = _spVel.copy(vel);
     vol = Math.min(vol, V0);
     const tool = this.ex.rig.tool;
     const f = 1 - vol / V0;
@@ -1287,7 +1290,7 @@ export class ToolWork {
       if (dv < 1e-6) continue;
       const cnt = Math.max(1, Math.min(3, Math.round(dv / clod)));
       for (let c = 0; c < cnt; c++) {
-        const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_c)).add(at);
+        const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_spT)).add(at);
         const v = _d.copy(vel).multiplyScalar(0.8).addScaledVector(n, 0.35 + Math.random() * 0.4);
         P.emit(p, v, dv / cnt, i, 1, 0.06 * R);
       }
