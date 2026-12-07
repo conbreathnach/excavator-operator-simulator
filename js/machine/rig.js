@@ -5,7 +5,7 @@ import { disposeTree } from '../gfx/dispose.js';
 import { ArmGeometry } from './linkage.js';
 import { buildExcavatorModel } from './excavatorModel.js';
 import { buildTool, buildCoupler, buildTiltrotator, buildThumb, toolDims } from './attachments.js';
-import { THUMB_CLASSES, TILTROTATOR_CLASSES } from './specs.js';
+import { THUMB_CLASSES, canTilt } from './specs.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const rot2 = (p, a) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
@@ -39,7 +39,7 @@ export class ExcavatorRig {
       this[k] = null;
     }
     this.loadout = { ...lo };
-    if (lo.tilt && !TILTROTATOR_CLASSES.includes(spec.klass)) this.loadout.tilt = false;
+    if (lo.tilt && !canTilt(spec)) this.loadout.tilt = false;
     if (lo.thumb && !THUMB_CLASSES.includes(spec.klass)) this.loadout.thumb = false;
     let mount;
     if (this.loadout.tilt) {
@@ -125,6 +125,8 @@ export class ExcavatorRig {
     if (tool.kind === 'breaker') tool.chisel.position.z = tool.meta.chiselRest + (st.hammer || 0) * tool.meta.stroke;
     if (tool.kind === 'auger') tool.spin.rotation.z = st.augerAngle || 0;
     if (tool.kind === 'compactor') tool.vib.position.x = (st.vibe || 0) * 0.004;
+    if (tool.rotor) tool.rotor.rotation.x = st.rotorAngle || 0;
+    if (tool.wheel) tool.wheel.rotation.x = st.wheelAngle || 0;
     if (this.thumb) this.thumb.set(st.thumb || 0);
     // tracks
     m.track.update(st.trackL || 0, st.trackR || 0);

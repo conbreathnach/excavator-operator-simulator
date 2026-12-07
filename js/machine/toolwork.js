@@ -26,6 +26,9 @@ const _s1 = V(), _s2 = V(), _s3 = V(); // effects only: _scoopFx runs in the mid
 // _spill's own copies of where and how fast the soil leaves (the caller passes shared temporaries)
 const _spAt = V(), _spVel = V(), _spT = V(), _rv = V();
 const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
+const _qh = new THREE.Quaternion();
+// what the concrete crusher reduces to rubble when it grips it
+const CRUSHABLE = new Set(['lego', 'cpipe', 'ring', 'jersey', 'blocks', 'bricks']);
 
 // ------------------------------------------------------------------ 2D polygon helpers
 function polyArea(p) {
@@ -346,14 +349,22 @@ export class ToolWork {
       this.fillMesh = new FillMesh(tool.group, m.innerW, tool.R);
       this.inflow = new InflowClods(tool.group);
     } else if (tool.kind === 'ripper') {
-      const tip = m.tip;
-      this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), V(0, -0.9, -0.45), { mode: 'loosen', chain: tchain, width: 0.12 * s + 0.05, hardMul: 0.35 }));
-      void tip;
+      // a root rake's tines loosen the whole width they are dragged through
+      const rake = tool.variant === 'rake';
+      this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), V(0, -0.9, -0.45), { mode: 'loosen', chain: tchain, width: rake ? tool.width : 0.12 * s + 0.05, hardMul: rake ? 0.6 : 0.35 }));
     } else if (tool.kind === 'forks' && m.tines && m.tines.length) {
       // tine tips push loose material
       const pts = [];
       for (const tn of m.tines) for (const f of [0, 0.5, 1]) pts.push(V(tn.x, tn.v0 + (tn.v1 - tn.v0) * f * 0.6, -(tn.top + m.tineT)));
       this.displacers.push(new Displacer(tool.group, pts, 0.03, tchain));
+    } else if (tool.kind === 'compactor' && tool.variant === 'wheel') {
+      // feet round the rims of the compaction wheel
+      const pts = [], rw = m.wheelR;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        for (const f of [-0.33, 0, 0.33]) pts.push(V(f * m.plateW, Math.sin(a) * rw, -m.axleU - Math.cos(a) * rw));
+      }
+      this.displacers.push(new Displacer(tool.group, pts, (m.plateW / 3) * ((Math.PI * 2 * rw) / 12), tchain));
     } else if (tool.kind === 'compactor') {
       const pts = [];
       for (const a of [-0.45, -0.15, 0.15, 0.45]) for (const c of [-0.45, -0.15, 0.15, 0.45]) pts.push(V(a * m.plateW, c * m.plateL, -(m.plateU - (m.plateU - tool.R) - (tool.R - m.plateU)) - 0.02));
@@ -385,6 +396,16 @@ export class ToolWork {
     this.load = [0, 0, 0, 0];
     Object.assign(this.saw, { phase: 0, state: 'idle', t: 0, hold: 0, target: null, msgT: 0 });
     this.fx.saw = this.fx.sawCut = 0;
+    this.fx.auger = this.fx.vibe = 0;
+    this.rotorOn = false;
+    this.rotorSpin = 0;
+    this._crushT = 0;
+    this._crushed = false;
+    this.hookHold = null;
+    this._wheelPrev = null;
+    this._wheelMove = 0;
+    this.toolMsg = '';
+    this.toolMsgT = 0;
     this._hangInit = 0;
     this.hangSwing.set(0, 0, 0);
     this._hangVel.set(0, 0, 0);
@@ -440,10 +461,13 @@ export class ToolWork {
   toolReach() { return this.reach; }
 
   auxFlow() {
-    const k = this.ex.rig.tool.kind;
+    const tool0 = this.ex.rig.tool, k = tool0.kind;
     if (k === 'breaker') return this.hammering ? 0.85 : 0;
     if (k === 'auger') return Math.min(1, Math.abs(this.augerSpin) / 6) * 0.7;
     if (k === 'compactor') return this.vibeOn ? 0.5 : 0;
+    if (k === 'mulcher') return this.rotorSpin > 1 ? 0.7 + (this._chewing ? 0.25 : 0) : 0;
+    if (k === 'drum') return this.rotorSpin > 0.5 ? 0.75 + (this._milling ? 0.2 : 0) : 0;
+    if (k === 'magnet' && tool0.variant === 'vacuum') return this.magnetOn ? 0.25 : 0;
     if (this.saw.state === 'cut') return 0.8;
     return this._auxMoving ? 0.35 : 0;
   }
@@ -473,7 +497,7 @@ export class ToolWork {
       return firm;
     }
     if (pr.kind === 'tool' || pr.kind === 'thumb') {
-      if (pr.drill && this.augerSpin !== 0) return h - t.sample(t.loose, x, z) - 0.02;
+      if (pr.drill && (this.augerSpin !== 0 || this.rotorSpin > 2)) return h - t.sample(t.loose, x, z) - 0.02;
       return h - t.sample(t.loose, x, z);
     }
     return h - 0.6 * t.sample(t.loose, x, z);
@@ -505,7 +529,8 @@ export class ToolWork {
     this.hammering = false;
     // thumb: aux1 closes, aux2 opens (on machines with a thumb; otherwise aux on the tool)
     const thumbHere = !!ex.rig.thumb;
-    const auxTool = tool.kind === 'grapple' || tool.kind === 'breaker' || tool.kind === 'auger' || tool.kind === 'compactor' || tool.kind === 'magnet';
+    const auxTool = tool.kind === 'grapple' || tool.kind === 'breaker' || tool.kind === 'auger' || tool.kind === 'compactor' || tool.kind === 'magnet' || tool.kind === 'mulcher' || tool.kind === 'drum' || tool.kind === 'hook';
+    if (this.toolMsgT > 0) this.toolMsgT -= dt;
     if (thumbHere && !auxTool) {
       const cmd = (a1 - a2) * 0.9 * Math.min(1, fl * 1.2);
       qd.thumb += (cmd - qd.thumb) * Math.min(1, dt * 10);
@@ -522,7 +547,8 @@ export class ToolWork {
       const cmd = (a2 - a1) * 1.4 * Math.min(1, fl * 1.2), g0 = q.grip;
       q.grip = clamp(q.grip + cmd * dt, 0, 1);
       if (Math.abs(cmd) > 0.05) this._auxMoving = true;
-      this._trunkStop(g0);
+      if (tool.variant === 'crusher') this._crush(dt, g0, cmd, fl);
+      else this._trunkStop(g0);
     }
     // a gripped load stops the jaws / thumb closing further (the cylinders stall against it)
     const gs = this.gripStop;
@@ -558,6 +584,30 @@ export class ToolWork {
       this.vibeOn = a1 > 0.3 || a2 > 0.3;
       q.vibe = this.vibeOn ? Math.sin(performance.now() * 0.25) : 0;
     }
+    // mulcher: A switches the rotor on and off (it runs on until switched off), B stops it.
+    // drum cutter: runs while fire is held
+    if (tool.kind === 'mulcher' || tool.kind === 'drum') {
+      let on;
+      if (tool.kind === 'mulcher') {
+        if (a1 > 0.5 && !this._rotLatch) { this.rotorOn = !this.rotorOn; this._rotLatch = true; }
+        if (a1 < 0.2) this._rotLatch = false;
+        if (a2 > 0.5) this.rotorOn = false;
+        on = this.rotorOn && fl > 0.05;
+      } else on = (a1 > 0.3 || a2 > 0.3) && fl > 0.05;
+      const top = tool.kind === 'mulcher' ? 42 : 9;
+      // the drum spins up in a couple of seconds and runs down slowly on its own inertia
+      this.rotorSpin = damp(this.rotorSpin, on ? top * Math.min(1, fl * 1.25) : 0, on ? 1.4 : 0.5, dt);
+      if (!on && this.rotorSpin < 0.05) this.rotorSpin = 0;
+      q.rotorAngle = (q.rotorAngle + this.rotorSpin * dt) % (Math.PI * 2);
+    }
+    // hook: A hooks the nearest load on (or lets the one on it go), B lets go
+    if (tool.kind === 'hook') {
+      const ph = this.env.physics;
+      if (this.hookHold && ph && !ph.holds.includes(this.hookHold)) this.hookHold = null;
+      if (a1 > 0.5 && !this._hookLatch) { this._hookLatch = true; this._hookToggle(); }
+      if (a1 < 0.2) this._hookLatch = false;
+      if (a2 > 0.5 && this.hookHold) this._hookRelease();
+    }
     if (tool.kind === 'magnet') {
       if (a1 > 0.5 && !this._magLatch) { this.magnetOn = !this.magnetOn; this._magLatch = true; }
       if (a1 < 0.2) this._magLatch = false;
@@ -590,6 +640,208 @@ export class ToolWork {
       this.gripStop = { joint: 'grip', min: open, trunk: tk.item };
       this.fx.hit = Math.max(this.fx.hit, 0.15);
     }
+  }
+
+  // ---------------------------------------------------------------- concrete crusher
+  // Closing on concrete, paving or rock, the jaws stall against it while the pressure builds, then
+  // it gives: the slab or rock between them breaks into rubble and the jaws close through. A
+  // concrete block, ring or barrier held in them is crunched to rubble the same way.
+  _crush(dt, g0, cmd, fl) {
+    const ex = this.ex, q = ex.q, tool = ex.rig.tool, t = this.t, s = ex.spec.s, m = tool.meta;
+    if (q.grip > 0.5) this._crushed = false;
+    if (cmd > -0.05) { this._crushT = Math.max(0, this._crushT - dt * 2); return; }
+    const P = _e.set(0, 0, m.throatZ).applyMatrix4(tool.rot.matrixWorld);
+    const ph = this.env.physics, h0 = this._heldGrip();
+    const conc = h0 && CRUSHABLE.has(h0.prop.def.type) ? h0 : null;
+    let hard = false;
+    if (!conc) {
+      if (this._crushed) return;
+      const h = t.heightAt(P.x, P.z);
+      if (P.y > h + 0.1) { this._crushT = 0; return; }
+      hard = t.sample(t.crust, P.x, P.z) > 0.005 || P.y < t.sample(t.rock, P.x, P.z) + 0.15;
+      if (!hard) return; // soil: the jaws just close through it
+    }
+    // stalled on it: the jaws stop where they meet it until it gives
+    const bite = conc ? Math.min(g0, conc.at) : 0.28;
+    if (q.grip < bite) q.grip = Math.min(g0, bite);
+    this._auxMoving = false;
+    this._crushT += dt * clamp(fl * 1.2, 0.3, 1);
+    this.fx.scrape = Math.max(this.fx.scrape, 0.5);
+    this.fx.rock = Math.max(this.fx.rock, 0.35);
+    if (this._crushT < (conc ? 1.4 : 0.9) / Math.max(0.6, Math.pow(s, 0.4))) return;
+    this._crushT = 0;
+    this._crushed = true;
+    this.fx.hit = Math.max(this.fx.hit, 0.45);
+    this.fx.rock = 1;
+    let vol = 0;
+    if (conc) {
+      // the held block goes to rubble on the ground under the jaws
+      const pr = conc.prop, items = this.env.props && this.env.props.items;
+      const it = items && items.find((i) => i.prop === pr);
+      const bp = pr.body.translation();
+      vol = Math.min(1.5, pr.volume || pr.mass / 2400);
+      ph.release(conc);
+      this.gripStop = null;
+      if (it) this.env.props.deliver(it); else ph.removeProp(pr);
+      if (t.inside(bp.x, bp.z, 2)) t.deposit(bp.x, bp.z, vol * 1.3, LOOSE_RUBBLE, 0.5);
+    } else vol = t.breakRock(P.x, P.z, 0.4 * s + 0.12, 0.14 * s + 0.04);
+    const pr = this.env.particles;
+    if (pr) for (let i = 0; i < 4; i++) {
+      _b.set((Math.random() - 0.5) * 2.4, 1 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4);
+      pr.emit(_c.copy(P), _b, 0, LOOSE_RUBBLE, 1, 0.05);
+    }
+    if (this.env.dust) this.env.dust.puff(P.x, P.y, P.z, 0.7 + s * 0.5, 0.4, 0.6);
+    void vol;
+  }
+
+  // ---------------------------------------------------------------- forestry mulcher
+  _mulch(dt) {
+    const ex = this.ex, tool = ex.rig.tool, t = this.t, m = tool.meta, s = ex.spec.s, fx = this.fx;
+    const spin = this.rotorSpin;
+    fx.saw = spin > 2 ? Math.min(1, spin / 42) : 0;
+    fx.sawCut = 0;
+    this._chewing = false;
+    if (spin < 12) return;
+    const mw = tool.group.matrixWorld;
+    const C = _a.set(0, m.drumV, -m.drumU).applyMatrix4(mw);
+    const X = _b.set(1, 0, 0).transformDirection(mw);
+    const k = dt * (spin / 42) * (0.55 + 0.45 * s);
+    const trees = this.env.trees;
+    const at = trees && trees.mulch ? trees.mulch(C, X, m.W / 2, m.rd, k) : null;
+    const P = this.env.particles;
+    if (at) {
+      this._chewing = true;
+      fx.sawCut = 1;
+      if (P) for (let i = 0; i < 3; i++) if (Math.random() < dt * 40) {
+        _d.set((Math.random() - 0.5) * 4, 1.5 + Math.random() * 3, (Math.random() - 0.5) * 4);
+        P.emit(at, _d, 0, LOOSE_SOIL, 2, 0.035, SAWDUST);
+      }
+    }
+    // the teeth chew into the ground they are held against and throw it out loose
+    let dug = 0;
+    for (const f of [-0.35, 0, 0.35]) {
+      const p = _c.copy(C).addScaledVector(X, f * m.W);
+      const bot = p.y - m.rd, h = t.heightAt(p.x, p.z);
+      if (bot > h - 0.01 || !t.inside(p.x, p.z, 1)) continue;
+      const out = this._resetOut();
+      const v = t.excavateDisc(p.x, p.z, m.W * 0.2, Math.max(bot, h - 0.2 * dt), out);
+      if (v > 0) {
+        t.deposit(p.x + (Math.random() - 0.5) * 0.6, p.z + (Math.random() - 0.5) * 0.6, v, LOOSE_SOIL, 0.5);
+        dug += v;
+        t.stats.dug += out.bank;
+      }
+      if (out.hitRock) fx.rock = Math.max(fx.rock, 0.8);
+    }
+    if (dug > 0) {
+      fx.scrape = Math.max(fx.scrape, 0.5);
+      if (P && Math.random() < dt * 25) P.emit(_c.set(C.x, C.y - m.rd * 0.5, C.z), _d.set((Math.random() - 0.5) * 3, 2 + Math.random() * 2, (Math.random() - 0.5) * 3), 0, LOOSE_SOIL, 2, 0.04);
+      if (this.env.dust && Math.random() < dt * 4) this.env.dust.puff(C.x, C.y - m.rd, C.z, 0.8 + s * 0.4, 0.3, 0.4);
+    }
+  }
+
+  // ---------------------------------------------------------------- drum cutter
+  // The picks mill whatever the heads are pressed into, rock and concrete included, a few
+  // centimetres a second, and leave it loose where it was cut.
+  _mill(dt) {
+    const ex = this.ex, tool = ex.rig.tool, t = this.t, m = tool.meta, s = ex.spec.s, fx = this.fx;
+    const spin = this.rotorSpin;
+    fx.auger = Math.min(1, spin / 9);
+    this._milling = false;
+    if (spin < 2.5) return;
+    const mw = tool.group.matrixWorld;
+    const thr = _f.set(0, -1, 0).transformDirection(mw);
+    for (const hx of m.heads) {
+      const p = _a.set(hx, m.drumV, -m.drumU).applyMatrix4(mw);
+      const bot = p.y - m.rd, h = t.heightAt(p.x, p.z);
+      if (bot > h - 0.005 || !t.inside(p.x, p.z, 1)) continue;
+      this._milling = true;
+      const kk = clamp(Math.round(t.gz(p.z)), 0, t.N) * (t.N + 1) + clamp(Math.round(t.gx(p.x)), 0, t.N);
+      const hard = Math.max(0.4, t.hardnessAt(kk, bot));
+      const rate = (0.16 * (spin / 9) * (0.6 + 0.4 * s)) / hard;
+      const rockTop = t.sample(t.rock, p.x, p.z), crust = t.sample(t.crust, p.x, p.z);
+      if (crust > 0.005 || bot < rockTop) {
+        if (Math.random() < dt * 6) t.breakRock(p.x, p.z, m.headW * 0.6, Math.min(0.05, rate * 0.25));
+        fx.rock = Math.max(fx.rock, 0.8);
+      } else {
+        // everything loose over the heads goes, and the bank under them a little at a time
+        const out = this._resetOut();
+        const firm = h - t.sample(t.loose, p.x, p.z);
+        const v = t.excavateDisc(p.x, p.z, m.headW * 0.55, Math.max(bot, firm - rate * dt), out);
+        if (v > 0) {
+          // thrown clear of the cut on the side the picks come up
+          const tl = Math.hypot(thr.x, thr.z) || 1, d = m.rd + 0.45 + 0.3 * s;
+          const tx = p.x + (thr.x / tl) * d, tz = p.z + (thr.z / tl) * d;
+          const ok = t.inside(tx, tz, 1);
+          t.deposit(ok ? tx : p.x, ok ? tz : p.z, v, out.rubble > out.soil ? LOOSE_RUBBLE : LOOSE_SUB, 0.45);
+          t.stats.dug += out.bank;
+        }
+        if (out.hitRock) fx.rock = Math.max(fx.rock, 0.8);
+        fx.scrape = Math.max(fx.scrape, 0.4);
+      }
+      const P = this.env.particles;
+      if (P && Math.random() < dt * 22) P.emit(_c.set(p.x, h + 0.05, p.z), _d.set(thr.x * 2 + (Math.random() - 0.5), 1 + Math.random() * 1.5, thr.z * 2 + (Math.random() - 0.5)), 0, LOOSE_RUBBLE, 1, 0.03);
+      if (this.env.dust && Math.random() < dt * 5) this.env.dust.puff(p.x, h + 0.1, p.z, 0.6 + s * 0.4, 0.3, 0.5);
+    }
+  }
+
+  // ---------------------------------------------------------------- compaction wheel
+  // the wheel turns as it is rolled along the ground
+  _roll() {
+    const ex = this.ex, tool = ex.rig.tool, m = tool.meta, q = ex.q;
+    const A = tool.group.localToWorld(_a.set(0, 0, -m.axleU));
+    const prev = this._wheelPrev;
+    this._wheelMove = 0;
+    if (prev) {
+      const pressed = ex.probes.some((p) => p.on && p.kind === 'tool');
+      const dx = A.x - prev.x, dz = A.z - prev.z;
+      if (pressed && dx * dx + dz * dz < 0.25) {
+        const ax = _b.set(1, 0, 0).transformDirection(tool.group.matrixWorld);
+        q.wheelAngle = (q.wheelAngle + (dz * ax.x - dx * ax.z) / m.wheelR) % (Math.PI * 2);
+        this._wheelMove = Math.hypot(dx, dz);
+      }
+    } else this._wheelPrev = V();
+    this._wheelPrev.copy(A);
+  }
+
+  // ---------------------------------------------------------------- lifting hook
+  _hookToggle() {
+    if (this.hookHold) { this._hookRelease(); return; }
+    const ph = this.env.physics, tool = this.ex.rig.tool;
+    if (!ph) return;
+    const hp = tool.hang.localToWorld(_a.copy(tool.meta.hookLocal));
+    let best = null, bd = 0.8 + 0.5 * this.ex.spec.s;
+    for (const pr of ph.props) {
+      if (pr.held || pr.sunk) continue;
+      const b = pr.body.translation();
+      if (Math.abs(b.x - hp.x) > pr.radius + bd || Math.abs(b.z - hp.z) > pr.radius + bd) continue;
+      const r = pr.body.rotation(), box = pr.box;
+      const anc = box && box.max ? _b.set((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2) : _b.set(0, pr.radius * 0.5, 0);
+      _qh.set(r.x, r.y, r.z, r.w);
+      const d = _c.copy(anc).applyQuaternion(_qh).add(_d.set(b.x, b.y, b.z)).distanceTo(hp);
+      if (d < bd) { bd = d; best = { pr, anc: anc.clone() }; }
+    }
+    if (!best) { this.toolMsg = '🪝 Nothing to hook on: lower the hook onto the load first'; this.toolMsgT = 2.5; return; }
+    const part = ph.toolParts.find((p) => p.obj === tool.hang) || ph.toolParts[0];
+    if (!part) return;
+    const hl = tool.meta.hookLocal;
+    this.hookHold = ph.ropeGrab(best.pr, part, clamp(bd + 0.15, 0.3, 3), { x: hl.x, y: hl.y, z: hl.z }, best.anc);
+    this.toolMsg = `🪝 Hooked on: ${best.pr.def.label || 'load'}`;
+    this.toolMsgT = 1.5;
+    this.fx.hit = Math.max(this.fx.hit, 0.12);
+  }
+
+  _hookRelease() {
+    const ph = this.env.physics;
+    if (ph && this.hookHold) ph.release(this.hookHold);
+    this.hookHold = null;
+  }
+
+  // what the HUD says about the tool fitted (hook, mulcher, crusher…)
+  get toolHint() {
+    if (this.toolMsgT > 0) return this.toolMsg;
+    const tool = this.ex.rig.tool;
+    if (tool.kind === 'mulcher' && !this.rotorOn && this.rotorSpin < 1) return '🌲 Press A to start the rotor';
+    return '';
   }
 
   // ---------------------------------------------------------------- grapple saw
@@ -795,6 +1047,9 @@ export class ToolWork {
       if (this.inflow) this.inflow.update(dt);
     } else if (this.fillMesh) this.fillMesh.update(null);
     if (tool.kind === 'auger') this._drill(dt);
+    if (tool.kind === 'mulcher') this._mulch(dt);
+    if (tool.kind === 'drum') this._mill(dt);
+    if (tool.variant === 'wheel') this._roll();
     if (tool.kind === 'compactor') this._compact(dt);
     if (tool.hangs) this._pendulum(dt);
     // rock contact on the teeth: scraping sound
@@ -1352,6 +1607,17 @@ export class ToolWork {
 
   _compact(dt) {
     const tool = this.ex.rig.tool, t = this.t;
+    if (tool.variant === 'wheel') {
+      // the feet knead the fill under the machine's weight: pressed down, and more as it rolls
+      this.fx.vibe = 0;
+      const pressed = this.ex.probes.some((p) => p.kind === 'tool' && p.on);
+      if (!pressed) return;
+      const m = tool.meta, A = tool.group.localToWorld(_a.set(0, 0, -m.axleU));
+      const roll = Math.min(1, this._wheelMove / Math.max(1e-4, dt) / 0.4);
+      t.compact(A.x, A.z, m.plateW * 0.6, Math.min(1, dt * (0.35 + 1.2 * roll)), 0.6);
+      if (this.env.dust && roll > 0.3 && Math.random() < dt * 3) this.env.dust.puff(A.x, A.y - m.wheelR, A.z, 0.4, 0.2, 0.3);
+      return;
+    }
     this.fx.vibe = this.vibeOn ? 1 : 0;
     if (!this.vibeOn) return;
     const d = this.displacers[0];

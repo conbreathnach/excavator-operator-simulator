@@ -3,7 +3,7 @@
 // gamepad (D-pad or left stick to move, A select, B back, LB/RB switch tabs).
 import { MAPS, mapById } from '../world/maps.js';
 import {
-  MACHINES, LIVERIES, TOOL_TYPES, toolSizes, toolTypeById, TILTROTATOR_CLASSES, THUMB_CLASSES, describeLoadout, machineById,
+  MACHINES, LIVERIES, TOOL_TYPES, toolSizes, toolTypeById, canTilt, THUMB_CLASSES, describeLoadout, machineById, machineOptions, STICKS, SHOES,
   VEHICLES, MACHINE_GROUPS,
 } from '../machine/specs.js';
 import { controlHelp } from '../core/input.js';
@@ -13,7 +13,7 @@ import { PRESETS, PRESET_IDS } from '../core/gfx.js';
 export const TIMES = [['Dawn', 6.4], ['Morning', 9], ['Midday', 12.5], ['Afternoon', 15.5], ['Sunset', 19.1], ['Night', 22.5]];
 export const SKIES = [['Clear', 0.04], ['Cloudy', 0.4], ['Overcast', 0.8]];
 const THUMB_TOOLS = ['bucket', 'trench', 'rock', 'sieve', 'grading'];
-const SIZED = ['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger'];
+const SIZED = ['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger', 'hcb'];
 
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -320,7 +320,7 @@ export class MenuUI {
     const body = h('div', { class: 'dialog-body note' },
       h('p', null, 'An endless excavator sandbox. There are no levels and no timer: pick a site, pick a machine and dig.'),
       h('p', null, 'Every site is generated from its seed: soil layers, rock, water table, scenery and the things lying around. The ground keeps every bucket you take out of it, and loose material slumps to its natural angle.'),
-      h('p', null, 'Machines from a 1.8 t mini to a 75 t mass excavator, each with its own reach, power and hydraulics. Attachments include buckets in several widths, a riddle bucket, rock breaker, forks, grapple, auger, ripper, compaction plate and lifting magnet, all of which can go on a tiltrotator. Thumbs fit the buckets.'),
+      h('p', null, 'Excavators from a 1 t micro to a 75 t mass excavator, each with its own reach, power and hydraulics, ordered with a short, standard or long stick, wide or rubber-padded shoes and a dozer blade on the big ones. Attachments include buckets in several widths, high-capacity and riddle buckets, rock breaker, concrete crusher, drum cutter, forestry mulcher, forks, grapple and grapple saw, auger, ripper, root rake, compaction plate and wheel, lifting hook, magnet and vacuum lifter, all of which can go on a tiltrotator. Thumbs fit the buckets.'),
       h('p', null, 'Built with three.js and Rapier. Runs in any modern browser on PC or mobile.'));
     d.foot.append(btn('Back', 'primary', () => this.pop(), { 'data-first': '' }));
     d.box.append(body, d.foot);
@@ -400,11 +400,13 @@ export class MenuUI {
     };
     const renderMachine = () => {
       const wrap = h('div');
+      const opts = machineOptionsBox(setup, () => preview());
       wrap.append(machineCards(setup.machine, (m) => {
         setup.machine = m.id;
         fixLoadout(setup);
+        opts.render();
         preview();
-      }));
+      }), opts);
       wrap.append(h('div', { class: 'section-title' }, 'Paint'));
       wrap.append(liveryPicker(setup.livery, (id) => { setup.livery = id; preview(); }));
       return wrap;
@@ -478,9 +480,11 @@ export class MenuUI {
     const setup = { ...cur, loadout: { ...cur.loadout } };
     const d = dialog('Change machine', { side: true });
     const body = h('div', { class: 'dialog-body' });
-    const grid = machineCards(setup.machine, (m) => { setup.machine = m.id; fixLoadout(setup); });
+    fixLoadout(setup);
+    const opts = machineOptionsBox(setup, () => {});
+    const grid = machineCards(setup.machine, (m) => { setup.machine = m.id; fixLoadout(setup); opts.render(); });
     body.append(h('p', { class: 'note' }, 'The new machine is delivered where you are parked. Dug ground and everything on site stays as it is.'),
-      grid, h('div', { class: 'section-title' }, 'Paint'), liveryPicker(setup.livery, (id) => { setup.livery = id; }));
+      grid, opts, h('div', { class: 'section-title' }, 'Paint'), liveryPicker(setup.livery, (id) => { setup.livery = id; }));
     d.foot.append(btn('Cancel', '', () => this.pop()), btn('Swap machine', 'primary', () => this.ctx.applyMachine(setup), { 'data-first': '' }));
     d.box.append(body, d.foot);
     this.push({ el: d.el });
@@ -608,6 +612,10 @@ function liveryPicker(value, onchange) {
 export function fixLoadout(setup) {
   const m = machineById(setup.machine);
   const lo = setup.loadout;
+  const o = machineOptions(m);
+  if (!o.stick || !STICKS[lo.stick]) lo.stick = 'std';
+  if (!o.blade) lo.blade = false;
+  if (!o.shoes || !SHOES[lo.shoes]) lo.shoes = 'std';
   if (m.tools) { // wheel loaders, dozers, cranes…: their own implements, no sizes or options
     if (!m.tools.includes(lo.tool)) lo.tool = m.tools[0];
     lo.size = 1; lo.tilt = false; lo.thumb = false;
@@ -615,14 +623,33 @@ export function fixLoadout(setup) {
   }
   if (lo.tool === 'none') { // the attachment was set down on site: the bare coupler stays bare
     lo.thumb = false;
-    if (lo.tilt && !TILTROTATOR_CLASSES.includes(m.klass)) lo.tilt = false;
+    if (lo.tilt && !canTilt(m)) lo.tilt = false;
     return;
   }
   if (!toolSizes(lo.tool, m.klass) || !TOOL_TYPES.some((t) => t.id === lo.tool)) { lo.tool = 'bucket'; }
   const sizes = toolSizes(lo.tool, m.klass);
   if (!sizes.includes(lo.size)) lo.size = sizes[Math.min(1, sizes.length - 1)];
-  if (lo.tilt && !TILTROTATOR_CLASSES.includes(m.klass)) lo.tilt = false;
+  if (lo.tilt && !canTilt(m)) lo.tilt = false;
   if (lo.thumb && (!THUMB_CLASSES.includes(m.klass) || !THUMB_TOOLS.includes(lo.tool))) lo.thumb = false;
+}
+
+// the options a machine is ordered with (stick, blade, shoes): rebuilt when the machine changes
+function machineOptionsBox(setup, onchange) {
+  const box = h('div');
+  const render = () => {
+    box.innerHTML = '';
+    const m = machineById(setup.machine), lo = setup.loadout, o = machineOptions(m);
+    if (!o.stick && !o.blade && !o.shoes) return;
+    const opts = h('div', { class: 'tog-list' });
+    if (o.stick) opts.append(field('Stick', seg(Object.entries(STICKS).map(([k, v]) => [v.name, k]), lo.stick || 'std', (v) => { lo.stick = v; onchange(); })));
+    if (o.shoes) opts.append(field('Track shoes', seg(Object.entries(SHOES).map(([k, v]) => [v, k]), lo.shoes || 'std', (v) => { lo.shoes = v; onchange(); })));
+    if (o.blade) opts.append(toggle('Dozer blade', !!lo.blade, (v) => { lo.blade = v; onchange(); }, 'Backfill, level and steady the machine when digging over the blade.'));
+    box.append(h('div', { class: 'section-title' }, 'Machine options'), opts,
+      h('p', { class: 'note' }, 'A short stick breaks out harder, a long one reaches further. Wide shoes float on soft ground; rubber pads spare the tarmac.'));
+  };
+  render();
+  box.render = render;
+  return box;
 }
 
 function attachmentPicker(setup, onchange) {
@@ -663,7 +690,7 @@ function attachmentPicker(setup, onchange) {
       sizeBox.append(field(lab, seg(sizes.map((s) => [`${Math.round(s * 1000)} mm`, s]), lo.size, (v) => { lo.size = v; refresh(); onchange(); })));
     }
     optBox.innerHTML = '';
-    if (TILTROTATOR_CLASSES.includes(m.klass)) {
+    if (canTilt(m)) {
       optBox.append(toggle('Tiltrotator', lo.tilt, (v) => { lo.tilt = v; refresh(); onchange(); }, 'Tilts the tool ±40° and rotates it all the way round. Works with every attachment.'));
     }
     if (THUMB_CLASSES.includes(m.klass) && THUMB_TOOLS.includes(lo.tool)) {

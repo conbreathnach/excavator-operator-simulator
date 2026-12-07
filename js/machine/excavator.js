@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { disposeTree } from '../gfx/dispose.js';
 import { ExcavatorRig } from './rig.js';
-import { excavatorById, LIVERIES, defaultLoadout } from './specs.js';
+import { excavatorById, LIVERIES, defaultLoadout, configureSpec } from './specs.js';
 import { clamp, damp } from '../core/util.js';
 import { ToolWork, TRACK_SINK } from './toolwork.js';
 import { Lamps } from './lamps.js';
@@ -33,7 +33,7 @@ const CUSHION_DECEL = { boom: 1.3, stick: 2.0, bucket: 4.0 };
 export class Excavator {
   constructor(env, opts) {
     this.env = env;
-    const spec = (this.spec = { ...excavatorById(opts.machine) });
+    const spec = (this.spec = configureSpec({ ...excavatorById(opts.machine) }, opts.loadout || {}));
     this.livery = LIVERIES.find((l) => l.id === opts.livery) || LIVERIES[0];
     const lo = opts.loadout || defaultLoadout(spec);
     this.rig = new ExcavatorRig(spec, this.livery, lo);
@@ -41,7 +41,7 @@ export class Excavator {
     this.root = this.rig.root;
     env.scene.add(this.root);
     const arm = this.arm;
-    this.q = { swing: 0, boom: 0.3, stick: -1.75, bucket: -0.9, offset: 0, blade: 0.3, tilt: 0, rotate: 0, thumb: 0.1, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0 };
+    this.q = { swing: 0, boom: 0.3, stick: -1.75, bucket: -0.9, offset: 0, blade: 0.3, tilt: 0, rotate: 0, thumb: 0.1, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0, rotorAngle: 0, wheelAngle: 0 };
     this.qd = { swing: 0, boom: 0, stick: 0, bucket: 0, offset: 0, blade: 0, tilt: 0, rotate: 0, thumb: 0, grip: 0 };
     this.cmdDir = { swing: 0, boom: 0, stick: 0, bucket: 0 };
     this.limits = {
@@ -195,7 +195,7 @@ export class Excavator {
       const chain = isThumb ? ['swing', 'boom', 'stick', 'thumb'] : tchain;
       // the tool's first probe is its working point (breaker chisel, auger tip...): marked so the tool
       // code finds it whatever the coupler and tiltrotator in front of it add
-      part.probes.forEach((pr, i) => add(pr.obj, pr.p, pr.r, chain, isThumb ? 'thumb' : 'tool', part === tool ? { drill: tool.kind === 'auger', tip: i === 0 } : null));
+      part.probes.forEach((pr, i) => add(pr.obj, pr.p, pr.r, chain, isThumb ? 'thumb' : 'tool', part === tool ? { drill: tool.kind === 'auger' || tool.kind === 'drum' || tool.kind === 'mulcher', tip: i === 0 } : null));
     }
     // cutting edge / tooth tips: ride on rock & slabs, cut soil
     if (tool.meta && tool.meta.cutPts) for (const p of tool.meta.cutPts) add(tool.group, p, 0.02, tchain, 'edge');
@@ -641,7 +641,7 @@ export class Excavator {
     this._hangDir = (this._hangDir || V()).set(hs.x, -1, hs.z).normalize().applyQuaternion(_qInv);
     this.rig.pose({
       swing: q.swing + this.flex.swing, boom: q.boom + this.flex.boom, stick: q.stick + this.flex.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
-      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, saw: this.work.saw.phase,
+      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, rotorAngle: q.rotorAngle, wheelAngle: q.wheelAngle, saw: this.work.saw.phase,
       trackL: this.trackOff[0], trackR: this.trackOff[1], leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
       hangDir: this._hangDir,
     });

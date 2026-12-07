@@ -665,22 +665,23 @@ export class Physics {
   _magnet(contacts) {
     const ex = this.ex;
     if (!ex) return;
-    const tool = ex.rig.tool, on = tool.kind === 'magnet' && ex.work.magnetOn;
+    const tool = ex.rig.tool, on = tool.kind === 'magnet' && ex.work.magnetOn, vac = tool.variant === 'vacuum';
     if (!on) {
       for (const h of this.holds.slice()) if (h.kind === 'magnet') this.release(h);
       return;
     }
     const part = this.toolParts.find((p) => p.obj === tool.hang) || this.toolParts[0];
     if (!part) return;
-    const s = ex.spec.s, D = tool.width, cap = 2600 * s * s * s + 300; // kg it can hold
+    const s = ex.spec.s, D = tool.meta.D || tool.width, cap = vac ? 2200 * s * s * s + 250 : 2600 * s * s * s + 300; // kg it can hold
     let load = 0;
     for (const h of this.holds) if (h.kind === 'magnet') load += h.prop.mass;
-    // the face of the magnet (bottom of the disc)
-    const c0 = tool.colliders[0];
-    const face = _w.set(0, 0, c0.center[2] - c0.h / 2).applyMatrix4(tool.hang.matrixWorld);
+    // the face of the magnet (bottom of the disc) or of the vacuum pad
+    const face = _w.copy(tool.meta.faceLocal).applyMatrix4(tool.hang.matrixWorld);
     const axis = _v.set(0, 0, -1).transformDirection(tool.hang.matrixWorld);
     for (const pr of this.props) {
-      if (!pr.def.steel || pr.held || pr.sunk) continue;
+      if (pr.held || pr.sunk || !(vac ? VACUUM.has(pr.def.type) : pr.def.steel)) continue;
+      // the pad seals on one load at a time
+      if (vac && load > 0) break;
       const p = pr.body.translation();
       const dx = p.x - face.x, dy = p.y - face.y, dz = p.z - face.z;
       const along = dx * axis.x + dy * axis.y + dz * axis.z;
@@ -693,6 +694,7 @@ export class Physics {
         load += pr.mass;
         continue;
       }
+      if (vac) continue; // suction only holds what the pad is sealed on
       // attraction falls off with the gap; strong enough to lift what it can hold
       const gap = Math.max(0.05, along);
       const f = Math.min(pr.mass * 9.81 * 1.6, (cap * 9.81 * 0.5) / (1 + (gap / 0.25) ** 2));
@@ -823,9 +825,10 @@ export class Physics {
         pv.x = v.x; pv.y = v.y; pv.z = v.z;
       }
     }
-    // held loads hang on the tool through their joints
+    // held loads hang on the tool through their joints (a slung load only once it is off the ground)
     for (const h of this.holds) {
       const p = h.prop.body.worldCom();
+      if (h.rope && p.y - this.t.heightAt(p.x, p.z) < (h.prop.radius || 0.5) * 0.4 + 0.08) continue;
       mf.push({ p: new THREE.Vector3(p.x, p.y, p.z), f: new THREE.Vector3(0, -h.prop.mass * 9.81, 0), chain: h.part.chain });
     }
     // what the attachment is carrying, for the load readout: whatever it holds, and anything
@@ -919,6 +922,9 @@ function shapeDesc(sh) {
   }
   return d;
 }
+
+// what the vacuum lifter's pad can seal on: smooth pipes, plates, beams and concrete units
+const VACUUM = new Set(['cpipe', 'ppipe', 'spipe', 'plate', 'beam', 'ring', 'lego', 'drum', 'jersey']);
 
 function attachmentDesc(c) {
   let d = null;

@@ -186,9 +186,14 @@ export class TouchControls {
     const AUX = {
       bucket: ['Shake', null], breaker: ['Hammer', null], compactor: ['Vibrate', null], grapple: ['Close', 'Open'],
       auger: ['Drill', 'Reverse'], magnet: ['Magnet\non/off', 'Release'],
+      mulcher: ['Rotor\non/off', 'Stop'], drum: ['Cut', null], hook: ['Hook\non/off', 'Let go'],
     };
-    if (ex.rig.tool.variant === 'saw') AUX.grapple = ['Close\nhold: saw', 'Open'];
-    const names = thumb && !['grapple', 'breaker', 'auger', 'compactor', 'magnet'].includes(kind) ? ['Thumb\nclose', 'Thumb\nopen'] : AUX[kind] || [null, null];
+    const variant = ex.rig.tool.variant;
+    if (variant === 'saw') AUX.grapple = ['Close\nhold: saw', 'Open'];
+    if (variant === 'crusher') AUX.grapple = ['Crush', 'Open'];
+    if (variant === 'vacuum') AUX.magnet = ['Vacuum\non/off', 'Release'];
+    if (variant === 'wheel') AUX.compactor = [null, null];
+    const names = thumb && !['grapple', 'breaker', 'auger', 'compactor', 'magnet', 'mulcher', 'drum', 'hook'].includes(kind) ? ['Thumb\nclose', 'Thumb\nopen'] : AUX[kind] || [null, null];
     const tiltLabels = ex.rig.tilt ? ['Tilt ◀', 'Tilt ▶'] : ['Offset ◀', 'Offset ▶'];
     let ia = 0, it = 0;
     for (const b of this.layer.querySelectorAll('.tbtn')) {

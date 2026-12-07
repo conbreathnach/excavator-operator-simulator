@@ -153,12 +153,21 @@ export class Hud {
       this.q('.p-title').textContent = 'AUGER';
       this.q('.p-fill i').style.width = `${Math.min(100, Math.abs(w.augerSpin) / 7.5 * 100)}%`;
       this.q('.p-text').textContent = `${w.augerSpin >= 0 ? 'drill' : 'reverse'} · depth ${Math.max(0, game.terrain.heightAt(...this._xz(ex)) - ex.rig.toolTipWorld(this._v || (this._v = ex.p.clone())).y).toFixed(2)} m`;
-    } else if (tool.kind === 'forks' || tool.kind === 'grapple' || tool.kind === 'magnet') {
+    } else if (tool.kind === 'mulcher' || tool.kind === 'drum') {
+      // the rotor: how fast it is turning
+      this.payload.style.display = '';
+      const top = tool.kind === 'mulcher' ? 42 : 9, f = Math.min(1, w.rotorSpin / top);
+      this.q('.p-title').textContent = tool.kind === 'mulcher' ? `MULCHER · ${w.rotorOn ? 'ON' : 'OFF'}` : 'DRUM CUTTER';
+      const fi = this.q('.p-fill i');
+      fi.style.width = `${Math.round(f * 100)}%`;
+      fi.classList.remove('heap');
+      this.q('.p-text').textContent = `rotor ${Math.round(f * (tool.kind === 'mulcher' ? 2200 : 110))} rpm${w._chewing || w._milling ? ' · cutting' : ''}`;
+    } else if (tool.kind === 'forks' || tool.kind === 'grapple' || tool.kind === 'magnet' || (tool.kind === 'hook' && !ex._craneCap)) {
       // lifting: what hangs on the tool, and a load-moment bar like the machine's own indicator
       // (how much of the tipping load the attachment and its load use; it warns at 80 %)
       this.payload.style.display = '';
       const L = (game.physics && game.physics.toolLoad) || { mass: 0, n: 0, label: '' };
-      this.q('.p-title').textContent = tool.kind === 'magnet' ? `MAGNET · ${w.magnetOn ? 'ON' : 'OFF'}` : tool.saw ? 'GRAPPLE SAW' : tool.kind === 'forks' ? 'FORKS' : 'GRAPPLE';
+      this.q('.p-title').textContent = tool.kind === 'magnet' ? `${tool.variant === 'vacuum' ? 'VACUUM' : 'MAGNET'} · ${w.magnetOn ? 'ON' : 'OFF'}` : tool.saw ? 'GRAPPLE SAW' : tool.variant === 'crusher' ? 'CRUSHER' : tool.kind === 'forks' ? 'FORKS' : tool.kind === 'hook' ? 'HOOK' : 'GRAPPLE';
       const lm = Math.max(0, ex.loadMoment || 0);
       const fi = this.q('.p-fill i');
       fi.style.width = `${Math.min(100, lm * 100)}%`;
@@ -259,7 +268,7 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
-    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (ex.isVehicle && ex.msg) || '';
+    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (!ex.isVehicle && w.toolHint) || (ex.isVehicle && ex.msg) || '';
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
@@ -341,8 +350,9 @@ function vehicleHelpRows(dev, ex) {
 // a compact reminder of the controls that matter for the fitted tools
 function helpRows(dev, pattern, ex) {
   const iso = pattern !== 'SAE', kind = ex.rig.tool.kind, thumb = !!ex.rig.thumb, tilt = !!ex.rig.tilt;
-  const saw = ex.rig.tool.variant === 'saw';
-  const aux = thumb ? ['close thumb', 'open thumb'] : saw ? ['close (hold: saw)', 'open'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? ['magnet on', 'magnet off'] : kind === 'compactor' ? ['vibrate', ''] : null;
+  const saw = ex.rig.tool.variant === 'saw', variant = ex.rig.tool.variant;
+  const own = { mulcher: ['rotor on / off', 'stop rotor'], drum: ['cut', ''], hook: ['hook on / let go', 'let go'] }[kind];
+  const aux = thumb && !own ? ['close thumb', 'open thumb'] : own ? own : saw ? ['close (hold: saw)', 'open'] : variant === 'crusher' ? ['crush', 'open jaws'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? (variant === 'vacuum' ? ['vacuum on', 'vacuum off'] : ['magnet on', 'magnet off']) : kind === 'compactor' && variant !== 'wheel' ? ['vibrate', ''] : null;
   const rows = [];
   if (dev === 'gamepad') {
     rows.push(['L stick', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);

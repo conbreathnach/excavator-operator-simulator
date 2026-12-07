@@ -18,17 +18,26 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - Chase and orbit cameras for when you want to see the whole machine.
 
 **Machines**
-- Seven excavators:
+- Eleven excavators:
 
   | Machine | Weight | Notes |
   |---|---|---|
+  | Micro | 1 t | Canopy, rubber tracks, fits through a garden gate |
   | Mini | 1.8 t | Zero tail swing, offset boom |
+  | Mini | 3 t | Zero tail swing, offset boom, takes a tiltrotator |
   | Compact | 5.5 t | |
   | Midi | 8.5 t | |
+  | Short radius | 14 t | Zero tail swing, blade |
   | Standard | 22 t | |
-  | Heavy | 36 t | |
-  | Mass excavator | 75 t | |
   | Long reach | 24 t | 16 m reach |
+  | Heavy | 36 t | |
+  | Heavy | 50 t | |
+  | Mass excavator | 75 t | |
+
+- Set each machine up the way you want it (**Machine** tab, or **Change machine** in the pause menu):
+  - short, standard or long stick: the short one breaks out harder, the long one reaches further;
+  - standard, wide (low ground pressure) or rubber-padded track shoes;
+  - a dozer blade on the standard and heavy machines.
 
 - Each machine has its own hydraulics, speeds and lift capacity. They are built from detailed, properly shaped parts: banana booms, linkages with working hydraulic rams, track rollers and idlers, a counterweight and a full cab.
 - Sixteen more machines, each driven from its own cab:
@@ -50,17 +59,22 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 
 **Attachments**
 - The full set:
-  - digging, trenching, grading, rock and riddle buckets;
+  - digging, high-capacity, trenching, grading, rock and riddle buckets;
   - rock breaker;
+  - concrete crusher: close the jaws on a slab, rock or a concrete block and keep closing until it breaks;
+  - drum cutter: hold fire and press the spinning heads into rock, concrete or ground to mill it away;
+  - forestry mulcher: A starts the rotor, B stops it. Lower it onto a standing tree, a stump or a log and it chews it to chips;
   - pallet forks;
   - sorting grapple;
   - grapple saw (a log grapple with a chainsaw beside the jaws);
   - earth auger;
-  - ripper tooth;
-  - compaction plate;
-  - lifting magnet.
+  - ripper tooth and root rake;
+  - compaction plate and compaction wheel (roll the wheel along a trench to firm the backfill);
+  - lifting magnet;
+  - vacuum lifter: A switches the pump on and lifts pipes, kerbs, slabs and blocks off their top face; B lets go;
+  - lifting hook: A hooks the nearest load on its chain, or lets it go; B lets it go.
 - Sizes to suit each machine.
-- Tiltrotator (tilt ±40°, endless rotation) on the compact to heavy machines. It combines with every attachment, for example pallet forks on a tiltrotator.
+- Tiltrotator (tilt ±40°, endless rotation) on the 3 t mini and the compact to heavy machines. It combines with every attachment, for example pallet forks on a tiltrotator.
 - Hydraulic thumb for pinching rocks, logs and pipes.
 - **Physical quick coupler.** Hold the coupler button to unhook the fitted tool and set it down on the ground. To pick a tool up, line the bare coupler up on its pins, then hold the button again. Every site has spare attachments on sleepers near the start. The pause menu also has an instant tool change.
 
@@ -169,7 +183,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 | D-pad ↑ ↓ | Dozer blade |
 | D-pad ← → | Tiltrotator tilt, or boom offset on machines without one |
 | X / Y | Rotate the tiltrotator or grapple |
-| A / B | Auxiliary: close or fire / open (thumb, grapple, breaker, auger, magnet, compactor). With the grapple saw, keep closing on a trunk to saw it |
+| A / B | Auxiliary: close or fire / open (thumb, grapple, crusher, breaker, drum cutter, auger, magnet, vacuum lifter, compactor). With the grapple saw, keep closing on a trunk to saw it. Mulcher: A starts the rotor, B stops it. Hook: A hooks on or lets go |
 | R3 (hold) | Quick coupler: set the tool down or pick one up |
 | L3 | Horn. Press twice to call or send off the tipper |
 | View | Change camera. Hold to switch the work lights |

@@ -14,16 +14,16 @@ const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0), AX = new THREE.Vector3(1, 0, 0);
 const HOLD = 0.8; // seconds on the coupler button before it acts
 const SPARES = {
-  countryside: ['grading', 'trench', 'saw', 'forks', 'auger'],
-  city: ['breaker', 'forks', 'grading', 'sieve'],
-  quarry: ['breaker', 'rock', 'ripper', 'grapple'],
-  forest: ['saw', 'grapple', 'grading', 'forks'],
+  countryside: ['grading', 'trench', 'wheel', 'saw', 'forks', 'auger'],
+  city: ['crusher', 'vacuum', 'breaker', 'forks', 'grading', 'sieve'],
+  quarry: ['drum', 'breaker', 'rock', 'ripper', 'grapple'],
+  forest: ['mulcher', 'saw', 'rake', 'grapple', 'grading', 'forks'],
   desert: ['trench', 'grading', 'forks', 'compactor'],
   winter: ['ripper', 'breaker', 'grading', 'forks'],
   coast: ['rock', 'grapple', 'grading', 'sieve'],
   ireland: ['trench', 'grading', 'breaker', 'forks', 'sieve'],
-  sweden: ['breaker', 'grading', 'ripper', 'forks', 'saw'],
-  mine: ['rock', 'breaker', 'ripper', 'grading'],
+  sweden: ['mulcher', 'breaker', 'grading', 'ripper', 'forks', 'saw'],
+  mine: ['hcb', 'rock', 'breaker', 'ripper', 'grading'],
 };
 
 // a cloud of points over the attachment's surfaces, in its own (pin) frame

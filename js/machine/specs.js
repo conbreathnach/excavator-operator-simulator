@@ -16,7 +16,29 @@ export const LIVERIES = [
 ];
 
 // s = linear scale relative to the 22 t reference machine.
-export const MACHINES = [
+const EXCAVATORS = [
+  {
+    id: 'micro', name: 'Micro 1 t', klass: 'mini', mass: 1.0, s: 0.38, coupler: 'S30',
+    desc: 'Micro digger with a narrow undercarriage: fits through a garden gate and digs where nothing else will.',
+    track: { length: 1.32, gauge: 0.6, shoe: 0.18, height: 0.36, rubber: true, rollers: 3, carriers: 0 },
+    house: { tail: 0.6, width: 0.76, deck: 0.33, hood: 0.8, zeroTail: true },
+    cab: { canopy: true, width: 0.7, len: 0.9, floor: 0.42, roof: 2.2, x: -0.04 },
+    boom: { len: 1.55, swing: [-60 * D, 55 * D], angles: [-53 * D, 73 * D] },
+    stick: { len: 0.86, angles: [-160 * D, -33 * D] },
+    bucketR: 0.52, blade: { width: 0.78, height: 0.22, reach: 0.8 },
+    speed: { track: [0.75, 0.9], swing: 9 * D * 6, cyl: 1.05 }, power: 7.4, maxDigForce: 8,
+  },
+  {
+    id: 'mini3', name: 'Mini 3 t', klass: 'mini', mass: 3.0, s: 0.53, coupler: 'S40',
+    desc: 'Three-tonne zero-tail mini with a full cab. The most common hire machine there is: drains, footings and gardens.',
+    track: { length: 1.95, gauge: 1.24, shoe: 0.3, height: 0.5, rubber: true, rollers: 4, carriers: 0 },
+    house: { tail: 0.86, width: 1.46, deck: 0.47, hood: 1.18, zeroTail: true },
+    cab: { width: 0.84, len: 1.2, floor: 0.6, roof: 2.48, x: -0.24 },
+    boom: { len: 2.35, swing: [-70 * D, 55 * D], angles: [-51 * D, 70 * D] },
+    stick: { len: 1.3, angles: [-159 * D, -31 * D] },
+    bucketR: 0.74, blade: { width: 1.54, height: 0.32, reach: 1.18 },
+    speed: { track: [1.15, 1.35], swing: 9.5 * D * 6, cyl: 1.0 }, power: 18, maxDigForce: 25,
+  },
   {
     id: 'mini', name: 'Mini 1.8 t', klass: 'mini', mass: 1.8, s: 0.45, coupler: 'S30',
     desc: 'Zero-tail-swing mini with canopy, blade, boom offset and rubber tracks. Squeezes in anywhere.',
@@ -51,6 +73,17 @@ export const MACHINES = [
     speed: { track: [1.4, 1.45], swing: 10 * D * 6, cyl: 1.0 }, power: 48, maxDigForce: 55,
   },
   {
+    id: 'short14', name: 'Short Radius 14 t', klass: 'midi', mass: 14.5, s: 0.86, coupler: 'S60',
+    desc: 'Short-tail 14 t with a dozer blade: the tail stays inside the tracks, so it works in one lane of a road.',
+    track: { length: 3.55, gauge: 1.99, shoe: 0.5, height: 0.78, rubber: false, rollers: 6, carriers: 1 },
+    house: { tail: 1.5, width: 2.48, deck: 0.9, hood: 2.0, zeroTail: true },
+    cab: { width: 1.0, len: 1.6, floor: 1.05, roof: 2.85, x: -0.7 },
+    boom: { len: 4.6, angles: [-47 * D, 62 * D] },
+    stick: { len: 2.45, angles: [-157 * D, -29 * D] },
+    bucketR: 1.25, blade: { width: 2.49, height: 0.55, reach: 2.05 },
+    speed: { track: [1.45, 1.5], swing: 10.5 * D * 6, cyl: 1.0 }, power: 75, maxDigForce: 95,
+  },
+  {
     id: 'standard', name: 'Standard 22 t', klass: 'standard', mass: 22, s: 1, coupler: 'S70',
     desc: 'The classic 20-tonne crawler excavator. Fast, strong and comfortable - the site favourite.',
     track: { length: 4.45, gauge: 2.38, shoe: 0.6, height: 0.92, rubber: false, rollers: 7, carriers: 2 },
@@ -71,6 +104,17 @@ export const MACHINES = [
     stick: { len: 3.2, angles: [-155 * D, -28 * D] },
     bucketR: 1.75,
     speed: { track: [1.45, 1.5], swing: 9.5 * D * 6, cyl: 0.95 }, power: 200, maxDigForce: 230,
+  },
+  {
+    id: 'heavy50', name: 'Heavy 50 t', klass: 'mass', mass: 50, s: 1.3, coupler: 'S90',
+    desc: 'Fifty-tonne production machine for bulk earthworks and big rock. Fills an articulated hauler in three passes.',
+    track: { length: 5.5, gauge: 3.0, shoe: 0.75, height: 1.15, rubber: false, rollers: 9, carriers: 2 },
+    house: { tail: 3.6, width: 3.25, deck: 1.35, hood: 2.9 },
+    cab: { width: 1.03, len: 1.75, floor: 1.8, roof: 3.5, x: -1.1 },
+    boom: { len: 7.0, angles: [-44.5 * D, 59 * D] },
+    stick: { len: 3.4, angles: [-152 * D, -29 * D] },
+    bucketR: 1.95,
+    speed: { track: [1.3, 1.4], swing: 8.5 * D * 6, cyl: 0.9 }, power: 300, maxDigForce: 300,
   },
   {
     id: 'mass', name: 'Mass 75 t', klass: 'mass', mass: 75, s: 1.48, coupler: 'S90',
@@ -95,10 +139,13 @@ export const MACHINES = [
     speed: { track: [1.4, 1.5], swing: 8 * D * 6, cyl: 0.6 }, power: 110, maxDigForce: 70,
   },
 ];
+// smallest first, as they are listed
+export const MACHINES = EXCAVATORS.slice().sort((a, b) => a.mass - b.mass);
+const STANDARD = MACHINES.find((m) => m.id === 'standard');
 
-export const excavatorById = (id) => MACHINES.find((m) => m.id === id) || MACHINES[3];
+export const excavatorById = (id) => MACHINES.find((m) => m.id === id) || STANDARD;
 // any machine: the excavators here and the loaders, dozers, haulers and cranes (vehicleSpecs.js)
-export const machineById = (id) => MACHINES.find((m) => m.id === id) || VEHICLES.find((m) => m.id === id) || MACHINES[3];
+export const machineById = (id) => MACHINES.find((m) => m.id === id) || VEHICLES.find((m) => m.id === id) || STANDARD;
 export const isVehicleId = (id) => VEHICLES.some((m) => m.id === id);
 export { VEHICLES, MACHINE_GROUPS, VEHICLE_TOOLS };
 
@@ -117,6 +164,14 @@ export const TOOL_TYPES = [
   { id: 'ripper', name: 'Ripper tooth', icon: '🦷', desc: 'Single shank that tears up rock, frost and pavement.', sizes: { midi: [1], standard: [1], heavy: [1], mass: [1] } },
   { id: 'compactor', name: 'Compaction plate', icon: '🧱', desc: 'Vibrating plate to compact and flatten loose fill.', sizes: { compact: [1], midi: [1], standard: [1] } },
   { id: 'magnet', name: 'Lifting magnet', icon: '🧲', desc: 'Electro-magnet: picks up steel plates, pipes and scrap.', sizes: { midi: [1], standard: [1], heavy: [1] } },
+  { id: 'hcb', name: 'High-capacity bucket', icon: '🥣', desc: 'Wide, deep loading bucket for loose soil, gravel and stockpiles. Big bites, light teeth: not for rock.', sizes: { mini: [0.6], compact: [0.9], midi: [1.1], standard: [1.4, 1.6], heavy: [1.8], mass: [2.4, 2.8] } },
+  { id: 'crusher', name: 'Concrete crusher', icon: '🗜️', desc: 'Demolition pulveriser on a rotator: close the jaws on concrete, paving or rock to crunch it into rubble. Grips debris too.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1], mass: [1] } },
+  { id: 'mulcher', name: 'Forestry mulcher', icon: '🌲', desc: 'A drum of carbide teeth spinning at 2000 rpm: chews standing trees, logs and stumps into chips. Switch on and lower it in.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1] } },
+  { id: 'drum', name: 'Drum cutter', icon: '⚙️', desc: 'Twin rotating cutter heads that mill rock, frozen ground and concrete away smoothly, without the hammering. Hold fire and press in.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1], mass: [1] } },
+  { id: 'rake', name: 'Root rake', icon: '🔱', desc: 'Curved tines that tear out roots and brush, loosen the ground and comb out the stones.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1], mass: [1] } },
+  { id: 'wheel', name: 'Compaction wheel', icon: '🛞', desc: 'Sheepsfoot wheel for trench backfill: press down and roll it along to pack the fill hard.', sizes: { mini: [1], compact: [1], midi: [1], standard: [1], heavy: [1] } },
+  { id: 'hook', name: 'Lifting hook', icon: '🪝', desc: 'Swivel hook on a short chain off the coupler. Lower it onto a load, hook on and lift it on its sling.', sizes: { auto: [1] } },
+  { id: 'vacuum', name: 'Vacuum lifter', icon: '💨', desc: 'Suction pad for laying pipes, kerbs, plates and blocks without slings. Set it on top, switch on and lift.', sizes: { compact: [1], midi: [1], standard: [1], heavy: [1] } },
 ];
 export const toolTypeById = (id) => TOOL_TYPES.find((t) => t.id === id) || VEHICLE_TOOLS.find((t) => t.id === id) || TOOL_TYPES[0];
 
@@ -129,6 +184,8 @@ export function toolSizes(typeId, klass) {
 
 // Which machine classes can carry a tiltrotator / thumb
 export const TILTROTATOR_CLASSES = ['compact', 'midi', 'standard', 'heavy'];
+// a 3 t mini can carry a small tiltrotator too
+export const canTilt = (m) => TILTROTATOR_CLASSES.includes(m.klass) || m.id === 'mini3';
 export const THUMB_CLASSES = ['mini', 'compact', 'midi', 'standard', 'heavy'];
 
 export function defaultLoadout(machine) {
@@ -137,13 +194,54 @@ export function defaultLoadout(machine) {
   return { tool: 'bucket', size: sizes[Math.min(1, sizes.length - 1)], tilt: false, thumb: false };
 }
 
+// Machine options, chosen when the machine is ordered (kept with the loadout): stick length,
+// a dozer blade on the bigger machines, and the track shoes
+export const STICKS = { short: { name: 'Short', len: 0.8, force: 1.15 }, std: { name: 'Standard', len: 1, force: 1 }, long: { name: 'Long', len: 1.28, force: 0.84 } };
+export const SHOES = { std: 'Standard', wide: 'Wide (LGP)', rubber: 'Rubber pads' };
+export function machineOptions(m) {
+  if (!m || m.tools) return { stick: false, blade: false, shoes: false };
+  return {
+    stick: m.id !== 'longreach' && m.id !== 'micro',
+    blade: !m.blade && (m.id === 'standard' || m.id === 'heavy'),
+    shoes: !m.track.rubber,
+  };
+}
+// the spec of the machine as ordered: a copy of the catalogue entry with the options applied
+export function configureSpec(base, lo) {
+  if (!base || base.tools || !lo) return base;
+  const o = machineOptions(base), sp = { ...base };
+  const st = o.stick && STICKS[lo.stick];
+  if (st && lo.stick !== 'std') {
+    sp.stick = { ...base.stick, len: Math.round(base.stick.len * st.len * 100) / 100 };
+    sp.maxDigForce = Math.round(base.maxDigForce * st.force);
+  }
+  if (o.shoes && lo.shoes === 'wide') sp.track = { ...base.track, shoe: Math.round(base.track.shoe * 1.45 * 100) / 100, wide: true };
+  else if (o.shoes && lo.shoes === 'rubber') sp.track = { ...base.track, rubber: true, pads: true };
+  if (o.blade && lo.blade) {
+    const T = sp.track, s = base.s;
+    sp.blade = { width: Math.round((T.gauge + T.shoe) * 100) / 100, height: 0.62 * s, reach: T.length / 2 + 0.5 * s };
+    sp.mass = Math.round((base.mass + 1.4 * s * s * s) * 10) / 10;
+  }
+  sp.config = { stick: st ? lo.stick : 'std', blade: !!(o.blade && lo.blade), shoes: o.shoes ? lo.shoes || 'std' : 'std' };
+  return sp;
+}
+export function describeConfig(sp) {
+  const c = sp && sp.config;
+  if (!c) return '';
+  const out = [];
+  if (c.stick !== 'std') out.push(`${STICKS[c.stick].name.toLowerCase()} stick`);
+  if (c.blade) out.push('dozer blade');
+  if (c.shoes !== 'std') out.push(SHOES[c.shoes].toLowerCase() + (c.shoes === 'wide' ? ' shoes' : ''));
+  return out.join(' · ');
+}
+
 export function describeLoadout(lo) {
   const vt = VEHICLE_TOOLS.find((t) => t.id === lo.tool);
   if (vt) return vt.name;
   if (lo.tool === 'none') return lo.tilt ? 'Tiltrotator, no attachment' : 'Quick coupler, no attachment';
   const t = toolTypeById(lo.tool);
   let s = t.name;
-  if (['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger'].includes(lo.tool)) s += ` ${Math.round(lo.size * 1000)} mm`;
+  if (['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger', 'hcb'].includes(lo.tool)) s += ` ${Math.round(lo.size * 1000)} mm`;
   if (lo.tilt) s = 'Tiltrotator + ' + s;
   if (lo.thumb) s += ' + thumb';
   return s;

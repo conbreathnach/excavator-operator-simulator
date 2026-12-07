@@ -156,6 +156,7 @@ export class Game {
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     this.env.trees = this.trees;
+    this.env.props = this.props;
     const ms = o.machineState;
     this.ex = createMachine(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,

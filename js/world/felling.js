@@ -900,6 +900,114 @@ export class TreeFelling {
     this.stumps.push(T);
   }
 
+  // ------------------------------------------------------------------ the forestry mulcher
+  // The drum (centre C, axis X, half-length half, radius r: in the world) chews whatever it is held
+  // against: a standing tree goes down to a ragged stump, a stump is ground out, pieces on the
+  // ground and the site's logs go to chips. k: seconds of full-speed work this step. Returns the
+  // point the chips fly from this step, or null when it touches nothing.
+  mulch(C, X, half, r, k) {
+    const P = this._mP || (this._mP = [0, 1, 2, 3, 4].map(() => new THREE.Vector3()));
+    for (let i = 0; i < 5; i++) P[i].copy(C).addScaledVector(X, ((i - 2) / 2) * half);
+    const prog = this._mulchP || (this._mulchP = new Map());
+    const work = (key, need) => {
+      const v = (prog.get(key) || 0) + k / need;
+      prog.set(key, v);
+      return v >= 1;
+    };
+    const at = this._mAt || (this._mAt = new THREE.Vector3());
+    let hit = false;
+    // distance from a point to the drum's axis segment
+    const dSeg = (x, y, z) => {
+      const u = clamp((x - C.x) * X.x + (y - C.y) * X.y + (z - C.z) * X.z, -half, half);
+      return Math.hypot(x - C.x - X.x * u, y - C.y - X.y * u, z - C.z - X.z * u);
+    };
+    // standing stems and stumps
+    this._forTrees(C.x, C.z, half + r + 1, (it, T) => {
+      if (hit && prog.size > 8) return;
+      const top = T.top ?? stemTop(T);
+      for (const p of P) {
+        const h = p.y - T.y;
+        if (h < -r || h > top + r) continue;
+        const rr = trunkR(T, clamp(h, 0, top));
+        if (Math.hypot(it.x - p.x, it.z - p.z) > r + rr + 0.05) continue;
+        hit = true;
+        at.set(it.x, clamp(p.y, T.y + 0.1, T.y + top), it.z);
+        if (T.top == null) {
+          if (work(it, 0.8 + 6 * T.r * Math.sqrt(T.H / 12))) { prog.delete(it); this._shred(it, T); }
+        } else if (work(it, 0.6 + 4 * T.r)) { prog.delete(it); this._grindStump(it, T); }
+        break;
+      }
+    });
+    // pieces lying about: anywhere along their stem
+    for (const f of this.fallen.slice()) {
+      if (f.prop.held) continue;
+      const b = f.prop.body, tp = b.translation();
+      const len = (f.seg.crown ? stemTop(f.T) : f.seg.b) - f.seg.a;
+      if ((tp.x - C.x) ** 2 + (tp.z - C.z) ** 2 > (half + len + r + 1) ** 2) continue;
+      const rq = b.rotation();
+      _q.set(rq.x, rq.y, rq.z, rq.w);
+      const A = _ax.set(0, 1, 0).applyQuaternion(_q);
+      const rr = trunkR(f.T, f.seg.a);
+      let near = Infinity, jn = 0;
+      for (let j = 0; j <= 6; j++) {
+        const y = (len * j) / 6, d = dSeg(tp.x + A.x * y, tp.y + A.y * y, tp.z + A.z * y);
+        if (d < near) { near = d; jn = y; }
+      }
+      if (near > r + rr + 0.05) continue;
+      hit = true;
+      at.set(tp.x + A.x * jn, tp.y + A.y * jn, tp.z + A.z * jn);
+      b.wakeUp();
+      if (work(f, 0.5 + 3 * rr * Math.sqrt(len / 6))) { prog.delete(f); this._removePiece(f); this.version++; }
+    }
+    // the site's own logs
+    const props = this.g.props;
+    if (props) for (const it of props.items) {
+      if (it.gone || !it.def.log || it.prop.held) continue;
+      const b = it.prop.body, tp = b.translation(), Lg = it.def.log;
+      if ((tp.x - C.x) ** 2 + (tp.z - C.z) ** 2 > (half + Lg.L + r + 1) ** 2) continue;
+      const rq = b.rotation();
+      _q.set(rq.x, rq.y, rq.z, rq.w);
+      const A = _ax.set(1, 0, 0).applyQuaternion(_q);
+      let near = Infinity, jn = 0;
+      for (let j = 0; j <= 6; j++) {
+        const y = Lg.L * (j / 6 - 0.5), d = dSeg(tp.x + A.x * y, tp.y + A.y * y, tp.z + A.z * y);
+        if (d < near) { near = d; jn = y; }
+      }
+      if (near > r + Lg.r0 + 0.05) continue;
+      hit = true;
+      at.set(tp.x + A.x * jn, tp.y + A.y * jn, tp.z + A.z * jn);
+      if (work(it, 0.5 + 3 * Lg.r0 * Math.sqrt(Lg.L / 4))) { prog.delete(it); props.deliver(it); }
+    }
+    // forget what it has stopped touching
+    if (!hit && prog.size) prog.clear();
+    return hit ? at : null;
+  }
+
+  // a standing tree mulched away: a ragged stump is all that is left
+  _shred(item, T) {
+    const s = this.live.get(item);
+    if (s) {
+      if (s.vis && s.vis !== T.stumpVis) this._dropVisual(s.vis);
+      this.live.delete(item);
+      item.x = T.x; item.z = T.z;
+    }
+    this._makeStump(T, 0.2);
+    this.version++;
+    this.audio.events.push({ type: 'roots', g: clamp(T.H / 20, 0.2, 0.6), x: T.x, y: T.ground, z: T.z });
+  }
+
+  // a stump ground out below the surface: gone for good
+  _grindStump(item, T) {
+    const s = this.live.get(item);
+    if (s) { this.live.delete(item); item.x = T.x; item.z = T.z; }
+    if (T.stumpVis) { this._dropVisual(T.stumpVis); T.stumpVis = null; }
+    const i = this.stumps.indexOf(T);
+    if (i >= 0) this.stumps.splice(i, 1);
+    this.st.disable(item);
+    this.ph.removeStatic(item);
+    this.version++;
+  }
+
   // ------------------------------------------------------------------ lorries
   // pieces carried off in a lorry's body: gone from the site; returns how many
   deliver(inBody) {

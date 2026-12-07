@@ -7,7 +7,7 @@ import { groundTexture2D } from '../gfx/textures.js';
 import { ExcavatorRig } from '../machine/rig.js';
 import { buildVehicleModel } from '../machine/vehicleModel.js';
 import { vehicleQ } from '../machine/vehicle.js';
-import { machineById, LIVERIES } from '../machine/specs.js';
+import { machineById, LIVERIES, configureSpec } from '../machine/specs.js';
 import { yardDecor } from '../world/scenery.js';
 
 const PAL = {
@@ -70,7 +70,7 @@ export class Showroom {
     const key = JSON.stringify([machineId, liveryId, loadout]);
     if (key === this.key) return;
     this.key = key;
-    const spec = machineById(machineId);
+    const spec = configureSpec(machineById(machineId), loadout);
     const liv = LIVERIES.find((l) => l.id === liveryId) || LIVERIES[0];
     const prevSpec = this.spec;
     if (spec.tools) { // loaders, dozers, haulers, cranes: their own model, no excavator rig
@@ -92,7 +92,7 @@ export class Showroom {
     }
     this.frame = null;
     if (this.rig && this.rig.veh) this._disposeRig();
-    if (this.rig && prevSpec && prevSpec.id === spec.id && this.liv === liv) {
+    if (this.rig && prevSpec && prevSpec.id === spec.id && this.liv === liv && JSON.stringify(prevSpec.config) === JSON.stringify(spec.config)) {
       this.rig.setLoadout(loadout);
     } else {
       this._disposeRig();
@@ -140,7 +140,7 @@ export class Showroom {
       rig.pose({
         swing: Math.sin(t * 0.13) * 0.18, boom, stick, bucket, offset: 0, blade: 0.25,
         tilt: rig.tilt ? Math.sin(t * 0.6) * 0.35 : 0, rotate: t * 0.4, thumb: 0.4 + ph * 0.6, grip: 0.5 + Math.sin(t * 0.7) * 0.45,
-        hammer: 0, augerAngle: t * 2, vibe: 0, trackL: 0, trackR: 0,
+        hammer: 0, augerAngle: t * 2, vibe: 0, rotorAngle: t * 1.5, wheelAngle: t * 0.4, trackL: 0, trackR: 0,
       });
     }
     const F = this.frame;

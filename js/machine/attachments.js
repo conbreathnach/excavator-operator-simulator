@@ -374,6 +374,8 @@ const PROFILES = {
   grading: { pts: [[0.12, -0.5], [0.06, 0.02], [0.12, 0.36], [0.38, 0.43], [0.62, 0.33], [0.79, 0.06], [0.84, -0.5]], r: [0, 0.06, 0.12, 0.28, 0.2, 0.1, 0], tooth: null, rk: 0.86 },
   rock: { pts: [[0.1, -0.3], [0.05, 0.04], [0.12, 0.42], [0.4, 0.53], [0.66, 0.43], [0.78, 0.14], [0.84, -0.2]], r: [0, 0.06, 0.12, 0.3, 0.22, 0.12, 0], tooth: [0.36, -0.93], rk: 1.02 },
   sieve: { pts: [[0.1, -0.3], [0.05, 0.04], [0.12, 0.42], [0.4, 0.53], [0.66, 0.43], [0.78, 0.14], [0.84, -0.2]], r: [0, 0.06, 0.12, 0.3, 0.22, 0.12, 0], tooth: [0.3, -0.95], rk: 1.0 },
+  // high-capacity: deeper and longer, the teeth set lighter
+  hcb: { pts: [[0.1, -0.34], [0.05, 0.04], [0.12, 0.47], [0.42, 0.6], [0.7, 0.5], [0.83, 0.16], [0.88, -0.24]], r: [0, 0.06, 0.12, 0.34, 0.25, 0.12, 0], tooth: [0.28, -0.96], rk: 1.06 },
 };
 
 function buildBucket(type, d, spec, width, livery) {
@@ -549,7 +551,7 @@ function buildBucket(type, d, spec, width, livery) {
   const cutPts = [];
   const nc = Math.max(3, Math.round(W / 0.2) + 1);
   for (let i = 0; i < nc; i++) cutPts.push(V(-W / 2 + (i / (nc - 1)) * W, tip[1], -tip[0]));
-  const mass = (type === 'rock' ? 1.35 : type === 'grading' ? 0.75 : type === 'sieve' ? 0.85 : 1.0) * 620 * W * R * R * (0.6 + 0.4 * d.s);
+  const mass = (type === 'rock' ? 1.35 : type === 'grading' ? 0.75 : type === 'sieve' ? 0.85 : type === 'hcb' ? 0.92 : 1.0) * 620 * W * R * R * (0.6 + 0.4 * d.s);
   return {
     group: grp, kind: 'bucket', type, width: W, R, colliders, probes,
     meta: {
@@ -998,6 +1000,494 @@ function buildMagnet(d, spec, livery) {
   };
 }
 
+// ------------------------------------------------------------------ demolition: concrete crusher
+// A pulveriser on its own rotator: two heavy toothed jaws close on concrete, paving and rock and
+// crunch them to rubble. It grips and turns like the sorting grapple (kind 'grapple').
+function buildCrusher(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'crusher';
+  const b = new G.PartBuilder();
+  const col = livery.paint, dark = 0x2c2c2c;
+  const mount = 0.2 * k;
+  addEars(b, d, dark, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.1 * k, ps + 0.22 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), dark);
+  // slewing ring and its motor
+  b.add(G.xf(G.lathe([[0.001, 0], [0.25 * s, 0], [0.26 * s, 0.03 * s], [0.26 * s, 0.1 * s], [0.001, 0.1 * s]], 28), 0, 0, -(mount + 0.06 * k), -Math.PI / 2, 0, 0), 0x2a2a2a);
+  b.add(G.xf(G.cylZ(0.055 * s, 0.13 * s, 12), 0.19 * s, 0.13 * s, -(mount + 0.02 * k)), DSTEEL);
+  const hoses = [
+    hoseTube([[0.05 * k, ps / 2 + 0.06 * k, 0.04 * k], [0.12 * s, 0.2 * s, -mount * 0.6], [0.19 * s, 0.16 * s, -(mount - 0.04 * s)]], 0.016 * s + 0.004),
+    hoseTube([[-0.05 * k, ps / 2 + 0.06 * k, 0.04 * k], [-0.1 * s, 0.22 * s, -mount * 0.7], [-0.04 * s, 0.24 * s, -(mount + 0.05 * k)]], 0.02 * s + 0.004),
+  ];
+  grp.add(mesh(G.merge([b.build(), ...hoses]), M.paint));
+  const rot = new THREE.Group();
+  rot.position.z = -(mount + 0.17 * k);
+  grp.add(rot);
+  // the body: tapers out to the jaw pivots, the jaw cylinder inside it
+  const hb = new G.PartBuilder();
+  const bodyH = 0.8 * s, bodyW = 0.44 * s, bodyD = 0.5 * s;
+  hb.add(G.xf(G.lathe([[0.001, 0], [0.23 * s, 0], [0.23 * s, 0.06 * s], [0.001, 0.06 * s]], 24), 0, 0, 0, -Math.PI / 2, 0, 0), 0x333333);
+  const prof = [[0.05 * s, -bodyD * 0.36], [0.05 * s, bodyD * 0.36], [bodyH * 0.5, bodyD * 0.44], [bodyH, bodyD * 0.5], [bodyH + 0.08 * s, bodyD * 0.3], [bodyH + 0.08 * s, -bodyD * 0.3], [bodyH, -bodyD * 0.5], [bodyH * 0.5, -bodyD * 0.44]];
+  hb.add(G.extrudeSide(G.filletShape(prof, [0.04 * s, 0.04 * s, 0.1 * s, 0.06 * s, 0.03 * s, 0.03 * s, 0.06 * s, 0.1 * s]), bodyW, 0.025 * s), col, { noise: 0.05, dirt: 0.5, dirtAxis: [0, 0, 1], dirtY: -bodyH, dirtRange: 0.45 * s });
+  for (const sx of [-1, 1]) {
+    // inspection opening onto the cylinder, edged with a flat bar, and the jaw pivot bosses
+    hb.add(G.xf(G.roundBox(0.014 * s, bodyD * 0.44, bodyH * 0.34, 0.01 * s), sx * (bodyW / 2 + 0.004 * s), 0, -bodyH * 0.42), 0x161616);
+    for (const sy of [-1, 1]) hb.add(G.xf(G.cylX(0.085 * s, 0.05 * s, 16), sx * (bodyW / 2 + 0.02 * s), sy * 0.13 * s, -(bodyH - 0.02 * s)), DSTEEL);
+    // wear plates on the faces that get pushed into the rubble
+    hb.add(G.xf(G.roundBox(bodyW * 0.8, 0.015 * s, bodyH * 0.4, 0.005 * s), 0, sx * (bodyD * 0.44 + 0.02 * s), -bodyH * 0.62, sx * 0.08), 0x3c3c3a, { noise: 0.1 });
+  }
+  hb.add(G.xf(G.torus(0.05 * s, 0.014 * s, 6, 12), 0, bodyD * 0.4, -0.12 * s, 0, Math.PI / 2, 0), DSTEEL);
+  rot.add(mesh(hb.build(), M.paint));
+  const dec = new THREE.Mesh(new THREE.PlaneGeometry(bodyH * 0.5, bodyH * 0.1), M.decal('TERRAX CC', '#151515', 512, 96, 70));
+  for (const sx of [-1, 1]) {
+    const m = dec.clone();
+    m.position.set(sx * (bodyW / 2 + 0.003), 0, -bodyH * 0.16);
+    m.rotation.set(0, sx * Math.PI / 2, sx * Math.PI / 2);
+    rot.add(m);
+  }
+  // jaws: heavy C-shaped castings with hardened teeth on the crushing faces and rebar cutters
+  // near the pivots
+  const jawL = 0.86 * s + 0.05, jw = 0.38 * s + 0.02, pivZ = -(bodyH - 0.02 * s);
+  const mkJaw = (side) => {
+    const g = new THREE.Group();
+    g.position.set(0, side * 0.13 * s, pivZ);
+    const jb = new G.PartBuilder();
+    const P = [[-0.1 * s, -0.02 * s], [0.02 * s, 0.17 * s], [0.4 * jawL, 0.24 * s], [0.76 * jawL, 0.16 * s], [0.97 * jawL, 0.0], [jawL, -0.14 * s], [0.86 * jawL, -0.14 * s], [0.62 * jawL, -0.08 * s], [0.32 * jawL, -0.1 * s], [0.06 * s, -0.12 * s]].map(([u, v]) => [u, side * v]);
+    jb.add(G.extrudeSide(G.filletShape(side > 0 ? P : P.slice().reverse(), 0.03 * s), jw, 0.02 * s), col, { noise: 0.06, dirt: 0.6, dirtAxis: [0, 0, 1], dirtY: -0.75 * jawL, dirtRange: 0.4 * jawL });
+    const tooth = G.loft([{ z: 0, w: 0.075 * s, h: 0.075 * s }, { z: 0.035 * s, w: 0.05 * s, h: 0.05 * s }, { z: 0.065 * s, w: 0.012 * s, h: 0.012 * s }], 0.15);
+    for (const f of [0.34, 0.55, 0.76]) for (const x of [-jw * 0.32, 0, jw * 0.32]) {
+      const u = f * jawL + (x === 0 ? 0.04 * s : 0);
+      jb.add(G.xf(tooth.clone(), x, side * -0.075 * s, -u, -side * Math.PI / 2), 0x5d5b56, { noise: 0.12 });
+    }
+    // the tip tooth across the jaw end
+    jb.add(G.xf(G.roundBox(jw * 0.95, 0.07 * s, 0.09 * s, 0.015 * s), 0, side * -0.1 * s, -(jawL - 0.04 * s), side * 0.5), 0x4a4946, { noise: 0.1 });
+    // rebar cutting blades by the pivot
+    jb.add(G.xf(G.roundBox(jw * 0.7, 0.03 * s, 0.17 * s, 0.006 * s), 0, side * -0.1 * s, -(0.12 * s + 0.08 * s)), 0x3a3937);
+    jb.add(G.xf(G.cylX(0.07 * s, jw + 0.06 * s, 16), 0, 0, 0), DSTEEL);
+    // cylinder lug on the back
+    jb.add(G.xf(G.roundBox(jw * 0.5, 0.08 * s, 0.14 * s, 0.02 * s), 0, side * 0.13 * s, 0.03 * s), col);
+    g.add(mesh(jb.build(), M.paint));
+    rot.add(g);
+    return g;
+  };
+  const jawA = mkJaw(1), jawB = mkJaw(-1);
+  const jawCol = (jaw, side) => ({ obj: jaw, type: 'box', center: [0, side * 0.05 * s, -jawL * 0.55], half: [jw / 2, 0.12 * s, jawL * 0.45] });
+  return {
+    group: grp, kind: 'grapple', variant: 'crusher', width: Math.max(jw, bodyW) * 1.2, R: mount + 0.17 * k + bodyH + jawL, rot, jawA, jawB, saw: null,
+    colliders: [{ obj: rot, type: 'box', center: [0, 0, -bodyH / 2], half: [bodyW / 2, bodyD / 2, bodyH / 2] }, jawCol(jawA, 1), jawCol(jawB, -1)],
+    probes: [{ obj: jawA, p: V(0, -0.1 * s, -jawL + 0.04), r: 0.05 }, { obj: jawB, p: V(0, 0.1 * s, -jawL + 0.04), r: 0.05 }],
+    meta: { jawL, open: 0, throatZ: pivZ - jawL * 0.6 },
+    mass: 1500 * s ** 3 + 60,
+    setSaw() {},
+    // open: 0 closed .. 1 fully open; rotation about the tool axis
+    set(open, rotation) {
+      const a = 0.02 + open * 0.6;
+      jawA.rotation.x = a;
+      jawB.rotation.x = -a;
+      rot.rotation.z = rotation;
+    },
+  };
+}
+
+// ------------------------------------------------------------------ forestry mulcher
+// A drum of carbide teeth across the width under a hood, a push bar over the front and a chain
+// curtain at the back to stop the chips flying. The drum spins about X in 'rotor'.
+function buildMulcher(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'mulcher';
+  const b = new G.PartBuilder();
+  const col = livery.paint, dark = 0x2c2c2c;
+  const mount = 0.2 * k;
+  const W = 1.05 * s + 0.15, rd = 0.2 * s + 0.03, rh = rd + 0.09 * s, t = 0.03 * s + 0.006;
+  const uD = mount + 0.42 * s + rh, vD = -0.04 * s; // drum axis (u down the tool, v back)
+  addEars(b, d, dark, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.1 * k, ps + 0.22 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), dark);
+  // mast from the bracket down onto the hood, with gussets
+  const mH = uD - rh - mount;
+  b.add(G.xf(G.roundBox(d.earGap + 0.06 * k, 0.32 * s, mH + 0.06 * s, 0.03 * s), 0, 0.02 * s, -(mount + mH / 2)), col, { noise: 0.05 });
+  for (const sx of [-1, 1]) {
+    const gp = G.filletShape([[sx * 0.04 * s, -(mount + 0.1 * s)], [sx * 0.04 * s, -(uD - rh + 0.02 * s)], [sx * 0.3 * W, -(uD - rh + 0.02 * s)]], 0.02 * s);
+    b.add(G.xf(G.extrudeFront(gp, 0.025 * s, 0.006 * s), 0, 0.02 * s, 0, Math.PI / 2, 0, 0), col);
+  }
+  // hood: a shell round the drum, open at the front and underneath
+  const arc = [];
+  for (let i = 0; i <= 20; i++) {
+    const ph = -1.25 + (i / 20) * 3.25;
+    arc.push([uD - rh * Math.cos(ph), vD + rh * Math.sin(ph)]);
+  }
+  b.add(G.extrudeSide(bandShape(arc, -t), W + 0.04 * s, 0.006 * s, 1, 2), col, { noise: 0.06, dirt: 0.7, dirtAxis: [0, 0, 1], dirtY: -uD, dirtRange: 0.4 * s });
+  // end plates carrying the drum bearings
+  const endPts = arc.map(([u, v]) => [u + (u - uD) * 0.04, v + (v - vD) * 0.04]);
+  endPts.push([uD + rd * 0.6, vD - rd * 0.2], [uD - rd * 0.2, vD - rh * 0.95]);
+  for (const sx of [-1, 1]) {
+    b.add(G.xf(G.extrudeSide(G.shape(dedupe(endPts)), 0.03 * s, 0.006 * s, 1, 1), sx * (W / 2 + 0.035 * s), 0, 0), col, { noise: 0.06 });
+    b.add(G.xf(G.cylX(0.09 * s, 0.05 * s, 16), sx * (W / 2 + 0.07 * s), vD, -uD), DSTEEL);
+  }
+  // hydraulic motor and belt guard on the right-hand end, hoses up to the bracket
+  b.add(G.xf(G.roundBox(0.09 * s, rh * 1.5, rh * 1.9, 0.03 * s), W / 2 + 0.1 * s, vD + 0.05 * s, -(uD - 0.08 * s)), col);
+  b.add(G.xf(G.cylX(0.075 * s, 0.14 * s, 14), W / 2 + 0.2 * s, vD + 0.1 * s, -(uD - rh * 0.6)), DSTEEL);
+  // push bar along the front edge of the hood
+  b.add(G.xf(G.cylX(0.05 * s, W + 0.1 * s, 12), 0, vD - rh * 0.9, -(uD - rh * 0.45)), dark);
+  // chain curtain hanging off the back lip
+  const link = G.torus(0.025 * s + 0.006, 0.007 * s + 0.002, 4, 8);
+  const nS = Math.round(W / (0.09 * s + 0.02));
+  const lipU = uD - rh * Math.cos(2.0), lipV = vD + rh * Math.sin(2.0);
+  for (let i = 0; i < nS; i++) {
+    const x = -W / 2 + ((i + 0.5) / nS) * W;
+    for (let j = 0; j < 3; j++) b.add(G.xf(link.clone(), x, lipV + 0.01 * s, -(lipU + 0.02 * s + j * 0.045 * s), j % 2 ? Math.PI / 2 : 0, j % 2 ? 0 : Math.PI / 2, 0), 0x3a3936);
+  }
+  const hoses = [-1, 1].map((sy) => hoseTube([[sy * 0.06 * k, ps / 2 + 0.06 * k, 0.04 * k], [W * 0.3, 0.22 * s, -mount - mH * 0.4], [W / 2 + 0.18 * s, vD + 0.12 * s + sy * 0.03 * s, -(uD - rh * 0.75)]], 0.018 * s + 0.004));
+  grp.add(mesh(G.merge([b.build(), ...hoses]), M.paint));
+  // the drum
+  const rotor = new THREE.Group();
+  rotor.position.set(0, vD, -uD);
+  grp.add(rotor);
+  const rb = new G.PartBuilder();
+  rb.add(G.cylX(rd * 0.82, W - 0.02 * s, 20), 0x4a4a47, { noise: 0.08 });
+  for (const sx of [-1, 1]) rb.add(G.xf(G.cylX(rd * 0.9, 0.03 * s, 20), sx * (W / 2 - 0.03 * s), 0, 0), 0x3a3a38);
+  // fixed teeth in a double helix: holder blocks with carbide tips
+  const nAround = 10, nAlong = Math.max(5, Math.round(W / (0.16 * s + 0.02)));
+  const holder = G.roundBox(0.05 * s + 0.01, 0.06 * s + 0.01, 0.07 * s, 0.008 * s);
+  const tip = G.loft([{ z: 0, w: 0.045 * s + 0.008, h: 0.03 * s + 0.006 }, { z: 0.045 * s, w: 0.03 * s + 0.006, h: 0.012 * s + 0.004 }], 0.2);
+  for (let j = 0; j < nAlong; j++) {
+    const x = -W / 2 + 0.06 * s + (j / (nAlong - 1)) * (W - 0.12 * s);
+    for (let i = 0; i < nAround; i += 2) {
+      const a = ((i + (j % 2)) / nAround) * Math.PI * 2 + j * 0.31;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      rb.add(G.xf(holder.clone(), x, sa * rd * 0.9, -ca * rd * 0.9, a), 0x3d3c39, { noise: 0.1 });
+      rb.add(G.xf(tip.clone(), x, sa * (rd * 0.9 + 0.03 * s), -ca * (rd * 0.9 + 0.03 * s), a + 0.25), 0x8b8a86, { noise: 0.1 });
+    }
+  }
+  rotor.add(mesh(rb.build(), M.steel));
+  return {
+    group: grp, kind: 'mulcher', width: W, R: uD + rd + 0.06 * s, rotor,
+    colliders: [
+      { obj: grp, type: 'box', center: [0, vD + 0.04 * s, -uD + 0.03 * s], half: [W / 2 + 0.06 * s, rh, rh] },
+      { obj: grp, type: 'box', center: [0, 0.02 * s, -(mount + mH / 2)], half: [d.earGap / 2 + 0.04 * k, 0.16 * s, mH / 2] },
+    ],
+    probes: [-0.42, 0, 0.42].flatMap((f) => [
+      { obj: grp, p: V(f * W, vD, -(uD + rd + 0.03 * s)), r: 0.04 },
+      { obj: grp, p: V(f * W, vD - rd - 0.03 * s, -uD), r: 0.04 },
+      { obj: grp, p: V(f * W, vD - (rd + 0.03 * s) * 0.7, -(uD + (rd + 0.03 * s) * 0.7)), r: 0.04 },
+    ]),
+    meta: { tip: [uD + rd + 0.06 * s, vD], drumU: uD, drumV: vD, rd: rd + 0.06 * s, W },
+    mass: 1150 * s ** 3 + 120,
+  };
+}
+
+// ------------------------------------------------------------------ drum cutter
+// A gearbox body with a cutter head either side of it, both studded with conical picks in a
+// spiral. The heads turn about X in 'rotor'.
+function buildDrumCutter(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'drum-cutter';
+  const b = new G.PartBuilder();
+  const col = livery.paint, dark = 0x2c2c2c;
+  const mount = 0.2 * k;
+  const H = 0.72 * s + 0.08, bw = 0.3 * s + 0.04, bd = 0.42 * s + 0.05;
+  const rd = 0.27 * s + 0.04, wd = 0.3 * s + 0.04, zA = mount + H;
+  addEars(b, d, dark, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.1 * k, ps + 0.22 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), dark);
+  // the gearbox: wide at the bracket, narrowing to the drive at the bottom
+  const prof = [[mount + 0.04 * k, -bd / 2], [mount + 0.04 * k, bd / 2], [zA - rd * 0.6, bd * 0.42], [zA + rd * 0.35, bd * 0.3], [zA + rd * 0.55, 0], [zA + rd * 0.35, -bd * 0.3], [zA - rd * 0.6, -bd * 0.42]];
+  b.add(G.extrudeSide(G.filletShape(prof, [0.03 * s, 0.03 * s, 0.12 * s, 0.1 * s, 0.1 * s, 0.1 * s, 0.12 * s]), bw, 0.02 * s), col, { noise: 0.05, dirt: 0.6, dirtAxis: [0, 0, 1], dirtY: -zA, dirtRange: 0.4 * s });
+  // motor on the back, its hoses and the gearbox's breather
+  b.add(G.xf(G.cylZ(0.085 * s, 0.22 * s, 16), 0, bd / 2 + 0.06 * s, -(mount + H * 0.35)), DSTEEL);
+  b.add(G.xf(G.cylZ(0.1 * s, 0.04 * s, 16), 0, bd / 2 + 0.06 * s, -(mount + H * 0.35 - 0.12 * s)), 0x2d2d2d);
+  for (const sx of [-1, 1]) {
+    b.add(G.xf(G.cylX(rd * 0.55, 0.05 * s, 18), sx * (bw / 2 + 0.02 * s), 0, -zA), DSTEEL);
+    b.add(G.xf(G.roundBox(0.012 * s, bd * 0.5, H * 0.3, 0.005 * s), sx * (bw / 2 + 0.003 * s), 0, -(mount + H * 0.45)), 0x1a1a1a);
+  }
+  const hoses = [-1, 1].map((sx) => hoseTube([[sx * 0.06 * k, ps / 2 + 0.06 * k, 0.04 * k], [sx * 0.08 * s, bd / 2 + 0.14 * s, -(mount + 0.1 * s)], [sx * 0.05 * s, bd / 2 + 0.08 * s, -(mount + H * 0.35 - 0.16 * s)]], 0.018 * s + 0.004));
+  grp.add(mesh(G.merge([b.build(), ...hoses]), M.paint));
+  const dec = new THREE.Mesh(new THREE.PlaneGeometry(H * 0.42, H * 0.09), M.decal('TERRAX DC', '#151515', 512, 96, 70));
+  for (const sx of [-1, 1]) {
+    const m = dec.clone();
+    m.position.set(sx * (bw / 2 + 0.01), 0, -(mount + H * 0.2));
+    m.rotation.set(0, sx * Math.PI / 2, sx * Math.PI / 2);
+    grp.add(m);
+  }
+  // cutter heads with picks
+  const rotor = new THREE.Group();
+  rotor.position.z = -zA;
+  grp.add(rotor);
+  const rb = new G.PartBuilder();
+  const pick = G.merge([G.paint(G.cyl(0.03 * s + 0.005, 0.05 * s, 8, 0.022 * s + 0.004), 0x45443f), G.paint(G.xf(G.cyl(0.016 * s + 0.003, 0.045 * s + 0.01, 8, 0.003), 0, 0.045 * s, 0), 0x9a9890)]);
+  const xc = bw / 2 + 0.045 * s + wd / 2;
+  for (const sx of [-1, 1]) {
+    // the drum: a drum shell with a rounded outer end
+    rb.add(G.xf(G.latheX([[0.001, -wd / 2], [rd * 0.8, -wd / 2], [rd * 0.84, -wd / 2 + 0.02 * s], [rd * 0.84, wd / 2 - 0.05 * s], [rd * 0.7, wd / 2], [0.001, wd / 2]], 22), sx * xc, 0, 0, 0, sx > 0 ? 0 : Math.PI, 0), 0x3d3d3a, { noise: 0.08 });
+    const nRing = 4, nAround = 9;
+    for (let j = 0; j < nRing; j++) {
+      const x = sx * (xc - wd / 2 + 0.04 * s + (j / (nRing - 1)) * (wd - 0.1 * s));
+      for (let i = 0; i < nAround; i++) {
+        const a = (i / nAround) * Math.PI * 2 + j * 0.55 * sx;
+        // picks lean forward in the cutting direction
+        rb.addRaw(G.xf(pick.clone(), x, Math.sin(a) * rd * 0.83, -Math.cos(a) * rd * 0.83, a - Math.PI / 2 + 0.35, 0, 0));
+      }
+    }
+  }
+  rotor.add(mesh(rb.build(), M.steel));
+  const R = zA + rd + 0.06 * s;
+  return {
+    group: grp, kind: 'drum', width: 2 * (xc + wd / 2), R, rotor,
+    colliders: [
+      { obj: grp, type: 'box', center: [0, 0, -(mount + H / 2)], half: [bw / 2, bd / 2, H / 2] },
+      { obj: grp, type: 'capsule', a: [-(xc + wd / 2 - rd), 0, -zA], b: [xc + wd / 2 - rd, 0, -zA], r: rd + 0.04 * s },
+    ],
+    probes: [-1, 1].flatMap((sx) => [
+      { obj: grp, p: V(sx * xc, 0, -(zA + rd + 0.04 * s)), r: 0.04 },
+      { obj: grp, p: V(sx * xc, -(rd + 0.04 * s), -zA), r: 0.04 },
+      { obj: grp, p: V(sx * xc, (rd + 0.04 * s), -zA), r: 0.04 },
+      { obj: grp, p: V(sx * xc, -(rd + 0.04 * s) * 0.7, -(zA + (rd + 0.04 * s) * 0.7)), r: 0.04 },
+    ]),
+    meta: { tip: [R, 0], drumU: zA, drumV: 0, rd: rd + 0.06 * s, W: 2 * (xc + wd / 2), heads: [-xc, xc], headW: wd },
+    mass: 1350 * s ** 3 + 90,
+  };
+}
+
+// ------------------------------------------------------------------ root rake
+// A heavy beam with curved tines like a row of ripper claws: tears out roots and brush and loosens
+// the ground over its whole width.
+function buildRake(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'rake';
+  const b = new G.PartBuilder();
+  const col = livery.bucket ?? livery.paint;
+  const R = spec.bucketR * 1.08;
+  const W = 1.5 * s + 0.25, n = Math.max(4, Math.min(8, Math.round(W / (0.26 * s + 0.05))));
+  const top = 0.1 * k;
+  addEars(b, d, col, top);
+  b.add(G.xf(G.roundBox(d.earGap + 0.08 * k, ps + 0.3 * k, 0.1 * k, 0.02 * k), 0, 0, -top * 1.1), col);
+  // headstock between the ears and the beam
+  const uB = 0.3 * R;
+  const hs = G.filletShape([[top, -ps / 2 - 0.12 * k], [top, ps / 2 + 0.16 * k], [uB, 0.13 * R], [uB + 0.06 * R, -0.05 * R]], 0.04 * k);
+  for (const sx of [-1, 1]) b.add(G.xf(G.extrudeSide(hs, 0.03 * k, 0.006 * k), sx * (d.earGap / 2 - 0.02 * k), 0, 0), col, { noise: 0.05 });
+  // the beam: a box section across the width with end caps
+  b.add(G.xf(G.roundBox(W, 0.16 * R, 0.14 * R, 0.02 * s), 0, 0.03 * R, -uB), col, { noise: 0.05, dirt: 0.4, dirtAxis: [0, 0, 1], dirtY: -uB, dirtRange: 0.2 * R });
+  b.add(G.xf(G.roundBox(W * 0.9, 0.012 * s + 0.004, 0.1 * R, 0.004), 0, 0.03 * R + 0.08 * R, -uB), 0x3c3c3a);
+  // tines: curved claws, thick at the beam and tapering to a hard-faced tip
+  const path = filletPath([[uB - 0.05 * R, 0.08 * R], [0.55 * R, 0.08 * R], [0.82 * R, -0.06 * R], [0.95 * R, -0.3 * R]], [0, 0.25 * R, 0.25 * R, 0], 8);
+  const nP = path.length;
+  const tine = G.shape(dedupe([...path, ...offsetPath(path, (j) => -(0.12 * R - 0.075 * R * (j / (nP - 1)))).reverse()]));
+  const tw = 0.06 * s + 0.02;
+  const tipP = path[nP - 1], prev = path[nP - 2];
+  const tdu = tipP[0] - prev[0], tdv = tipP[1] - prev[1], tl = Math.hypot(tdu, tdv);
+  const tipLen = 0.1 * R;
+  const tooth = G.loft([{ z: -0.03 * R, w: tw * 1.15, h: 0.06 * R }, { z: 0.04 * R, w: tw * 1.05, h: 0.05 * R }, { z: tipLen, w: tw * 0.35, h: 0.012 * R, dy: 0.01 * R }], 0.3);
+  const tines = [], cutPts = [];
+  for (let i = 0; i < n; i++) {
+    const x = -W / 2 + tw / 2 + 0.02 * s + (i / (n - 1)) * (W - tw - 0.04 * s);
+    b.add(G.xf(G.extrudeSide(tine, tw, 0.008 * s), x, 0, 0), col, { noise: 0.05, dirt: 0.8, dirtAxis: [0, 0, 1], dirtY: -0.7 * R, dirtRange: 0.35 * R });
+    // gussets either side where the tine meets the beam
+    for (const sx of [-1, 1]) b.add(G.xf(G.extrudeSide(G.filletShape([[uB, 0.1 * R], [uB + 0.22 * R, 0.08 * R], [uB, -0.04 * R]], 0.01 * s), 0.014 * s + 0.004, 0.003), x + sx * (tw / 2 + 0.008 * s), 0, 0), col);
+    b.add(G.xf(tooth.clone(), x, tipP[1] - (tdv / tl) * 0.03 * R, -(tipP[0] - (tdu / tl) * 0.03 * R), Math.atan2(tdv / tl, tdu / tl)), 0x6e6c67, { noise: 0.1 });
+    const tp = [tipP[0] + (tdu / tl) * tipLen, tipP[1] + (tdv / tl) * tipLen];
+    tines.push({ x });
+    cutPts.push(V(x, tp[1], -tp[0]));
+  }
+  grp.add(mesh(b.build(), M.paint));
+  const tipE = [path[nP - 1][0] + (tdu / tl) * tipLen, path[nP - 1][1] + (tdv / tl) * tipLen];
+  const colliders = [{ obj: grp, type: 'box', center: [0, 0.03 * R, -uB], half: [W / 2, 0.09 * R, 0.08 * R] }];
+  const pts = path.filter((_, j) => j % 3 === 0 || j === nP - 1);
+  for (const tn of tines) colliders.push({ obj: grp, type: 'hull', points: pts.flatMap((p) => [[tn.x - tw / 2, p[1], -p[0]], [tn.x + tw / 2, p[1], -p[0]], [tn.x - tw / 2, p[1] - 0.06 * R, -p[0]], [tn.x + tw / 2, p[1] - 0.06 * R, -p[0]]]) });
+  const probes = [];
+  for (const tn of [tines[0], tines[Math.floor(n / 2)], tines[n - 1]]) {
+    probes.push({ obj: grp, p: V(tn.x, tipE[1], -tipE[0]), r: 0.03 });
+    probes.push({ obj: grp, p: V(tn.x, path[Math.floor(nP * 0.7)][1] - 0.05 * R, -path[Math.floor(nP * 0.7)][0]), r: 0.05 });
+  }
+  return {
+    group: grp, kind: 'ripper', variant: 'rake', width: W, R,
+    colliders, probes,
+    meta: { tip: tipE, cutPts },
+    mass: 700 * s ** 3 + 180 * s * W,
+  };
+}
+
+// ------------------------------------------------------------------ compaction wheel
+// A sheepsfoot wheel (three rims of tapered feet on one axle) in a yoke: press down and roll it
+// along a trench to pack the backfill. 'wheel' turns about X.
+function buildWheel(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'compaction-wheel';
+  const b = new G.PartBuilder();
+  const col = livery.paint, dark = 0x2c2c2c;
+  const mount = 0.2 * k;
+  const rw = 0.34 * s + 0.08, foot = 0.07 * s + 0.02, Ww = 0.5 * s + 0.16, zA = mount + 0.2 * s + rw + 0.04;
+  addEars(b, d, dark, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.1 * k, ps + 0.22 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), dark);
+  // yoke: a top plate across and two cheeks down to the axle
+  b.add(G.xf(G.roundBox(Ww + 0.16 * s, 0.32 * s + 0.06, 0.07 * s + 0.02, 0.02 * s), 0, 0, -(mount + 0.1 * k)), col, { noise: 0.05 });
+  const ck = G.filletShape([[mount + 0.08 * k, -0.17 * s - 0.03], [mount + 0.08 * k, 0.17 * s + 0.03], [zA, 0.12 * s + 0.03], [zA + 0.11 * s, 0], [zA, -0.12 * s - 0.03]], [0.02 * s, 0.02 * s, 0.1 * s, 0.1 * s, 0.1 * s]);
+  for (const sx of [-1, 1]) {
+    b.add(G.xf(G.extrudeSide(ck, 0.045 * s + 0.01, 0.008 * s), sx * (Ww / 2 + 0.05 * s), 0, 0), col, { noise: 0.05, dirt: 0.6, dirtAxis: [0, 0, 1], dirtY: -zA, dirtRange: 0.3 * s });
+    b.add(G.xf(G.cylX(0.07 * s + 0.01, 0.04 * s, 14), sx * (Ww / 2 + 0.09 * s), 0, -zA), DSTEEL);
+    // scraper bars that keep the rims clean
+    b.add(G.xf(G.roundBox(0.02 * s + 0.01, 0.04 * s, rw * 0.9, 0.005), sx * (Ww / 2 + 0.01 * s), 0.12 * s + 0.03, -(zA - rw * 0.2)), 0x3c3c3a);
+  }
+  grp.add(mesh(b.build(), M.paint));
+  const wheel = new THREE.Group();
+  wheel.position.z = -zA;
+  grp.add(wheel);
+  const wb = new G.PartBuilder();
+  wb.add(G.cylX(0.06 * s + 0.01, Ww + 0.12 * s, 14), DSTEEL);
+  const nR = 3, rimW = (Ww - 0.04 * s) / nR - 0.02 * s, rr = rw - foot;
+  const ft = G.loft([{ z: 0, w: rimW * 0.62, h: 0.11 * s + 0.02 }, { z: foot * 0.6, w: rimW * 0.5, h: 0.08 * s + 0.016 }, { z: foot, w: rimW * 0.44, h: 0.07 * s + 0.014 }], 0.25);
+  for (let r = 0; r < nR; r++) {
+    const x = -Ww / 2 + 0.02 * s + rimW / 2 + r * (rimW + 0.02 * s);
+    wb.add(G.xf(G.latheX([[0.06 * s + 0.01, -rimW / 2], [rr - 0.02 * s, -rimW / 2], [rr, -rimW / 2 + 0.02 * s], [rr, rimW / 2 - 0.02 * s], [rr - 0.02 * s, rimW / 2], [0.06 * s + 0.01, rimW / 2]], 26), x, 0, 0), 0x3b3b39, { noise: 0.1, dirt: 0.8, dirtAxis: [0, 0, 1], dirtY: -rr, dirtRange: rr * 2 });
+    const nF = 12;
+    for (let i = 0; i < nF; i++) {
+      const a = (i / nF) * Math.PI * 2 + r * (Math.PI / nF);
+      wb.add(G.xf(ft.clone(), x, Math.sin(a) * (rr - 0.005), -Math.cos(a) * (rr - 0.005), a), 0x4c4b47, { noise: 0.12 });
+    }
+  }
+  wheel.add(mesh(wb.build(), M.steel));
+  const hull = [];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    for (const x of [-Ww / 2, Ww / 2]) hull.push([x, Math.sin(a) * (rw - 0.02 * s), -zA - Math.cos(a) * (rw - 0.02 * s)]);
+  }
+  const probes = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    for (const x of [-Ww * 0.35, Ww * 0.35]) probes.push({ obj: grp, p: V(x, Math.sin(a) * (rw - 0.03), -zA - Math.cos(a) * (rw - 0.03)), r: 0.03 });
+  }
+  return {
+    group: grp, kind: 'compactor', variant: 'wheel', width: Ww, R: zA + rw, vib: wheel, wheel,
+    colliders: [{ obj: grp, type: 'hull', points: hull }],
+    probes,
+    meta: { plateW: Ww, plateL: rw * 0.5, plateU: zA + rw, wheelR: rw, axleU: zA },
+    mass: 520 * s ** 2 + 90,
+  };
+}
+
+// ------------------------------------------------------------------ lifting hook (hangs)
+// A lifting eye on the coupler, a short chain and a swivel hook with a safety latch. Loads are
+// slung on it (a rope joint), so they hang and swing below it.
+function buildHook(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'hook';
+  const b = new G.PartBuilder();
+  const mount = 0.2 * k;
+  addEars(b, d, 0x2c2c2c, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.08 * k, ps + 0.18 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), 0x2c2c2c);
+  // a load-rating plate and the lifting eye
+  b.add(G.xf(G.roundBox(d.earGap * 0.5, 0.012 * k, 0.08 * k, 0.004), 0, ps / 2 + 0.11 * k, -mount * 1.05), 0xd8b020);
+  b.add(G.xf(G.extrudeSide(G.filletShape([[mount * 1.05, -0.07 * k], [mount * 1.05, 0.07 * k], [mount + 0.17 * k, 0.045 * k], [mount + 0.17 * k, -0.045 * k]], 0.02 * k), 0.04 * k, 0.008 * k), 0, 0, 0), 0x2c2c2c);
+  grp.add(mesh(b.build(), M.paint));
+  const hang = new THREE.Group();
+  hang.position.z = -(mount + 0.14 * k);
+  grp.add(hang);
+  const hb = new G.PartBuilder();
+  // shackle through the eye
+  hb.add(G.xf(G.torus(0.045 * k, 0.014 * k, 6, 14, Math.PI), 0, 0, -0.02 * k, 0, Math.PI / 2, Math.PI / 2), 0xc23a18);
+  hb.add(G.xf(G.cylX(0.016 * k, 0.11 * k, 8), 0, 0, 0.02 * k), 0x8a8a86);
+  // short chain (grade 80, painted)
+  const lk = 0.06 * s + 0.016, n = 5;
+  const link = G.torus(lk * 0.6, lk * 0.2, 5, 10);
+  for (let i = 0; i < n; i++) hb.add(G.xf(link.clone(), 0, 0, -(0.06 * k + (i + 0.5) * lk * 0.95), i % 2 ? Math.PI / 2 : 0, i % 2 ? 0 : Math.PI / 2, 0), 0xb8a020, { noise: 0.06 });
+  const z0 = 0.06 * k + n * lk * 0.95;
+  // swivel body
+  hb.add(G.xf(G.lathe([[0.001, 0], [0.05 * s + 0.012, 0], [0.06 * s + 0.014, 0.04 * s], [0.045 * s + 0.012, 0.08 * s + 0.02], [0.001, 0.08 * s + 0.02]], 16), 0, 0, -z0, -Math.PI / 2, 0, 0), 0xd8b020, { noise: 0.05 });
+  // hook: shank, bowl and tip as a swept bar; the latch spans the throat
+  const zs = z0 + 0.08 * s + 0.02, rH = 0.12 * s + 0.04, th = 0.038 * s + 0.01;
+  const yc = rH, zc = -(zs + 0.1 * s + 0.02);
+  const pts = [V(0, 0, -zs + 0.01), V(0, 0, -(zs + 0.06 * s))];
+  for (let i = 0; i <= 14; i++) {
+    const a = Math.PI + (i / 14) * (Math.PI + 0.75);
+    pts.push(V(0, yc + rH * Math.cos(a), zc + rH * Math.sin(a)));
+  }
+  hb.addRaw(G.paint(G.tube(pts, th, 40, 8), 0xd8b020, { noise: 0.05 }));
+  const tipP = pts[pts.length - 1];
+  hb.add(G.cylBetween(V(0, 0.01, -(zs + 0.05 * s)), V(0, tipP.y - 0.01, tipP.z - 0.005), 0.006 * s + 0.003, 6), 0x8a8a86);
+  hang.add(mesh(hb.build(), M.paint));
+  const hookLocal = V(0, yc, zc - rH + th * 0.8);
+  return {
+    group: grp, kind: 'hook', width: 0.2 * s, R: mount + 0.14 * k + -zc + rH, hang,
+    colliders: [{ obj: hang, type: 'box', center: [0, yc * 0.5, zc], half: [th * 1.4, rH * 1.2 + th, rH + th] }],
+    probes: [{ obj: hang, p: hookLocal.clone().add(V(0, 0, -th)), r: 0.03 }],
+    meta: { faceLocal: V(0, yc, zc - rH - th), hookLocal },
+    mass: 90 * s ** 2 + 25,
+    hangs: true,
+  };
+}
+
+// ------------------------------------------------------------------ vacuum lifter (hangs)
+// A suction pad on a beam under a rotator, with the vacuum pump and its tank on top: sits on a
+// pipe, slab or plate and lifts it from above. Works like the magnet (kind 'magnet').
+function buildVacuum(d, spec, livery) {
+  const M = getMaterials();
+  const { ps, k } = d;
+  const s = spec.s;
+  const grp = new THREE.Group();
+  grp.name = 'vacuum';
+  const b = new G.PartBuilder();
+  const mount = 0.2 * k;
+  addEars(b, d, 0x2c2c2c, mount);
+  b.add(G.xf(G.roundBox(d.earGap + 0.08 * k, ps + 0.18 * k, 0.12 * k, 0.02 * k), 0, 0, -mount * 1.05), 0x2c2c2c);
+  b.add(G.xf(G.torus(0.06 * k, 0.02 * k, 6, 14), 0, 0, -(mount + 0.12 * k), 0, Math.PI / 2, 0), DSTEEL);
+  grp.add(mesh(b.build(), M.paint));
+  const hang = new THREE.Group();
+  hang.position.z = -(mount + 0.16 * k);
+  grp.add(hang);
+  const col = livery.paint;
+  const padL = 1.1 * s + 0.25, padW = 0.42 * s + 0.12, link = 0.22 * s + 0.08, beamH = 0.14 * s + 0.04;
+  const hb = new G.PartBuilder();
+  // swivel link and rotator
+  hb.add(G.xf(G.torus(0.05 * s + 0.01, 0.016 * s + 0.004, 6, 12), 0, 0, -0.04 * s, 0, Math.PI / 2, 0), DSTEEL);
+  hb.add(G.xf(G.lathe([[0.001, 0], [0.09 * s + 0.02, 0], [0.1 * s + 0.02, 0.03 * s], [0.1 * s + 0.02, link - 0.08 * s], [0.001, link - 0.08 * s]], 18), 0, 0, -0.08 * s, -Math.PI / 2, 0, 0), 0x2b2b2b);
+  // spreader beam along the pad (y), the pump housing and vacuum tank on top of it
+  hb.add(G.xf(G.roundBox(0.16 * s + 0.04, padL * 0.92, beamH, 0.02 * s), 0, 0, -(link + beamH / 2)), col, { noise: 0.05 });
+  hb.add(G.xf(G.roundBox(0.34 * s + 0.06, 0.4 * s + 0.08, 0.2 * s + 0.04, 0.03 * s), 0, padL * 0.22, -(link - 0.1 * s - 0.02)), col, { noise: 0.05 });
+  hb.add(G.xf(G.cylX(0.09 * s + 0.02, 0.36 * s + 0.08, 16), 0, -padL * 0.22, -(link - 0.06 * s)), 0x2d2d2d, { noise: 0.05 });
+  hb.add(G.xf(G.cylX(0.03 * s + 0.01, 0.04 * s, 12), 0.2 * s + 0.05, -padL * 0.22, -(link - 0.06 * s)), 0xdedede);
+  // guide handles at both ends, for the banksman
+  for (const sy of [-1, 1]) {
+    hb.add(G.cylBetween(V(0.05 * s, sy * padL * 0.44, -(link + beamH * 0.2)), V(0.05 * s, sy * (padL * 0.5 + 0.18 * s), -(link - 0.06 * s)), 0.014 * s + 0.005, 8), 0x2b2b2b);
+    hb.add(G.cylBetween(V(-0.05 * s, sy * padL * 0.44, -(link + beamH * 0.2)), V(-0.05 * s, sy * (padL * 0.5 + 0.18 * s), -(link - 0.06 * s)), 0.014 * s + 0.005, 8), 0x2b2b2b);
+    hb.add(G.xf(G.cylX(0.016 * s + 0.006, 0.12 * s, 8), 0, sy * (padL * 0.5 + 0.18 * s), -(link - 0.06 * s)), 0x151515);
+  }
+  // the pad: a curved steel plate with its rubber seal underneath
+  const pz = link + beamH;
+  hb.add(G.xf(G.roundBox(padW, padL, 0.04 * s + 0.01, 0.015 * s), 0, 0, -(pz + 0.02 * s)), 0x3a3a38);
+  hb.add(G.xf(G.roundBox(padW * 1.02, padL * 1.01, 0.03 * s + 0.01, 0.012 * s), 0, 0, -(pz + 0.05 * s + 0.005)), 0x151515);
+  const hoses = [hoseTube([[0.1 * s, padL * 0.22, -(link - 0.18 * s)], [0.14 * s, 0, -(link - 0.12 * s)], [0.1 * s, -padL * 0.2, -(link - 0.1 * s)]], 0.02 * s + 0.005)];
+  hang.add(mesh(G.merge([hb.build(), ...hoses]), M.paint));
+  // the vacuum gauge's lamp: lit while it holds
+  const lamp = new THREE.Mesh(G.lathe([[0.04 * s + 0.01, 0], [0.04 * s + 0.01, 0.02 * s], [0.001, 0.03 * s]], 14), M.lensOrange.clone());
+  lamp.geometry.rotateX(-Math.PI / 2);
+  lamp.position.set(0, padL * 0.22, -(link - 0.21 * s - 0.04));
+  lamp.rotation.x = Math.PI;
+  hang.add(lamp);
+  const H = pz + 0.065 * s + 0.01;
+  return {
+    group: grp, kind: 'magnet', variant: 'vacuum', width: padW, R: mount + 0.16 * k + H, hang, lamp,
+    colliders: [{ obj: hang, type: 'box', center: [0, 0, -(pz + 0.035 * s)], half: [padW / 2, padL / 2, 0.035 * s + 0.01] }, { obj: hang, type: 'box', center: [0, 0, -(link + beamH / 2 - 0.05 * s)], half: [0.12 * s + 0.03, padL * 0.46, beamH / 2 + 0.05 * s] }],
+    probes: [-0.4, 0, 0.4].map((f) => ({ obj: hang, p: V(0, f * padL, -H + 0.03), r: 0.03 })),
+    meta: { faceLocal: V(0, 0, -H), D: padL, padW, padL },
+    mass: 260 * s ** 2 + 120,
+    hangs: true,
+  };
+}
+
 // ------------------------------------------------------------------ factory
 // nothing on the quick coupler (the tool has been set down): just its lower pins
 function buildNone(d) {
@@ -1019,6 +1509,13 @@ export function buildTool(loadout, spec, arm, livery) {
   else if (t === 'ripper') tool = buildRipper(d, spec, livery);
   else if (t === 'compactor') tool = buildCompactor(d, spec, livery);
   else if (t === 'magnet') tool = buildMagnet(d, spec, livery);
+  else if (t === 'crusher') tool = buildCrusher(d, spec, livery);
+  else if (t === 'mulcher') tool = buildMulcher(d, spec, livery);
+  else if (t === 'drum') tool = buildDrumCutter(d, spec, livery);
+  else if (t === 'rake') tool = buildRake(d, spec, livery);
+  else if (t === 'wheel') tool = buildWheel(d, spec, livery);
+  else if (t === 'hook') tool = buildHook(d, spec, livery);
+  else if (t === 'vacuum') tool = buildVacuum(d, spec, livery);
   else if (t === 'none') tool = buildNone(d);
   else tool = buildBucket('bucket', d, spec, loadout.size || 0.9, livery);
   tool.dims = d;
