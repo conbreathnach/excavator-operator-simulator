@@ -64,6 +64,14 @@ export class SoilParticles {
     this.landed = 0; // volume landed this frame (for sound)
     this.dust = null;
     this.colors = { ...TYPE_COLORS };
+    // water (setWater): clods splash going in and sink slowly
+    this.fx = null;
+    this.wl = -1e9;
+  }
+
+  setWater(fx) {
+    this.fx = fx && fx.on ? fx : null;
+    this.wl = this.fx ? fx.wl : -1e9;
   }
 
   setColors(list) {
@@ -108,15 +116,29 @@ export class SoilParticles {
     const g = 9.81;
     while (i < this.n) {
       const o = i * 3;
-      this.vel[o + 1] -= g * dt;
-      // light air drag
-      this.vel[o] *= 1 - 0.3 * dt; this.vel[o + 2] *= 1 - 0.3 * dt;
+      const y0 = this.pos[o + 1], wl = this.wl;
+      if (y0 < wl) {
+        // sinking through the water
+        const k = Math.min(1, dt * 4);
+        this.vel[o] -= this.vel[o] * k; this.vel[o + 2] -= this.vel[o + 2] * k;
+        this.vel[o + 1] += (-0.9 - this.vel[o + 1]) * k;
+      } else {
+        this.vel[o + 1] -= g * dt;
+        // light air drag
+        this.vel[o] *= 1 - 0.3 * dt; this.vel[o + 2] *= 1 - 0.3 * dt;
+      }
       this.pos[o] += this.vel[o] * dt;
       this.pos[o + 1] += this.vel[o + 1] * dt;
       this.pos[o + 2] += this.vel[o + 2] * dt;
       const x = this.pos[o], y = this.pos[o + 1], z = this.pos[o + 2];
       let consumed = false;
-      for (const r of this.receivers) if (r.catch(x, y, z, this.vol[i], this.type[i])) { consumed = true; break; }
+      if (y0 >= wl && y < wl && this.fx && T.inside(x, z, 1) && this.fx.pebble(x, z, this.size[i], this.vel[o + 1]) === 'ice') {
+        // landed on the ice and stays there (under it, as far as the ground is concerned)
+        if (this.vol[i] > 0) T.deposit(x, z, this.vol[i], this.type[i], 0.22);
+        this.landed += this.vol[i];
+        consumed = true;
+      }
+      if (!consumed) for (const r of this.receivers) if (r.catch(x, y, z, this.vol[i], this.type[i])) { consumed = true; break; }
       if (!consumed) {
         const h = T.heightAt(x, z);
         if (y <= h + this.size[i] * 0.3 || !T.inside(x, z, 1)) {
@@ -124,7 +146,7 @@ export class SoilParticles {
           if (v > 0 && T.inside(x, z, 1)) T.deposit(x, z, v, this.type[i], 0.22 + Math.min(0.3, v * 4));
           consumed = true;
           this.landed += v;
-          if (v > 0 && this.dust && Math.random() < 0.25) this.dust.puff(x, h, z, 0.5, 0.6);
+          if (v > 0 && this.dust && h > wl - 0.03 && Math.random() < 0.25) this.dust.puff(x, h, z, 0.5, 0.6);
         }
       }
       if (consumed) {
@@ -216,11 +238,12 @@ export class Dust {
     this.mat.uniforms.color.value.setRGB(b[0] * l, b[1] * l, b[2] * l);
   }
 
-  puff(x, y, z, size = 1, alpha = 0.5, vy = 0.4) {
+  // fadeIn: how fast it appears (1/fraction of its life); a splash is there at once, dust builds up
+  puff(x, y, z, size = 1, alpha = 0.5, vy = 0.4, fadeIn = 6) {
     alpha *= this.damp;
     if (alpha < 0.02) return;
     if (this.list.length >= this.max) this.list.shift();
-    this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: vy * (0.6 + Math.random() * 0.8), vz: (Math.random() - 0.5) * 0.5, s: size * (0.6 + Math.random() * 0.5), a: alpha, age: 0, life: 1.6 + Math.random() * 1.4 });
+    this.list.push({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: vy * (0.6 + Math.random() * 0.8), vz: (Math.random() - 0.5) * 0.5, s: size * (0.6 + Math.random() * 0.5), a: alpha, age: 0, life: 1.6 + Math.random() * 1.4, fi: fadeIn });
   }
 
   update(dt, wind) {
@@ -240,7 +263,7 @@ export class Dust {
       this.posA[i * 3] = p.x; this.posA[i * 3 + 1] = p.y; this.posA[i * 3 + 2] = p.z;
       this.sizeA[i] = p.s;
       const t = p.age / p.life;
-      this.alphaA[i] = p.a * Math.min(1, t * 6) * (1 - t);
+      this.alphaA[i] = p.a * Math.min(1, t * p.fi) * (1 - t);
     }
     this.geo.setDrawRange(0, L.length);
     this.geo.attributes.position.needsUpdate = true;

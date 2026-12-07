@@ -11,6 +11,9 @@ const MAXP = 420; // parcels in flight, all streams together
 const G = 9.81;
 const VSCALE = 2.6; // texture repeats per second of flow
 const _UP = new THREE.Vector3(0, 1, 0);
+const _ca = [0, 0, 0];
+// the parcel's soil colour (it is lifted to match the heap's texture: take that back off)
+const _colArr = (p) => { _ca[0] = p.r / 1.3; _ca[1] = p.g / 1.3; _ca[2] = p.b / 1.3; return _ca; };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _e = new THREE.Vector3(), _n = new THREE.Vector3(), _t = new THREE.Vector3();
 
 // streaky, clumpy curtain texture: rgb grain around 0.9 (linear, so the soil colour comes
@@ -56,13 +59,16 @@ function streamTexture() {
 }
 
 // aBrk.x: density the soil must have to show (rises as the curtain tears up), aBrk.y: opacity
-function patch(sh) {
+// Under the water it can't be seen (the water is drawn first): cut off at the surface.
+function patch(sh, uWater) {
+  sh.uniforms.uWaterY = uWater;
   sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec2 aBrk;\nvarying vec2 vBrk;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBrk = aBrk;');
+    .replace('#include <common>', '#include <common>\nattribute vec2 aBrk;\nvarying vec2 vBrk;\nvarying float vWY;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBrk = aBrk;\nvWY = (modelMatrix * vec4(transformed, 1.0)).y;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying vec2 vBrk;')
+    .replace('#include <common>', '#include <common>\nvarying vec2 vBrk;\nvarying float vWY;\nuniform float uWaterY;')
     .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
+      if (vWY < uWaterY) discard;
       {
         float ed = smoothstep(0.0, 0.22, vMapUv.x) * smoothstep(1.0, 0.78, vMapUv.x);
         float dens = sampledDiffuseColor.a - (1.0 - ed) * 0.45;
@@ -87,6 +93,10 @@ export class SoilStream {
     this.flow = 0; // m^3/s landing just now (sound)
     this._landed = 0;
     this.dry = 1; // less dust off wet soil
+    // water (setWater): soil going in splashes, sinks slowly and stirs up mud
+    this.fx = null;
+    this.wl = -1e9;
+    this._uWater = { value: -1e9 };
     // ribbon buffers: 2 layers of 2 vertices per parcel
     const NV = MAXP * 4;
     this.pos = new Float32Array(NV * 3);
@@ -106,12 +116,12 @@ export class SoilStream {
     this.geo = g;
     const tex = streamTexture();
     const mat = new THREE.MeshLambertMaterial({ map: tex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, alphaTest: 0.02 });
-    mat.onBeforeCompile = patch;
+    mat.onBeforeCompile = (sh) => patch(sh, this._uWater);
     mat.customProgramCacheKey = () => 'soilstream';
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
-    // drawn after the water but before the cab glass and the rain on it
-    this.mesh.renderOrder = 1;
+    // drawn after the water (4) but before the cab glass and the rain on it
+    this.mesh.renderOrder = 4.5;
     this.mesh.castShadow = true;
     this.mesh.visible = false;
     // its shadow: the texture's clumps without the tearing up (close enough, and cheap)
@@ -156,6 +166,13 @@ export class SoilStream {
 
   _release(p) { this.pool.push(p); }
 
+  // fx: WaterFx (gfx/waterfx.js), or null for a site without water
+  setWater(fx) {
+    this.fx = fx && fx.on ? fx : null;
+    this.wl = this.fx ? fx.wl : -1e9;
+    this._uWater.value = this.wl;
+  }
+
   // caught: a receiver (lorry body) has already taken the volume
   _land(p, h, caught) {
     const t = this.t;
@@ -178,6 +195,8 @@ export class SoilStream {
       }
     }
     for (let i = 0; i < 4; i++) p.vol[i] = 0;
+    // on the bed of a pond it just settles (it splashed going in)
+    if (h < this.wl - 0.03) return;
     // where it hits: dust off dry soil, a few clods thrown out
     const D = this.dust;
     if (D && Math.random() < Math.min(0.6, v * 9) * this.dry) D.puff(p.x + (Math.random() - 0.5) * p.w * 0.6, h + 0.1, p.z + (Math.random() - 0.5) * p.w * 0.6, 0.5 + p.w * 0.5 + Math.min(1, v * 20), 0.32, 0.5);
@@ -203,10 +222,24 @@ export class SoilStream {
         const p = ps[i];
         if (p.landed) continue;
         p.age += dt;
-        p.vy -= G * dt;
-        const dr = 1 - 0.12 * dt;
-        p.vx *= dr; p.vz *= dr;
+        const wet = p.y < this.wl;
+        if (wet) {
+          // in the water it soon slows to a sinking cloud
+          const k = Math.min(1, dt * 5);
+          p.vx -= p.vx * k; p.vz -= p.vz * k;
+          p.vy += (-1.1 - p.vy) * k;
+        } else {
+          p.vy -= G * dt;
+          const dr = 1 - 0.12 * dt;
+          p.vx *= dr; p.vz *= dr;
+        }
+        const y0 = p.y;
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        if (!wet && p.y < this.wl && y0 >= this.wl && this.fx && t.inside(p.x, p.z, 1)) {
+          let v = 0;
+          for (let k = 0; k < 4; k++) v += p.vol[k];
+          this.fx.soil(p.x, p.z, v, p.vy, p.w, _colArr(p));
+        }
         // the curtain thins as it speeds up and spreads a little sideways
         p.d = Math.max(0.03, p.d * (1 - 0.35 * dt));
         p.w *= 1 + 0.06 * dt;

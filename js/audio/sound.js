@@ -153,6 +153,61 @@ function rustleBuffer(ctx, seed) {
   return normalized(d, b);
 }
 
+// something going into water: a slap, a rush of spray, a bubble's note and droplets pattering back
+function splashBuffer(ctx, seed) {
+  const sr = ctx.sampleRate, T = 0.9, len = Math.floor(T * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  let lp = 0, lp2 = 0;
+  const f0 = 260 + r() * 240;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    lp += ((r() * 2 - 1) - lp) * 0.5;
+    lp2 += (lp - lp2) * 0.08;
+    d[i] = (lp - lp2) * Math.min(1, t / 0.006) * Math.exp(-t / 0.16) * 1.2
+      + lp2 * 3 * Math.exp(-t / 0.035)
+      + Math.sin(6.2832 * f0 * t * (1 + t * 3)) * Math.exp(-t / 0.045) * 0.35 * Math.min(1, t / 0.01);
+  }
+  for (let k = 0; k < 40; k++) {
+    const t0 = 0.08 + Math.pow(r(), 0.8) * (T - 0.15);
+    const i0 = Math.floor(t0 * sr), f = 900 + r() * 2600, a = (0.15 + r() * 0.35) * Math.exp(-(t0 - 0.08) / 0.35);
+    for (let j = 0; j < 0.012 * sr && i0 + j < len; j++) {
+      const tt = j / sr;
+      d[i0 + j] += a * Math.sin(6.2832 * f * tt * (1 + tt * 40)) * Math.exp(-tt / 0.003);
+    }
+  }
+  return normalized(d, b);
+}
+
+// ice giving way: sharp cracks, each followed by the falling twang that runs through a sheet of
+// ice, over a slushy splash
+function iceBuffer(ctx, seed) {
+  const sr = ctx.sampleRate, T = 1.0, len = Math.floor(T * sr);
+  const b = ctx.createBuffer(1, len, sr);
+  const d = b.getChannelData(0);
+  const r = rng(seed);
+  for (let k = 0; k < 6; k++) {
+    const t0 = k === 0 ? 0.002 : Math.pow(r(), 1.5) * 0.6;
+    const i0 = Math.floor(t0 * sr), a = k === 0 ? 1 : 0.3 + r() * 0.5;
+    const f0 = 2500 + r() * 2500, f1 = 250 + r() * 300, dur = 0.06 + r() * 0.08;
+    let ph = 0;
+    for (let j = 0; j < dur * 3 * sr && i0 + j < len; j++) {
+      const tt = j / sr;
+      const f = f1 + (f0 - f1) * Math.exp(-tt / (dur * 0.35));
+      ph += (6.2832 * f) / sr;
+      d[i0 + j] += a * Math.sin(ph) * Math.exp(-tt / dur) * 0.6 + (j < 0.002 * sr ? a * (r() * 2 - 1) : 0);
+    }
+  }
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    lp += ((r() * 2 - 1) - lp) * 0.3;
+    d[i] += lp * 0.5 * Math.min(1, t / 0.03) * Math.exp(-t / 0.25);
+  }
+  return normalized(d, b);
+}
+
 function normalized(d, b) {
   let m = 0;
   for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
@@ -222,6 +277,8 @@ export class Sound {
       roots: rootsBuffer(c, 81),
       rustle: rustleBuffer(c, 91),
       boom: thudBuffer(c, 42, 0.9, 101, 0.8),
+      splash: [0, 1, 2].map((i) => splashBuffer(c, 111 + i)),
+      ice: [0, 1].map((i) => iceBuffer(c, 121 + i)),
     };
     // continuous noise voices: shared buffer, own start offset, own filter and gain
     this.n = {};
@@ -249,6 +306,7 @@ export class Sound {
     nv('chain', 'bandpass', 3400, 1.3, this.fxBus);
     nv('fuel', 'bandpass', 520, 2.2, this.fxBus);
     nv('wash', 'lowpass', 600, 0.6, this.fxBus);
+    nv('splash', 'bandpass', 1300, 0.7, this.fxBus);
     // tonal voices
     const osc = (type, f, dest, g0 = 0) => {
       const o = c.createOscillator(); o.type = type; o.frequency.value = f;
@@ -508,6 +566,25 @@ export class Sound {
     const churn = trackSp * 0.5 + Math.abs(ex.speed) * 0.4 + Math.abs(qd.swing) * 0.3;
     S(this.n.wash.g.gain, wd > 0.02 ? clamp(wd * (0.012 + churn * 0.11) * (0.75 + 0.25 * Math.sin(t * 2.3) * Math.sin(t * 0.9)), 0, 0.2) : 0, 0.15);
     S(this.n.wash.fl.frequency, 380 + churn * 420, 0.2);
+    // soil pouring into water: a churning rush; a bucket streaming water: a light patter
+    const wf = game.waterFx;
+    if (wf) {
+      const sp = clamp(wf.flow * 1.8, 0, 1.2), dr = clamp(wf.drip, 0, 1);
+      const wfd = this.inCab ? 1 : 1 / (1 + dist / 14);
+      S(this.n.splash.g.gain, (sp * 0.14 + dr * 0.03) * wfd * (0.85 + 0.15 * Math.sin(t * 7.1) * Math.sin(t * 3.3)), 0.08);
+      S(this.n.splash.fl.frequency, 700 + sp * 500 + dr * 1400 + Math.random() * 120, 0.05);
+      if (wf.events.length) {
+        const cam = game.camera.position;
+        for (const e of wf.events) {
+          const d = Math.hypot(e.x - cam.x, e.y - cam.y, e.z - cam.z);
+          const g = clamp(e.s, 0, 1.2) / (1 + d / 18);
+          if (g <= 0.02) continue;
+          if (e.type === 'ice') this._play(this.bufs.ice[Math.floor(Math.random() * 2)], g * 0.9, 0.85 + Math.random() * 0.3);
+          else this._play(this.bufs.splash[Math.floor(Math.random() * 3)], g * 0.8, 0.75 + Math.random() * 0.35);
+        }
+        wf.events.length = 0;
+      }
+    }
     // digging
     S(this.n.cut.g.gain, clamp(fx.cut * 0.22 + (fx.dozer || 0) * 0.15, 0, 0.3), 0.05);
     S(this.n.scrape.g.gain, clamp(fx.scrape * 0.14, 0, 0.16), 0.04);

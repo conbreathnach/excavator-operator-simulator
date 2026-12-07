@@ -91,10 +91,14 @@ export class Water {
     this.enabled = terrain.waterLevel > -50;
     this.time = 0;
     this._acc = 0;
+    // a winter site's pond is frozen over; heavy things break through it (breakIce)
+    this.ice = this.enabled && !!mapDef.snow;
     if (!this.enabled) return;
     const t = terrain;
     this.step = 2; // one texel every 2 grid vertices (0.4 m)
     this.M = t.N / this.step + 1;
+    this.broken = new Uint8Array(this.M * this.M);
+    this._iceBox = null;
     this.data = new Uint16Array(this.M * this.M * 2);
     this.tex = new THREE.DataTexture(this.data, this.M, this.M, THREE.RGFormat, THREE.HalfFloatType);
     this.tex.magFilter = THREE.LinearFilter;
@@ -128,7 +132,8 @@ export class Water {
     g.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.position.y = t.waterLevel;
-    this.mesh.renderOrder = 5;
+    // before the soil falling into it (4.5), the cab glass and the rain (5+)
+    this.mesh.renderOrder = 4;
     this.mesh.frustumCulled = false;
     scene.add(this.mesh);
   }
@@ -142,7 +147,7 @@ export class Water {
         const k = b * s * W + a * s;
         const o = (b * M + a) * 2;
         d[o] = toH(Math.max(-8, Math.min(60, wl - t.h[k])));
-        d[o + 1] = toH(t.h0[k] < wl - 0.05 ? 1 : 0);
+        d[o + 1] = toH(t.h0[k] < wl - 0.05 && !this.broken[b * M + a] ? 1 : 0);
       }
   }
 
@@ -155,6 +160,13 @@ export class Water {
     u.uNight.value = sky.night || 0;
     u.uLight.value = Math.min(1.15, 0.1 + sky.sun.intensity / 2.6 * Math.max(0, sky.sunDir.y) * 1.4 + sky.hemi.intensity * 0.35);
     this._acc += dt;
+    // holes broken in the ice show at once
+    const ib = this._iceBox;
+    if (ib) {
+      this._iceBox = null;
+      this._fill(ib[0], ib[1], ib[2], ib[3]);
+      this.tex.needsUpdate = true;
+    }
     if (this.dirty.size && this._acc > 0.2) {
       this._acc = 0;
       const t = this.t, c = t.chunk, n = t.chunksPerSide, s = this.step;
@@ -165,6 +177,74 @@ export class Water {
       this.dirty.clear();
       this.tex.needsUpdate = true;
     }
+  }
+
+  // is there unbroken ice at this point?
+  iceAt(x, z) {
+    if (!this.ice) return false;
+    const t = this.t, s = this.step, M = this.M;
+    const a = Math.round((x + t.half) / (t.cell * s)), b = Math.round((z + t.half) / (t.cell * s));
+    if (a < 0 || b < 0 || a >= M || b >= M) return false;
+    return t.h0[b * s * (t.N + 1) + a * s] < this.t.waterLevel - 0.05 && !this.broken[b * M + a];
+  }
+
+  // Break a ragged hole of radius ~r in the ice around (x, z). Returns the area broken (m^2).
+  breakIce(x, z, r) {
+    if (!this.ice) return 0;
+    const t = this.t, s = this.step, M = this.M, tc = t.cell * s, W = t.N + 1, wl = t.waterLevel;
+    const ca = (x + t.half) / tc, cb = (z + t.half) / tc, R = (r * 1.3) / tc;
+    const a0 = Math.max(0, Math.floor(ca - R)), a1 = Math.min(M - 1, Math.ceil(ca + R));
+    const b0 = Math.max(0, Math.floor(cb - R)), b1 = Math.min(M - 1, Math.ceil(cb + R));
+    const ph = x * 1.7 + z * 2.3;
+    let n = 0;
+    for (let b = b0; b <= b1; b++)
+      for (let a = a0; a <= a1; a++) {
+        const i = b * M + a;
+        if (this.broken[i]) continue;
+        const dx = (a - ca) * tc, dz = (b - cb) * tc, th = Math.atan2(dz, dx);
+        // cracks run out further in places
+        const rr = r * (0.82 + 0.16 * Math.sin(th * 3 + ph) + 0.1 * Math.sin(th * 7 + ph * 1.3));
+        if (dx * dx + dz * dz > rr * rr) continue;
+        if (t.h0[b * s * W + a * s] >= wl - 0.05) continue;
+        this.broken[i] = 1;
+        n++;
+      }
+    if (!n) return 0;
+    const ib = this._iceBox;
+    this._iceBox = ib ? [Math.min(ib[0], a0), Math.min(ib[1], b0), Math.max(ib[2], a1), Math.max(ib[3], b1)] : [a0, b0, a1, b1];
+    return n * tc * tc;
+  }
+
+  // the broken ice for the save: runs [start, length, ...] over the texel grid, or null
+  iceState() {
+    if (!this.ice) return null;
+    const B = this.broken, n = B.length, out = [];
+    for (let i = 0; i < n; ) {
+      if (!B[i]) { i++; continue; }
+      let j = i;
+      while (j < n && B[j]) j++;
+      out.push(i, j - i);
+      i = j;
+    }
+    return out.length ? out : null;
+  }
+
+  // holes from a saved game; returns a few points in them (for the floes)
+  restoreIce(runs) {
+    const pts = [];
+    if (!this.ice || !Array.isArray(runs)) return pts;
+    const B = this.broken, n = B.length, M = this.M, t = this.t, tc = t.cell * this.step;
+    for (let k = 0; k + 1 < runs.length; k += 2) {
+      const a = Math.max(0, runs[k] | 0), e = Math.min(n, a + (runs[k + 1] | 0));
+      for (let i = a; i < e; i++) B[i] = 1;
+      if (e > a && (k >> 1) % 3 === 0 && pts.length < 40) {
+        const i = a + ((Math.random() * (e - a)) | 0);
+        pts.push([(i % M) * tc - t.half, Math.floor(i / M) * tc - t.half]);
+      }
+    }
+    this._fill(0, 0, M - 1, M - 1);
+    this.tex.needsUpdate = true;
+    return pts;
   }
 
   // depth of water at a point (0 when dry)

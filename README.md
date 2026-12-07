@@ -59,6 +59,10 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - the stream builds a cone where it lands and kicks up dust. Sand runs, clay comes away in lumps, rubble falls as stones, and a tilted bucket pours from its low corner;
   - lift with the bucket only half curled, or swing too hard, and some of the load goes over the back or the side;
   - a lorry body catches the stream and the load builds up in it.
+- Water:
+  - pour into a pond, the sea or a flooded hole and the soil splashes in, throwing up spray and dirty white water, then sinks and stirs up a muddy cloud that spreads, drifts and settles over a minute or so;
+  - drop the bucket in and it splashes; lift it out and the water streams off the lip, then drips;
+  - the frozen tarn won't carry anything heavy. A bucketful dropped on it, the bucket or the tracks break through, chips of ice fly and the broken floes float in the hole.
 
 **Physics**
 - The machine has weight:
@@ -214,7 +218,7 @@ js/core      input (keyboard, gamepad, touch), settings, saves, RNG
 js/game      game loop and cameras
 js/machine   specs, models, linkage, hydraulics and physics, attachments, lamps
 js/world     terrain, maps, scenery, props, statics, physics bridge, water, lorries, tool yard
-js/gfx       sky, rain, particles, procedural textures and geometry
+js/gfx       sky, rain, particles, falling soil, splashes and ice, procedural textures and geometry
 js/ui        menus, HUD, touch controls, site map
 js/audio     synthesised sound
 ```

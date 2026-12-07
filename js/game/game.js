@@ -13,6 +13,7 @@ import { Physics, loadRapier } from '../world/physics.js';
 import { Props } from '../world/props.js';
 import { SoilParticles, Dust } from '../gfx/particles.js';
 import { SoilStream } from '../gfx/soilstream.js';
+import { WaterFx } from '../gfx/waterfx.js';
 import { Excavator } from '../machine/excavator.js';
 import { CameraRig } from './camera.js';
 import { Hud } from '../ui/hud.js';
@@ -118,6 +119,13 @@ export class Game {
     // falling soil are lit as they are, so they get the linear colour
     this.particles.setColors(cols.map((c) => c.map((v) => Math.pow(v, 2.2))));
     this.stream = new SoilStream(scene, terrain, this.particles, this.dust);
+    // spray, foam and mud where soil and steel go into the water
+    this.waterFx = new WaterFx(scene, terrain, this.water, this.foam, this.mapDef.id);
+    this.stream.setWater(this.waterFx);
+    this.particles.setWater(this.waterFx);
+    this.waterFx.chips = this.particles;
+    // holes already broken in a frozen pond (saved game), with a few floes still in them
+    if (o.ice && this.water.ice) for (const [x, z] of this.water.restoreIce(o.ice)) this.waterFx.floes.add(x, z, 0.2 + Math.random() * 0.3);
     this._mudOpts = { color: cols[0].map((c) => c * 0.62), size: 0.032 };
     const dc = cols[0];
     this.dust.setColor(Math.min(1, dc[0] * 1.6 + 0.12), Math.min(1, dc[1] * 1.6 + 0.12), Math.min(1, dc[2] * 1.6 + 0.12));
@@ -177,6 +185,7 @@ export class Game {
     this.dust.setPixelScale(h * this.renderer.getPixelRatio());
     this.smoke.setPixelScale(h * this.renderer.getPixelRatio());
     this.foam.setPixelScale(h * this.renderer.getPixelRatio());
+    this.waterFx.setPixelScale(h * this.renderer.getPixelRatio());
     this._pxH = h * this.renderer.getPixelRatio();
   }
 
@@ -267,10 +276,12 @@ export class Game {
     this.dust.setLight(lit);
     this.smoke.setLight(lit);
     this.foam.setLight(lit);
+    this.waterFx.setLight(lit);
     this.dust.update(dt);
     this._exhaust(dt);
     this.smoke.update(dt);
     this.foam.update(dt);
+    this.waterFx.update(dt);
     this.stream.sync(this.camera, this.sky.sunDir);
     this.hud.update(dt, this);
     this.emit('frame', dt);
@@ -324,8 +335,47 @@ export class Game {
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
     this._fuel(dt);
     this._wade(dt);
+    this._toolWater(dt);
     this._soak(dt);
     this.emit('step', dt);
+  }
+
+  // ---------------------------------------------------------------- the tool in the water
+  // A bucket dropped into a flooded hole throws up spray and white water; lifted out, it runs
+  // with water off its lip for a few seconds.
+  _toolWater(dt) {
+    const fx = this.waterFx, ex = this.ex, tool = ex.rig.tool;
+    if (!fx.on || !tool || tool.kind === 'none') { this._toolWet = false; this._dripT = 0; return; }
+    const wl = fx.wl, v = this._tw || (this._tw = [new THREE.Vector3(), new THREE.Vector3()]);
+    const tip = ex.rig.toolTipWorld(v[0]);
+    const ok = this._tipP !== undefined;
+    const P = this._tipP || (this._tipP = new THREE.Vector3());
+    const vy = ok ? (tip.y - P.y) / Math.max(dt, 1e-3) : 0;
+    const hs = ok ? Math.hypot(tip.x - P.x, tip.z - P.z) / Math.max(dt, 1e-3) : 0;
+    P.copy(tip);
+    const wide = Math.max(0.3, tool.width || 1);
+    // on a frozen pond the tool goes through the ice
+    if (this.water.ice && tip.y < wl + 0.05 && this.water.iceAt(tip.x, tip.z)) fx.breakIce(tip.x, tip.z, wide * 0.55 + 0.3, Math.min(1.5, Math.max(0.3, -vy * 0.6)));
+    const inWater = tip.y < wl - 0.03 && this.water.depthAt(tip.x, tip.z) > 0.05;
+    if (inWater && !this._toolWet) {
+      if (vy < -0.35 && vy > -15) fx.plunge(tip.x, tip.z, -vy, wide);
+      this._subT = 0;
+    }
+    if (inWater) {
+      this._subT = (this._subT || 0) + dt;
+      this._dripT = 0;
+      // dragged along just under the surface: a bow wave of white water
+      if (tip.y > wl - 0.9 && hs > 0.5 && hs < 15 && Math.random() < dt * hs * 5) this.foam.puff(tip.x, wl + 0.05, tip.z, 0.4 + wide * 0.4, 0.45, 0.15);
+    } else if (this._toolWet && (this._subT || 0) > 0.25) this._dripT = 2.6;
+    this._toolWet = inWater;
+    if (this._dripT > 0 && !inWater) {
+      this._dripT -= dt;
+      const k = Math.max(0, this._dripT / 2.6);
+      // all along the lip (the tool's own x axis); a bucket holds water, a breaker only runs wet
+      const ax = v[1].set(1, 0, 0).transformDirection(tool.group.matrixWorld);
+      const holds = tool.kind === 'bucket' ? (tool.type === 'riddle' ? 0.5 : 1) : 0.35;
+      fx.dripFrom(tip.x, tip.y - 0.02, tip.z, ax.x, ax.z, wide * 0.9, k * k * holds);
+    }
   }
 
   // ---------------------------------------------------------------- wet weather
@@ -416,6 +466,18 @@ export class Game {
     if (!w || !w.enabled) return;
     const wl = this.terrain.waterLevel, T = ex.spec.track, H = ex.spec.house;
     const hm = ex.rig.model.house, v = this._wv || (this._wv = new THREE.Vector3());
+    // a frozen pond won't carry the machine: the tracks break through wherever they bear on the ice
+    if (w.ice) {
+      let broke = 0;
+      for (const sx of [-1, 1]) for (const sz of [-0.5, 0, 0.5]) {
+        v.set((sx * T.gauge) / 2, 0, sz * T.length).applyQuaternion(ex.R).add(ex.p);
+        if (v.y < wl + 0.12 && w.iceAt(v.x, v.z)) broke += this.waterFx.breakIce(v.x, v.z, T.shoe * 0.9 + 0.45 * ex.spec.s, 0.8);
+      }
+      if (broke > 0 && this.time - (this._iceWarnT ?? -1e9) > 30) {
+        this._iceWarnT = this.time;
+        this.hud.toast("🧊 The ice is breaking up under the tracks! It won't carry the machine: back out.", 4200, 'warn');
+      }
+    }
     // the engine fan, a little over half way up the engine bay, ahead of the counterweight
     hm.group.localToWorld(v.set(0, (H.hood - H.deck) * 0.5, H.tail * 0.3));
     const atFan = w.depthAt(v.x, v.z) > 0 && wl > v.y;
@@ -642,6 +704,10 @@ export class Game {
     }
     this.physics.setMachine(this.ex);
     this.yard.onMachine();
+    // a new tool somewhere else: no splash or dripping carried over from the old one
+    this._tipP = undefined;
+    this._toolWet = false;
+    this._dripT = 0;
     this.emit('machine', this.ex);
   }
 
@@ -650,6 +716,7 @@ export class Game {
       v: 1, gen: GEN_VERSION, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, wet: [+this.wetness.toFixed(3), +this.puddles.toFixed(3)], timeFlow: this.timeFlow, playTime: this.playTime,
       machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(),
+      ice: (this.water && this.water.iceState && this.water.iceState()) || undefined,
     };
   }
 
