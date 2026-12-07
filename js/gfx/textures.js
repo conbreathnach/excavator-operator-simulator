@@ -299,6 +299,108 @@ const GEN = {
     return p;
   },
 
+  // Bog peat: near-black fibrous turf, wet sheen, sphagnum fibres and bleached roots, no stones
+  peat(size, rng, pal) {
+    const F = fields(size), p = new Pixmap(size, size);
+    const c0 = pal.peat || [0.17, 0.12, 0.08], c1 = pal.peatDark || [0.09, 0.065, 0.045];
+    p.shade((u, v, o, x, y) => {
+      const n = F.low.at(x + 41, y + 13), w = F.warp.at(x + 9, y + 66), h = F.high.at(x + 3, y + 5);
+      const c = mix3(c0, c1, smoothstep(-0.25, 0.45, w));
+      const k = 1 + n * 0.2 + h * 0.1;
+      o[0] = c[0] * k; o[1] = c[1] * k; o[2] = c[2] * k; o[3] = 0.55 + n * 0.3; // a soft, wet sheen
+    });
+    const s = size / 512;
+    // cut-turf lamination: faint horizontal layering
+    p.shade((u, v, o, x, y) => {
+      const l = Math.sin((v + F.warp.at(x, y) * 0.04) * 6.283 * 22);
+      const k = 1 + l * 0.05;
+      o[0] *= k; o[1] *= k; o[2] *= k;
+    });
+    // fibres: thin pale-brown strands, mostly lying flat one way
+    for (let i = 0; i < 2600 * s * s; i++) {
+      const x = rng.range(0, size), y = rng.range(0, size), a = rng.range(-0.5, 0.5) + (rng.next() < 0.3 ? 1.57 : 0), len = rng.range(3, 10) * s;
+      const col = rng.next() < 0.7 ? scale3(c0, rng.range(1.4, 2.0)) : [0.42, 0.33, 0.2];
+      p.line(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len, 0.7 * s, col[0], col[1], col[2], 0.55, 0.3);
+    }
+    // bog-oak and heather roots: bleached, twisting
+    for (let i = 0; i < 26 * s * s; i++) {
+      let x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3);
+      const col = rng.next() < 0.5 ? [0.5, 0.42, 0.3] : [0.3, 0.2, 0.12];
+      for (let k = 0; k < 10; k++) {
+        const nx = x + Math.cos(a) * 4 * s, ny = y + Math.sin(a) * 4 * s;
+        p.line(x, y, nx, ny, 1.2 * s, col[0], col[1], col[2], 0.8, 0.6);
+        x = nx; y = ny; a += rng.range(-0.5, 0.5);
+      }
+    }
+    // the odd glint of water in a hollow
+    for (let i = 0; i < 6; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(6, 16) * s, scale3(c1, 0.8), 0.35);
+    return p;
+  },
+
+  // Pilbara laterite: red-brown fines with ironstone pisolites (dark, round, shiny pebbles),
+  // chips of banded iron and caked tyre dust
+  laterite(size, rng, pal) {
+    const F = fields(size), p = new Pixmap(size, size);
+    const c0 = pal.laterite || [0.62, 0.3, 0.16], c1 = pal.lateriteDark || [0.46, 0.2, 0.11];
+    p.shade((u, v, o, x, y) => {
+      const n = F.low.at(x + 77, y + 5), w = F.warp.at(x + 3, y + 40), h = F.high.at(x + 19, y + 2);
+      const c = mix3(c0, c1, smoothstep(-0.3, 0.5, w + n * 0.4));
+      const k = 1 + n * 0.16 + h * 0.12 + (rng.next() - 0.5) * 0.08;
+      o[0] = c[0] * k; o[1] = c[1] * k; o[2] = c[2] * k; o[3] = 0.3 + n * 0.2;
+    });
+    const s = size / 512;
+    // dust: paler ochre specks
+    for (let i = 0; i < 6000 * s * s; i++) {
+      const col = rng.next() < 0.6 ? scale3(c0, 1.35) : [0.78, 0.55, 0.36];
+      p.plot(rng.range(0, size), rng.range(0, size), col[0], col[1], col[2], 0.6);
+    }
+    // pisolites: small round ironstone pebbles with a dark glossy skin
+    sprinkleStones(p, rng, 1800 * s * s, 1.2, 3.2, [[0.3, 0.16, 0.1], [0.38, 0.2, 0.12], [0.24, 0.13, 0.09], [0.45, 0.24, 0.14]], { shadow: 0.45, speck: 0.3 });
+    // angular chips of banded iron and quartz
+    sprinkleStones(p, rng, 260 * s * s, 3, 8, [[0.48, 0.26, 0.18], [0.36, 0.32, 0.33], [0.62, 0.36, 0.2], [0.8, 0.74, 0.66]], { angular: true, shadow: 0.55 });
+    sprinkleStones(p, rng, 20 * s * s, 9, 15, [[0.5, 0.28, 0.18], [0.4, 0.34, 0.34]], { angular: true, shadow: 0.6 });
+    return p;
+  },
+
+  // Carboniferous limestone: pale blue-grey, fine grained, with calcite veins and shell fossils
+  limestone(size, rng, pal) {
+    const F = fields(size), p = new Pixmap(size, size);
+    const base = pal.rock || [0.62, 0.62, 0.6];
+    const wr = new TileWorley(rng.int(1, 9999), 5);
+    const tmp = { f1: 0, f2: 0, id: 0 };
+    const cellK = new Float32Array(25);
+    for (let i = 0; i < 25; i++) cellK[i] = rng.range(0.9, 1.08);
+    p.shade((u, v, o, x, y) => {
+      wr.eval(u, v, tmp);
+      const e = tmp.f2 - tmp.f1, n = F.low.at(x + 5, y + 222), h = F.high.at(x + 1, y + 9);
+      let c = scale3(base, cellK[tmp.id] * (1 + n * 0.1 + h * 0.05 + (rng.next() - 0.5) * 0.05));
+      // bedding planes run level; joints (grikes) cut them square
+      const bed = Math.abs(Math.sin((v + F.warp.at(x, y) * 0.02) * 6.283 * 4));
+      if (bed < 0.05) c = scale3(c, 0.72 + bed * 4);
+      if (e < 0.02) c = scale3(c, 0.6 + e * 15);
+      o[0] = c[0]; o[1] = c[1]; o[2] = c[2] * 1.02; o[3] = 0.55 + n * 0.25;
+    });
+    const s = size / 512;
+    // calcite veins
+    for (let i = 0; i < 9 * s; i++) {
+      let x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3);
+      for (let k = 0; k < 30; k++) {
+        const nx = x + Math.cos(a) * 3 * s, ny = y + Math.sin(a) * 3 * s;
+        p.line(x, y, nx, ny, 0.8 * s, 0.86, 0.86, 0.84, 0.7, 0.3);
+        x = nx; y = ny; a += rng.range(-0.25, 0.25);
+      }
+    }
+    // fossils: crinoid ossicles (little rings) and shell fragments
+    for (let i = 0; i < 200 * s * s; i++) {
+      const x = rng.range(0, size), y = rng.range(0, size), r = rng.range(1.2, 3) * s;
+      p.blob(x, y, r, [0.8, 0.79, 0.76], 0.6, 0.4);
+      p.blob(x, y, r * 0.45, scale3(base, 0.85), 0.6, 0.3);
+    }
+    // lichen
+    for (let i = 0; i < 30 * s * s; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(3, 9) * s, rng.next() < 0.5 ? [0.72, 0.7, 0.55] : [0.4, 0.42, 0.36], 0.25);
+    return p;
+  },
+
   forest(size, rng, pal) {
     const F = fields(size), p = new Pixmap(size, size);
     const soil = [0.2, 0.14, 0.09];

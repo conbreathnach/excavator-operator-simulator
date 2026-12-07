@@ -89,6 +89,49 @@ export const MAPS = [
     strata: { topsoil: 1.6, subHard: 1.0, topHard: 0.35, reposeLoose: 32, reposeNatural: 34, reposeWet: 20, sandy: true, swell: 1.1 },
     sky: { hours: 15.5, overcast: 0.2 }, grass: 0.35, stoneDensity: 0.4,
   },
+  {
+    id: 'ireland', name: 'Irish Countryside', icon: '☘️',
+    desc: 'Drumlin fields of the west: drystone walls, hawthorn hedges, a farmyard and a boreen. Wet peat over boulder clay and limestone.',
+    palette: {
+      surface: 'grass', topsoil: 'peat', subsoil: 'clay', bedrock: 'limestone',
+      grassDark: [0.09, 0.23, 0.05], grassLight: [0.34, 0.58, 0.15], grassDry: [0.5, 0.53, 0.25], soil: [0.15, 0.11, 0.07],
+      peat: [0.17, 0.12, 0.08], peatDark: [0.09, 0.065, 0.045], dirt: [0.17, 0.12, 0.08], dirtDark: [0.1, 0.07, 0.05],
+      clay: [0.52, 0.48, 0.42], clay2: [0.44, 0.42, 0.39], rock: [0.63, 0.63, 0.61], mud: [0.19, 0.14, 0.09], mudGrass: true,
+      stones: [[0.62, 0.62, 0.6], [0.55, 0.55, 0.53], [0.7, 0.69, 0.65], [0.45, 0.44, 0.43]],
+      rubbleStones: [[0.64, 0.64, 0.62], [0.56, 0.56, 0.54], [0.7, 0.7, 0.67]], fines: [0.5, 0.49, 0.46],
+    },
+    strata: { topsoil: 0.45, subHard: 1.15, topHard: 0.4, reposeLoose: 36, reposeNatural: 70 },
+    sky: { hours: 12.5, overcast: 0.6 }, grass: 1.4, stoneDensity: 0.75,
+  },
+  {
+    id: 'sweden', name: 'Swedish Lakeside Town', icon: '🏡',
+    desc: 'Falu-red wooden houses on a main road, birch, pine and spruce, a lake and smooth granite slabs. Thin till over hard bedrock.',
+    palette: {
+      surface: 'grass', topsoil: 'dirt', subsoil: 'clay', bedrock: 'granite',
+      grassDark: [0.11, 0.21, 0.07], grassLight: [0.36, 0.5, 0.19], grassDry: [0.6, 0.56, 0.32], soil: [0.2, 0.16, 0.11],
+      dirt: [0.26, 0.2, 0.14], dirtDark: [0.18, 0.14, 0.1], clay: [0.5, 0.5, 0.48], clay2: [0.42, 0.43, 0.42],
+      rock: [0.55, 0.5, 0.48], rockFeldspar: [0.8, 0.56, 0.5], mud: [0.25, 0.21, 0.16], mudGrass: true,
+      stones: [[0.6, 0.55, 0.52], [0.5, 0.48, 0.47], [0.72, 0.6, 0.56], [0.4, 0.4, 0.41]],
+      rubbleStones: [[0.6, 0.54, 0.51], [0.7, 0.58, 0.54], [0.46, 0.45, 0.45]],
+    },
+    strata: { topsoil: 0.3, subHard: 1.25, topHard: 0.6, reposeLoose: 37, reposeNatural: 78 },
+    sky: { hours: 14.5, overcast: 0.25 }, grass: 1.1, stoneDensity: 1.1,
+  },
+  {
+    id: 'mine', name: 'Pilbara Iron Ore Mine', icon: '⛏️',
+    desc: 'A deep open pit in red Australian dirt: benches of banded iron, a wide haul road, a blasted muckpile and giant trucks. Bring the biggest machine.',
+    palette: {
+      surface: 'laterite', topsoil: 'laterite', subsoil: 'clay', bedrock: 'sandstone', rubbleGen: 'rubble',
+      laterite: [0.6, 0.29, 0.15], lateriteDark: [0.45, 0.2, 0.11], dirt: [0.6, 0.3, 0.16], dirtDark: [0.45, 0.21, 0.12],
+      clay: [0.74, 0.46, 0.26], clay2: [0.64, 0.38, 0.22], rock: [0.5, 0.27, 0.18], mud: [0.5, 0.26, 0.15],
+      bands: [[0.52, 0.22, 0.14], [0.3, 0.26, 0.27], [0.62, 0.32, 0.18], [0.42, 0.37, 0.38], [0.7, 0.42, 0.22], [0.36, 0.18, 0.12]],
+      rubbleGap: [0.36, 0.17, 0.1], rubbleStones: [[0.52, 0.26, 0.17], [0.34, 0.3, 0.31], [0.62, 0.34, 0.2], [0.44, 0.22, 0.15]],
+      fines: [0.62, 0.36, 0.22], gravelStones: [[0.55, 0.3, 0.2], [0.4, 0.34, 0.33], [0.66, 0.4, 0.25], [0.46, 0.24, 0.15]],
+      stones: [[0.36, 0.2, 0.13], [0.5, 0.28, 0.18], [0.4, 0.35, 0.34]],
+    },
+    strata: { topsoil: 0.5, subHard: 1.35, topHard: 0.75, reposeLoose: 37, reposeNatural: 82, swell: 1.3 },
+    sky: { hours: 12, overcast: 0.0 }, grass: 0.12, stoneDensity: 1.4,
+  },
 ];
 
 export const mapById = (id) => MAPS.find((m) => m.id === id) || MAPS[0];
@@ -508,6 +551,200 @@ const GENS = {
     t.waterLevel = 0;
     finalize(t);
     return { shore, groyne: gx, spawn: { x: 0, z: -4, yaw: Math.PI }, truckEntry: route };
+  },
+
+  // Drumlin country: low egg-shaped hills the ice left, all lying the same way, small fields between
+  // them, a wet hollow with a lough, and a boreen (a narrow lane with grass up the middle)
+  ireland(t, rng, nz) {
+    const flow = rng.range(0, Math.PI), fx = Math.cos(flow), fz = Math.sin(flow);
+    const drums = [];
+    for (let i = 0; i < 16; i++) {
+      const a = rng.range(0, TAU), d = rng.range(48, 160);
+      drums.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, L: rng.range(30, 52), W: rng.range(13, 21), A: rng.range(3.5, 8.5) });
+    }
+    const la = rng.range(0, TAU);
+    const lough = { x: Math.cos(la) * rng.range(62, 76), z: Math.sin(la) * rng.range(62, 76), r: rng.range(12, 17) };
+    const wl = -1.1; // a high water table: deep holes seep fast
+    each(t, (k, x, z) => {
+      const r = Math.hypot(x, z);
+      let h = nz.fbm2(x / 120, z / 120, 3) * 2.2 + nz.fbm2(x / 30 + 9, z / 30, 3) * 0.55;
+      for (const d of drums) {
+        const dx = x - d.x, dz = z - d.z;
+        const u = (dx * fx + dz * fz) / d.L, v = (-dx * fz + dz * fx) / d.W;
+        // a blunt end up-ice, a long tapering tail down-ice
+        const uu = u > 0 ? u * 0.75 : u * 1.3, q = uu * uu + v * v;
+        if (q < 5) h += d.A * Math.exp(-q * 1.5);
+      }
+      h = lerp(0.3 * nz.fbm2(x / 25, z / 25, 2), h, smoothstep(26, 78, r));
+      // the hollows between the drumlins stay wet: rushes and a lough
+      const fl = wl + 0.6;
+      if (h < fl) h = Math.max(wl + 0.25, fl - (fl - h) * 0.15);
+      const pa = Math.atan2(z - lough.z, x - lough.x);
+      const pd = (Math.hypot(x - lough.x, z - lough.z) / lough.r) * (1 + 0.16 * Math.sin(pa * 3 + lough.r) + 0.08 * Math.sin(pa * 5));
+      if (pd < 1.9) h = lerp(h, wl + 0.2 - 2.4 * Math.max(0, 1 - pd * pd), smoothstep(1.9, 1.0, pd));
+      t.h[k] = h;
+      // boulder clay (till) over limestone, thicker under the drumlins
+      t.rock[k] = h - (2.4 + Math.max(0, h) * 0.5 + nz.fbm2(x / 40 + 40, z / 40, 3) * 1.2);
+    });
+    // the boreen: in from the edge along the low ground
+    const side = rng.pick([-1, 1]);
+    const ctrl = [[side * 101, rng.range(-25, 25)], [side * 72, rng.range(-18, 18)], [side * 44, rng.range(-12, 12)], [side * 20, rng.range(-5, 5)], [side * 9, 0]];
+    const pts = haulRoad(t, ctrl, { width: 4.4, minH: wl + 0.5, gravel: 0.1 });
+    // grass up the middle where the wheels never run
+    roadStrip(t, pts.slice(0, Math.max(2, pts.length - 14)), 1.6, (k, d) => {
+      if (d < 0.5 && t.loose[k] > 0) { t.h[k] -= t.loose[k]; t.loose[k] = 0; t.dist[k] = 0; }
+    });
+    // spoil heaps: peat sods and clearance stones from an earlier field drain
+    for (let i = 0; i < 3; i++) {
+      const r = rng.range(3.5, 5), p = pileSpot(rng, pts, 15, 28, r);
+      if (p) addPile(t, p[0], p[1], r, rng.range(1.2, 2.2), i === 2 ? LOOSE_RUBBLE : LOOSE_SOIL, rng);
+    }
+    t.waterLevel = wl;
+    finalize(t);
+    return { lough, flow, drums, lane: pts, spawn: { x: -side * 3, z: 5, yaw: rng.range(-0.6, 0.6) }, truckEntry: pts };
+  },
+
+  // A lake, rolling till with whalebacks of glacier-polished granite breaking through, and a main
+  // road past the town on the far side
+  sweden(t, rng, nz) {
+    // the lake lies square off one side, so it runs on cleanly past the edge of the site
+    const la = rng.int(0, 3) * (Math.PI / 2) + rng.range(-0.2, 0.2);
+    const lake = { x: Math.cos(la) * 90, z: Math.sin(la) * 90, r: rng.range(34, 42) };
+    const wl = -0.9;
+    // the main road: across the site on the side away from the lake
+    const ra = la + Math.PI + rng.range(-0.35, 0.35), off = rng.range(64, 72);
+    const nx = Math.cos(ra), nzr = Math.sin(ra), dx = -nzr, dz = nx;
+    const road = [];
+    for (let s = -150; s <= 150; s += 25) {
+      const w = nz.noise2(s / 90, 3.3) * 7;
+      road.push([nx * (off + w) + dx * s, nzr * (off + w) + dz * s]);
+    }
+    const flow = la + rng.range(-0.5, 0.5), fx = Math.cos(flow), fz = Math.sin(flow);
+    const slabs = [];
+    for (let i = 0; i < 11; i++) {
+      const a = rng.range(0, TAU), d = rng.range(26, 100);
+      slabs.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, L: rng.range(7, 15), W: rng.range(4.5, 9), A: rng.range(0.8, 2.6) });
+    }
+    each(t, (k, x, z) => {
+      const r = Math.hypot(x, z);
+      let h = nz.fbm2(x / 110, z / 110, 4) * 6 + nz.fbm2(x / 28 + 5, z / 28, 3) * 0.9;
+      h = lerp(0.25 * nz.fbm2(x / 22, z / 22, 2), h, smoothstep(24, 75, r));
+      // the lake basin
+      const pa = Math.atan2(z - lake.z, x - lake.x);
+      const pd = (Math.hypot(x - lake.x, z - lake.z) / lake.r) * (1 + 0.12 * Math.sin(pa * 3 + lake.r) + 0.06 * Math.sin(pa * 7));
+      if (pd < 1.6) h = lerp(h, wl - 0.1 - 4.5 * Math.max(0, 1 - pd * pd), smoothstep(1.6, 0.95, pd));
+      // thin till over granite
+      let soil = 1.5 + nz.fbm2(x / 30 + 17, z / 30, 3) * 1.3;
+      let rockTop = -1e9;
+      for (const o of slabs) {
+        const ox = x - o.x, oz = z - o.z;
+        const u = (ox * fx + oz * fz) / o.L, v = (-ox * fz + oz * fx) / o.W;
+        // a whaleback: smooth up-ice, plucked a little steeper down-ice
+        const uu = u > 0 ? u * 1.25 : u, q = uu * uu + v * v;
+        if (q < 1) {
+          const dome = Math.sqrt(1 - q);
+          rockTop = Math.max(rockTop, h + o.A * dome - 0.25);
+        }
+      }
+      if (rockTop > h - 0.05) {
+        // bare rock: it stands proud of the till around it
+        h = Math.max(h, rockTop);
+        t.rock[k] = h + 0.03;
+      } else t.rock[k] = Math.max(h - Math.max(0.3, soil), rockTop); // the slab's flanks under thin till
+      if (pd < 1.2) t.rock[k] = Math.min(t.rock[k], h - 1.5);
+      t.h[k] = h;
+    });
+    // the main road: graded, with an asphalt crust the bucket cannot dig without breaking it
+    const main = haulRoad(t, road, { width: 7.6, gravel: 0, rockDepth: 1.0, grade: 0.06, window: 30, minH: wl + 0.6 });
+    roadStrip(t, main, 7.6, (k, d) => { if (d < 3.6) t.crust[k] = Math.max(t.crust[k], 0.22); });
+    // the site road off it
+    let best = null;
+    for (let i = 0; i < main.length; i++) { const d = Math.hypot(main[i][0], main[i][1]); if (!best || d < best.d) best = { d, i }; }
+    const j = main[best.i];
+    // it stops well short of the machine (whose boom points down it): the lorries back in from there
+    const ctrl = [[j[0], j[1]], [j[0] * 0.74, j[1] * 0.74], [j[0] * 0.52, j[1] * 0.52], [j[0] * 0.33, j[1] * 0.33]];
+    const entry = haulRoad(t, ctrl, { width: 5, gravel: 0.1, minH: wl + 0.5 });
+    // the lorries come along the main road, then turn in
+    const k0 = best.i > main.length / 2 ? 0 : main.length - 1, from = [];
+    const stp = k0 === 0 ? 1 : -1;
+    for (let i = k0; i !== best.i; i += stp) {
+      if (!t.inside(main[i][0], main[i][1], 0)) continue;
+      // in the right-hand lane, so the traffic coming the other way can pass
+      const a = main[i], b = main[i + stp];
+      const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
+      from.push([a[0] - (dz / L) * 1.9, a[1] + (dx / L) * 1.9]);
+    }
+    const truckEntry = from.length > 1 ? densify([...from.filter((_, i) => i % 6 === 0), ...ctrl.slice(1)], 1) : entry;
+    for (let i = 0; i < 3; i++) {
+      const r = rng.range(3.5, 5), p = pileSpot(rng, entry, 14, 26, r);
+      if (p) addPile(t, p[0], p[1], r, rng.range(1.3, 2.3), i === 2 ? LOOSE_GRAVEL : LOOSE_SOIL, rng);
+    }
+    t.waterLevel = wl;
+    finalize(t);
+    return { lake, road: main, roadW: 7.6, slabs, flow, spawn: { x: 0, z: 0, yaw: Math.atan2(-j[0], -j[1]) }, truckEntry };
+  },
+
+  // An open-cut iron ore pit: benches of banded iron stepping down to the floor, a wide haul ramp
+  // spiralling down the wall with windrows on the drop side, a blasted muckpile on the floor
+  mine(t, rng, nz) {
+    const benches = [34, 50, 66, 82], bh = 8, depth = bh * benches.length;
+    const SPAN = 4.1, R0 = 29, R1 = 92;
+    const wob = (ang) => 1 + nz.noise2(Math.cos(ang) * 1.3 + 7, Math.sin(ang) * 1.3) * 0.09;
+    let ramp = 0, best = -1;
+    for (let i = 0; i < 10; i++) { const a = rng.range(0, TAU), w = wob(a + SPAN); if (w > best) { best = w; ramp = a; } }
+    const sump = { x: Math.cos(ramp - 1.6) * 22, z: Math.sin(ramp - 1.6) * 22, r: 5.5 };
+    const muck = { a: ramp + Math.PI + rng.range(-0.4, 0.4) };
+    muck.x = Math.cos(muck.a) * 24; muck.z = Math.sin(muck.a) * 24;
+    each(t, (k, x, z) => {
+      const ang = Math.atan2(z, x);
+      const r = Math.hypot(x, z) * wob(ang);
+      let h = 0;
+      // steep bench faces (blasted to about 70 degrees), level berms
+      for (const b of benches) h += bh * smoothstep(b - 1.7, b + 1.1, r);
+      h += nz.fbm2(x / 18, z / 18, 3) * 0.45 * smoothstep(22, 40, r) + nz.fbm2(x / 5, z / 5, 2) * 0.1;
+      // the plain outside the pit: red dirt, gently rolling
+      if (r > 92) h += nz.fbm2(x / 60, z / 60, 3) * 1.2 * smoothstep(92, 110, r);
+      const sd = Math.hypot(x - sump.x, z - sump.z) / sump.r;
+      if (sd < 1.6) h = lerp(h, -2.2 - 1.4 * Math.max(0, 1 - sd * sd), smoothstep(1.6, 0.9, sd));
+      t.h[k] = h;
+      // the walls are bare rock; the floor is broken ore; laterite and clay over the plain
+      const over = r < 31 ? 1.6 : r > 90 ? 2.8 + nz.fbm2(x / 25, z / 25, 2) : Math.max(0.12, 0.45 + nz.fbm2(x / 12 + 7, z / 12, 3) * 0.5);
+      t.rock[k] = h - over;
+    });
+    const ctrl = [];
+    const wobS = (a) => { let s = 0; for (let k = -4; k <= 4; k++) s += wob(a + k * 0.08); return s / 9; };
+    const at = (a, rr, max = 1e9) => { const R = Math.min(max, rr / wobS(a)); ctrl.push([Math.cos(a) * R, Math.sin(a) * R]); };
+    const aTop = ramp + SPAN, NS = 46;
+    // in from the edge of the site across the plain
+    const ae = aTop + 0.34, ce = Math.cos(ae), se = Math.sin(ae), re = 100.5 / Math.max(Math.abs(ce), Math.abs(se));
+    ctrl.push([ce * re, se * re]); at(aTop + 0.16, 100, 97);
+    for (let i = NS; i >= 0; i--) { const u = i / NS; at(ramp + SPAN * u, R0 + (R1 - R0) * u); }
+    at(ramp - 0.22, R0 - (0.22 * (R1 - R0)) / SPAN);
+    const truckEntry = haulRoad(t, ctrl, {
+      width: 12.5, gravel: 0.1, rockDepth: 0.3,
+      profile: (i, S, at) => {
+        const sTop = S[at[2]], sBot = S[at[2 + NS]], s = S[i];
+        if (s <= sTop) return depth;
+        if (s >= sBot) return 0;
+        const x = (s - sTop) / (sBot - sTop);
+        return depth * (1 - (x * 0.8 + smoothstep(0, 1, x) * 0.2));
+      },
+      // windrows along the drop side, wherever there is a real drop
+      berm: (x, z, px, pz, level) => level > 1.8 && level < depth - 0.8 && Math.hypot(x, z) < Math.hypot(px, pz) - 0.5,
+    });
+    // the blasted muckpile against the floor's wall: broken ore to dig and load
+    addPile(t, muck.x, muck.z, 12, 4.2, LOOSE_RUBBLE, rng);
+    addPile(t, muck.x * 1.15, muck.z * 1.15, 8, 3, LOOSE_RUBBLE, rng);
+    // ore and waste stockpiles on the plain
+    for (let i = 0; i < 4; i++) {
+      const a = rng.range(0, TAU), d = rng.range(100, 120), x = Math.cos(a) * d, z = Math.sin(a) * d;
+      if (Math.max(Math.abs(x), Math.abs(z)) > 94 || routeDist(x, z, truckEntry) < 14) continue;
+      addPile(t, x, z, rng.range(5, 8), rng.range(2.5, 4), i % 2 ? LOOSE_GRAVEL : LOOSE_RUBBLE, rng);
+    }
+    t.waterLevel = -2.4;
+    finalize(t);
+    const sp = { x: muck.x * 0.25, z: muck.z * 0.25 };
+    return { benches, depth, ramp, sump, muck, spawn: { x: sp.x, z: sp.z, yaw: Math.atan2(-(muck.x - sp.x), -(muck.z - sp.z)) }, truckEntry };
   },
 };
 

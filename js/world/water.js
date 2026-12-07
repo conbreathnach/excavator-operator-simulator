@@ -135,8 +135,8 @@ export class Water {
       uHMap: { value: new THREE.Vector3(t.half, t.cell * this.step, this.M) },
       uTime: { value: 0 }, uIce: { value: mapDef.snow ? 1 : 0 }, uNight: { value: 0 }, uLight: { value: 1 }, uChop: { value: coast ? 0.55 : 0.32 }, uRain: { value: 0 },
       uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() },
-      uDeep: { value: new THREE.Color(coast ? 0x0d3a48 : mapDef.id === 'quarry' ? 0x1d4a4a : 0x1c3326) },
-      uShallow: { value: new THREE.Color(coast ? 0x4f8f86 : mapDef.id === 'quarry' ? 0x6a9a92 : 0x5a6a48) },
+      uDeep: { value: new THREE.Color(coast ? 0x0d3a48 : { quarry: 0x1d4a4a, sweden: 0x14283a, ireland: 0x1a2622, mine: 0x4a2c1c }[mapDef.id] ?? 0x1c3326) },
+      uShallow: { value: new THREE.Color(coast ? 0x4f8f86 : { quarry: 0x6a9a92, sweden: 0x4a6670, ireland: 0x4c5a40, mine: 0x9a6446 }[mapDef.id] ?? 0x5a6a48) },
     }]);
     this.uniforms.uHeight.value = this.tex;
     this.uniforms.uNormal.value = nrm;
@@ -146,7 +146,8 @@ export class Water {
     this.uniforms.uSunDir.value = u.uSunDir.value;
     this.uniforms.uSunCol.value = u.uSunCol.value;
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, fog: true, depthWrite: false });
-    const size = coast ? 5000 : t.size;
+    // the sea, and a lake that runs on past the edge of the site, reach the horizon
+    const size = coast || mapDef.id === 'sweden' ? 5000 : t.size;
     const g = new THREE.PlaneGeometry(size, size, 1, 1);
     g.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, mat);

@@ -709,6 +709,9 @@ const RECIPES = {
   desert: ['spipes', 'spipes', 'drums', 'drums', 'tyres', 'rocks', 'cones', 'beams'],
   winter: ['yard', 'logs', 'drums', 'pipes', 'lego', 'cones', 'rocks'],
   coast: ['bags', 'pipes', 'drums', 'tyres', 'driftwood', 'rocks', 'rocks', 'lego', 'cones'],
+  ireland: ['yard', 'pipes', 'bales', 'tyres', 'rocks', 'drums', 'cones', 'lego'],
+  sweden: ['yard', 'pipes', 'logs', 'lego', 'cones', 'drums', 'rocks', 'plates'],
+  mine: ['rocks', 'rocks', 'rocks', 'tyres', 'drums', 'drums', 'plates', 'cones', 'beams'],
 };
 
 // separating-axis test of two ground footprints

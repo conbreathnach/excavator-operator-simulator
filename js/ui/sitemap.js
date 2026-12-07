@@ -3,6 +3,7 @@
 // the machine with its reach. A cut & fill view colours every point by how far it has been dug
 // down or built up from the original ground, like a machine-control screen.
 import { h } from './menu.js';
+import { speciesOf } from '../world/trees.js';
 
 const RES = 512; // map pixels per side (2 terrain cells per pixel)
 
@@ -251,7 +252,7 @@ export class SiteMap {
         const L = (sg.crown ? T.H * 0.85 : sg.b) - sg.a;
         const [x0, y0] = this._m(p.x, p.z), [x1, y1] = this._m(p.x + ax * L, p.z + az * L);
         if (sg.crown) {
-          const c0 = Math.max(0, T.H * (T.kind === 'conifer' ? 0.2 : 0.5) - sg.a) / L;
+          const c0 = Math.max(0, T.H * (T.kind === 'log' ? 1 : speciesOf(T.kind).crown[0] + 0.05) - sg.a) / L;
           ctx.strokeStyle = 'rgba(46, 84, 38, 0.9)';
           ctx.lineWidth = Math.max(2.5, T.H * 0.16 * s);
           ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * c0, y0 + (y1 - y0) * c0); ctx.lineTo(x1, y1); ctx.stroke();

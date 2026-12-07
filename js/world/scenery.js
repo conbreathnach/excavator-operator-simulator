@@ -11,6 +11,8 @@ import { dataTex, barkTexture, leafTexture, woodTexture, corrugatedTexture, asph
 import { RNG, Noise } from '../core/rng.js';
 import { clamp, lerp, smoothstep } from '../core/util.js';
 import { LOOSE_GRAVEL } from './terrain.js';
+import { SPECIES, birchGeometry, pineGeometry, eucGeometry } from './trees.js';
+import { irishSite, swedishSite, mineSite, cityExtras } from './sites.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const TAU = Math.PI * 2;
@@ -44,7 +46,7 @@ function wireMeshTexture(size = 128) {
 }
 
 export function rockTexture(pal, seed) {
-  const gen = pal.bedrock === 'sandstone' ? 'sandstone' : 'granite';
+  const gen = pal.bedrock === 'sandstone' || pal.bedrock === 'limestone' ? pal.bedrock : 'granite';
   try { return groundTexture2D(gen, pal, 256, seed); } catch { return steelTexture(128, seed, pal.rock || [0.5, 0.5, 0.48]); }
 }
 
@@ -172,6 +174,13 @@ class Batch {
       parent.add(mesh);
     }
     this.lists = {};
+  }
+  // the merged geometry per material (for instancing elsewhere)
+  geometries() {
+    const out = {};
+    for (const key in this.lists) out[key] = merge(this.lists[key]);
+    this.lists = {};
+    return out;
   }
 }
 
@@ -907,6 +916,22 @@ export function yardDecor(parent) {
   };
 }
 
+// Which trees grow on each site. `legacy`: the first forests (spruce and broadleaf mixed by a noise
+// field), laid out exactly as they always were, since saves name felled trees by index; `mix`: the
+// species scattered (with their own random stream) at `mixDensity` trees per m2.
+const TREES = {
+  countryside: { legacy: true, broad: true, clearR: 50, density: 0.006, backdrop: 1300, mix: [['birch', 1]], mixDensity: 0.0009 },
+  city: { legacy: true, broad: true, clearR: 1e9, density: 0.005 },
+  quarry: { legacy: true, conifer: true, clearR: 88, density: 0.008, backdrop: 900, mix: [['birch', 0.6], ['pine', 0.4]], mixDensity: 0.0025 },
+  forest: { legacy: true, conifer: true, broad: true, clearR: 24, density: 0.034, backdrop: 3200, mix: [['pine', 0.6], ['birch', 0.4]], mixDensity: 0.006 },
+  desert: { desert: true },
+  winter: { legacy: true, conifer: true, clearR: 46, density: 0.012, backdrop: 1400, mix: [['pine', 1]], mixDensity: 0.003 },
+  coast: { legacy: true, conifer: true, clearR: 40, density: 0.006, backdrop: 600, keep: (x, z) => z <= -6, mix: [['pine', 1]], mixDensity: 0.0025 },
+  ireland: { clearR: 50, backdrop: 1500, mix: [['broad', 0.5], ['birch', 0.18], ['conifer', 0.32]], mixDensity: 0.0045 },
+  sweden: { clearR: 44, backdrop: 2600, mix: [['conifer', 0.42], ['pine', 0.3], ['birch', 0.28]], mixDensity: 0.016, keep: (x, z, info) => !info.lake || Math.hypot(x - info.lake.x, z - info.lake.z) > info.lake.r + 4 },
+  mine: { clearR: 92, backdrop: 520, mix: [['euc', 1]], mixDensity: 0.0016, keep: (x, z) => Math.hypot(x, z) > 93 },
+};
+
 export class Scenery {
   // Construct after the map generator and before the terrain mesh is built (pads are levelled).
   constructor(scene, terrain, mapDef, info, seed, opts = {}) {
@@ -919,6 +944,7 @@ export class Scenery {
     this.group = new THREE.Group();
     this.group.name = 'scenery';
     scene.add(this.group);
+    this.seed = seed;
     this.rng = new RNG(seed + ':scenery:' + mapDef.id);
     this.noise = new Noise(this.rng.int(1, 1e9));
     this.time = 0;
@@ -928,9 +954,11 @@ export class Scenery {
     this.route = info.truckEntry || [];
     this.cranes = [];
     this.treeGroups = [];
+    this.backdropWater = mapDef.id === 'sweden' ? terrain.waterLevel : -1e9;
     this._materials();
     this._structures();
     this._backdrop();
+    if (this._afterBackdrop) this._afterBackdrop();
     this._boulders();
     this._trees();
     this.group.updateMatrixWorld(true);
@@ -956,7 +984,8 @@ export class Scenery {
     this.fuelPoints.push({ x: p.x, y: p.y, z: p.z, r });
   }
 
-  _pad(cx, cz, w, d, ry, gravel = true, margin = 3) {
+  // grass: leave the surface as it was (a house on its lawn)
+  _pad(cx, cz, w, d, ry, gravel = true, margin = 3, grass = false) {
     const t = this.t, c = Math.cos(ry), s = Math.sin(ry);
     let sum = 0, n = 0;
     for (const [lx, lz] of [[0, 0], [-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) {
@@ -984,14 +1013,14 @@ export class Scenery {
         t.h[k] = hn + lo;
         t.h0[k] = hn;
         t.rock[k] = Math.min(t.rock[k], hn - 0.8);
-        if (f > 0.4) t.dist[k] = Math.max(t.dist[k], gravel ? 255 : 160);
+        if (f > 0.4 && !grass) t.dist[k] = Math.max(t.dist[k], gravel ? 255 : 160);
       }
     return target + (gravel ? 0.07 : 0);
   }
 
-  _findSpot(minD, maxD, size, tries = 80) {
-    const sp = this.info.spawn || { x: 0, z: 0 };
-    const rng = this.rng;
+  _findSpot(minD, maxD, size, tries = 80, center = null, rngIn = null) {
+    const sp = center || this.info.spawn || { x: 0, z: 0 };
+    const rng = rngIn || this.rng;
     for (let i = 0; i < tries; i++) {
       const a = rng.range(0, TAU), d = rng.range(minD, maxD);
       const x = sp.x + Math.cos(a) * d, z = sp.z + Math.sin(a) * d;
@@ -1025,7 +1054,7 @@ export class Scenery {
       signBoard(B, T(-2.5, 4.6), 'SITE OFFICE · PPE REQUIRED', this.mats, this.group);
       this._block(x, z, 10);
     };
-    if (id !== 'forest') {
+    if (id !== 'forest' && id !== 'mine') {
       const spot = this._findSpot(30, 46, 9);
       if (spot) compound(spot[0], spot[1]);
     }
@@ -1082,7 +1111,11 @@ export class Scenery {
       this._block(cx, cz, 5);
       const c2 = this._findSpot(24, 40, 4);
       if (c2) { container(B, M4(c2[0], this._gh(c2[0], c2[1]), c2[1], rng.range(0, TAU)), 0x8b2a1d); this._block(c2[0], c2[1], 5); }
-    } else if (id === 'quarry') {
+      cityExtras(this, B, SITE_HELPERS, { x: cx, z: cz });
+    } else if (id === 'ireland') irishSite(this, B, SITE_HELPERS);
+    else if (id === 'sweden') swedishSite(this, B, SITE_HELPERS);
+    else if (id === 'mine') mineSite(this, B, SITE_HELPERS);
+    else if (id === 'quarry') {
       const a = (info.ramp || 0) + 2.3;
       const cx = Math.cos(a) * 21, cz = Math.sin(a) * 21;
       const y = this._pad(cx, cz, 14, 6, -a, true, 3);
@@ -1234,8 +1267,36 @@ export class Scenery {
     const base = {
       countryside: [0.3, 0.43, 0.17], city: [0.52, 0.52, 0.5], quarry: [0.36, 0.44, 0.22], forest: [0.2, 0.29, 0.13],
       desert: pal.sand || [0.84, 0.69, 0.48], winter: [0.9, 0.92, 0.95], coast: [0.55, 0.58, 0.32],
+      ireland: [0.07, 0.15, 0.03], sweden: [0.07, 0.11, 0.04], mine: [0.36, 0.1, 0.035],
     }[id] || [0.3, 0.42, 0.18];
     const rockC = pal.rock || [0.5, 0.5, 0.48];
+    const hbAt = (x, z, r) => {
+      if (id === 'city') return 0.15;
+      if (id === 'coast') return z < 30 ? 0.8 + Math.max(0, -z - 40) * 0.02 + nz.fbm2(x / 200, z / 200, 3) * 6 + smoothstep(-150, -700, z) * 50 + (z < -40 ? nz.ridged2(x / 40, z / 30, 3) * 4 : 0) : -4 - (z - 30) * 0.05;
+      if (id === 'desert') return nz.ridged2(x / 160, z / 110, 4) * 24 + smoothstep(250, 1000, r) * 70 * (0.5 + 0.5 * nz.fbm2(x / 500, z / 500, 2));
+      if (id === 'quarry') return 27 + nz.fbm2(x / 180, z / 180, 4) * 16 + smoothstep(300, 1100, r) * 70;
+      if (id === 'mine') {
+        // the red plain, flat-topped mesas with cliff edges, and the ranges far off
+        const m = nz.fbm2(x / 330 + 3, z / 330 - 7, 3);
+        return 32 + nz.fbm2(x / 260, z / 260, 3) * 2.5 + smoothstep(0.18, 0.24, m) * (34 + nz.fbm2(x / 90, z / 90, 2) * 4) * smoothstep(260, 420, r)
+          + smoothstep(500, 1300, r) * 75 * Math.max(0, nz.ridged2(x / 300, z / 260, 3) - 0.2);
+      }
+      const far = { winter: 190, forest: 85, ireland: 150, sweden: 70 }[id] ?? 50;
+      let hb = nz.fbm2(x / 220, z / 220, 4) * (id === 'ireland' ? 11 : 16) + smoothstep(160, 1000, r) * far * (0.55 + 0.45 * nz.fbm2(x / 420 + 5, z / 420, 3));
+      // dry land off the lake (the water plane runs on under everything)
+      if (id === 'sweden') hb = Math.max(hb, t.waterLevel + 1.2);
+      // the lake runs on past the edge of the site
+      const L = this.info.lake;
+      if (L) { const d = Math.hypot(x - L.x, z - L.z) / L.r; if (d < 1.35) hb = lerp(hb, t.waterLevel - 2.5, smoothstep(1.35, 0.95, d)); }
+      return hb;
+    };
+    const yAt = (x, z) => {
+      const ang = Math.atan2(z, x), dx = Math.cos(ang), dz = Math.sin(ang);
+      const rIn = half / Math.max(Math.abs(dx), Math.abs(dz)), r = Math.hypot(x, z);
+      const h0 = t.heightAt(clamp(dx * rIn, -half, half), clamp(dz * rIn, -half, half));
+      return lerp(h0, hbAt(x, z, r), smoothstep(0, 0.07, (r - rIn) / (Rfar - rIn)));
+    };
+    const road = this.roadExt ? this._roadProfile(yAt) : null;
     for (let a = 0; a <= A; a++) {
       const ang = (a / A) * TAU;
       const dx = Math.cos(ang), dz = Math.sin(ang);
@@ -1246,14 +1307,11 @@ export class Scenery {
         const f = rings[k];
         const r = lerp(rIn, Rfar, f);
         const x = dx * r, z = dz * r;
-        let hb;
-        if (id === 'city') hb = 0.15;
-        else if (id === 'coast') hb = z < 30 ? 0.8 + Math.max(0, -z - 40) * 0.02 + nz.fbm2(x / 200, z / 200, 3) * 6 + smoothstep(-150, -700, z) * 50 + (z < -40 ? nz.ridged2(x / 40, z / 30, 3) * 4 : 0) : -4 - (z - 30) * 0.05;
-        else if (id === 'desert') hb = nz.ridged2(x / 160, z / 110, 4) * 24 + smoothstep(250, 1000, r) * 70 * (0.5 + 0.5 * nz.fbm2(x / 500, z / 500, 2));
-        else if (id === 'quarry') hb = 27 + nz.fbm2(x / 180, z / 180, 4) * 16 + smoothstep(300, 1100, r) * 70;
-        else hb = nz.fbm2(x / 220, z / 220, 4) * 16 + smoothstep(160, 1000, r) * (id === 'winter' ? 190 : id === 'forest' ? 85 : 50) * (0.55 + 0.45 * nz.fbm2(x / 420 + 5, z / 420, 3));
+        const hb = hbAt(x, z, r);
         const w = smoothstep(0, 0.07, f);
-        const y = lerp(h0, hb, w) - (k === 0 ? 0.3 : 0);
+        let y = lerp(h0, hb, w) - (k === 0 ? 0.3 : 0);
+        // the road carries on out of the site: a level way through the hills for it
+        if (road && k > 0) { const [d, py] = road.near(x, z); if (d < 26) y = lerp(y, py - 0.1, smoothstep(26, 11, d)); }
         pos.push(x, y, z);
         const shade = 0.85 + 0.18 * nz.fbm2(x / 70, z / 70, 2);
         col.push(base[0] * shade, base[1] * shade, base[2] * shade);
@@ -1291,10 +1349,51 @@ export class Scenery {
     this.backdrop = mesh;
   }
 
+  // the height of the road beyond the site: the backdrop smoothed along it, held to a gentle grade
+  _roadProfile(yAt) {
+    const t = this.t, P = this.roadExt, n = P.length;
+    const S = new Float32Array(n), ins = new Uint8Array(n), raw = new Float32Array(n), prof = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (i) S[i] = S[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+      ins[i] = t.inside(P[i][0], P[i][1], 0.5) ? 1 : 0;
+      raw[i] = ins[i] ? t.heightAt(P[i][0], P[i][1]) : yAt(P[i][0], P[i][1]);
+    }
+    for (let i = 0; i < n; i++) {
+      if (ins[i]) { prof[i] = raw[i]; continue; }
+      let sum = 0, ws = 0;
+      for (let j = 0; j < n; j++) {
+        if (ins[j]) continue;
+        const d = Math.abs(S[j] - S[i]);
+        if (d > 70) continue;
+        const w = 1 - d / 71;
+        sum += raw[j] * w; ws += w;
+      }
+      prof[i] = sum / ws;
+    }
+    let first = -1, last = -1;
+    for (let i = 0; i < n; i++) if (ins[i]) { if (first < 0) first = i; last = i; }
+    if (first >= 0) {
+      for (let i = last + 1; i < n; i++) { const g = (S[i] - S[i - 1]) * 0.05; prof[i] = clamp(prof[i], prof[i - 1] - g, prof[i - 1] + g); }
+      for (let i = first - 1; i >= 0; i--) { const g = (S[i + 1] - S[i]) * 0.05; prof[i] = clamp(prof[i], prof[i + 1] - g, prof[i + 1] + g); }
+    }
+    for (let i = 0; i < n; i++) if (!ins[i]) prof[i] = Math.max(prof[i], t.waterLevel + 0.8);
+    const near = (x, z) => {
+      let best = 1e18, py = 0;
+      for (let i = 0; i < n - 1; i++) {
+        const ax = P[i][0], az = P[i][1], bx = P[i + 1][0] - ax, bz = P[i + 1][1] - az;
+        const u = clamp(((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1), 0, 1);
+        const dx = x - ax - bx * u, dz = z - az - bz * u, d = dx * dx + dz * dz;
+        if (d < best) { best = d; py = prof[i] + (prof[i + 1] - prof[i]) * u; }
+      }
+      return [Math.sqrt(best), py];
+    };
+    return (this.roadProf = { P, S, ins, prof, near });
+  }
+
   // ------------------------------------------------------------------ boulders and outcrops
   _boulders() {
     const id = this.map.id, rng = this.rng;
-    const count = { countryside: 10, city: 0, quarry: 34, forest: 26, desert: 18, winter: 30, coast: 16 }[id] || 0;
+    const count = { countryside: 10, city: 0, quarry: 34, forest: 26, desert: 18, winter: 30, coast: 16, ireland: 16, sweden: 36, mine: 22 }[id] || 0;
     if (!count) return;
     const geos = [boulderGeometry(rng, 2), boulderGeometry(rng, 2), boulderGeometry(rng, 1)];
     const lists = geos.map(() => []);
@@ -1340,54 +1439,107 @@ export class Scenery {
 
   // ------------------------------------------------------------------ trees
   _trees() {
-    const id = this.map.id, t = this.t, rng = this.rng, nz = this.noise;
-    const q = this.quality;
-    if (id === 'desert') return this._shrubs();
-    const conifer = id === 'forest' || id === 'winter' || id === 'quarry' || id === 'coast';
-    const broad = id === 'countryside' || id === 'forest' || id === 'city';
-    const geoms = {};
-    if (conifer) geoms.conifer = coniferGeometry(rng, id === 'winter');
-    if (broad) geoms.broad = broadleafGeometry(rng);
-    const lists = { conifer: [], broad: [] };
+    const id = this.map.id, t = this.t, nz = this.noise, q = this.quality;
+    const cfg = TREES[id] || TREES.countryside;
+    if (cfg.desert) return this._shrubs();
+    const rng = this.rng;
+    const geoms = {}, lists = {};
     const sp = this.info.spawn || { x: 0, z: 0 };
-    const clearR = { forest: 24, city: 1e9, countryside: 50, winter: 46, quarry: 88, coast: 40 }[id] ?? 48;
-    const density = ({ forest: 0.034, countryside: 0.006, winter: 0.012, quarry: 0.008, coast: 0.006 }[id] ?? 0.005) * ({ low: 0.55, medium: 0.85, high: 1, ultra: 1.3 }[q] || 1);
-    const step = 3.5;
-    for (let z = -t.half + 2; z < t.half - 2; z += step)
-      for (let x = -t.half + 2; x < t.half - 2; x += step) {
-        const px = x + rng.range(-1.4, 1.4), pz = z + rng.range(-1.4, 1.4);
-        if (Math.hypot(px - sp.x, pz - sp.z) < clearR) continue;
-        const clump = clamp(0.5 + 1.1 * nz.fbm2(px / 45, pz / 45, 3), 0, 1.6);
-        if (rng.next() > density * step * step * clump) continue;
-        const h = t.heightAt(px, pz);
-        if (h < t.waterLevel + 0.35) continue;
-        if (!this._clearOf(px, pz, 2)) continue;
-        // and a clear swathe either side of the road for the lorries
-        if (this.route.length > 1 && polyDist(px, pz, this.route) < 9) continue;
-        if (id === 'coast' && pz > -6) continue;
-        const kind = conifer && broad ? (nz.fbm2(px / 60 + 3, pz / 60, 2) > -0.1 ? 'conifer' : 'broad') : conifer ? 'conifer' : 'broad';
-        const H = kind === 'conifer' ? rng.range(10, 20) : rng.range(8, 14);
-        lists[kind].push([px, h - 0.1, pz, H, rng.range(0, TAU), rng.range(0.85, 1.12)]);
-        // tagged so a push on the trunk can find its tree (felling.js)
-        this.colliders.push({ kind: 'cyl', x: px, y: h - 0.5, z: pz, r: kind === 'conifer' ? H * 0.017 : H * 0.03, h: H * 0.5, tag: 'tree', ref: { kind, i: lists[kind].length - 1 } });
-      }
-    if (id === 'city') {
-      const lot = this.info.lot || 58, mm = lot + 12.6;
-      for (let s = -lot + 4; s < lot - 2; s += 12) for (const [x, z] of [[s, -mm], [s, mm], [-mm, s], [mm, s]]) {
-        if (Math.abs(s) < 6) continue;
-        lists.broad.push([x, 0.15, z, rng.range(7, 10), rng.range(0, TAU), 1]);
-      }
-    }
+    const qMul = { low: 0.55, medium: 0.85, high: 1, ultra: 1.3 }[q] || 1;
     const nearR = { low: 30, medium: 48, high: 80, ultra: 130 }[q] || 48;
     this.nearR2 = nearR * nearR;
+    const addTree = (kind, px, h, pz, H, ry, shade) => {
+      const L = lists[kind] || (lists[kind] = []);
+      L.push([px, h - 0.1, pz, H, ry, shade]);
+      // tagged so a push on the trunk can find its tree (felling.js)
+      const r = kind === 'conifer' ? H * 0.017 : kind === 'broad' ? H * 0.03 : 0.9 * H * SPECIES[kind].r[0] * 1.05;
+      this.colliders.push({ kind: 'cyl', x: px, y: h - 0.5, z: pz, r, h: H * 0.5, tag: 'tree', ref: { kind, i: L.length - 1 } });
+    };
+    const spot = (px, pz, clearR) => {
+      if (Math.hypot(px - sp.x, pz - sp.z) < clearR) return null;
+      const h = t.heightAt(px, pz);
+      if (h < t.waterLevel + 0.35) return null;
+      if (!this._clearOf(px, pz, 2)) return null;
+      // and a clear swathe either side of the road for the lorries
+      if (this.route.length > 1 && polyDist(px, pz, this.route) < 9) return null;
+      if (cfg.keep && !cfg.keep(px, pz, this.info)) return null;
+      return h;
+    };
+    const step = 3.5;
+    let legacyPick = null;
+    if (cfg.legacy) {
+      // the first forests, laid out exactly as they always were: saves name felled trees by index
+      const conifer = !!cfg.conifer, broad = !!cfg.broad;
+      if (conifer) geoms.conifer = coniferGeometry(rng, !!this.map.snow);
+      if (broad) geoms.broad = broadleafGeometry(rng);
+      legacyPick = (x, z) => (conifer && broad ? (nz.fbm2(x / 60 + 3, z / 60, 2) > -0.1 ? 'conifer' : 'broad') : conifer ? 'conifer' : 'broad');
+      const density = cfg.density * qMul;
+      for (let z = -t.half + 2; z < t.half - 2; z += step)
+        for (let x = -t.half + 2; x < t.half - 2; x += step) {
+          const px = x + rng.range(-1.4, 1.4), pz = z + rng.range(-1.4, 1.4);
+          if (Math.hypot(px - sp.x, pz - sp.z) < cfg.clearR) continue;
+          const clump = clamp(0.5 + 1.1 * nz.fbm2(px / 45, pz / 45, 3), 0, 1.6);
+          if (rng.next() > density * step * step * clump) continue;
+          const h = spot(px, pz, cfg.clearR);
+          if (h === null) continue;
+          const kind = legacyPick(px, pz);
+          const H = kind === 'conifer' ? rng.range(10, 20) : rng.range(8, 14);
+          addTree(kind, px, h, pz, H, rng.range(0, TAU), rng.range(0.85, 1.12));
+        }
+      if (id === 'city') {
+        const lot = this.info.lot || 58, mm = lot + 12.6;
+        lists.broad = lists.broad || [];
+        for (let s = -lot + 4; s < lot - 2; s += 12) for (const [x, z] of [[s, -mm], [s, mm], [-mm, s], [mm, s]]) {
+          if (Math.abs(s) < 6) continue;
+          lists.broad.push([x, 0.15, z, rng.range(7, 10), rng.range(0, TAU), 1]);
+        }
+      }
+    }
+    // the other species: their own random stream, so the first forests stay as they were
+    const rng2 = new RNG(this.seed + ':trees2:' + id);
+    const mix = cfg.mix || [];
+    const total = mix.reduce((s, m) => s + m[1], 0) || 1;
+    const pick = (x, z) => {
+      // species grow in patches: a slow noise field picks from the mix
+      let v = clamp(0.5 + 0.9 * nz.fbm2(x / 70 + 11, z / 70 - 4, 2), 0, 0.999) * total;
+      for (const [k, w] of mix) { if (v < w) return k; v -= w; }
+      return mix.length ? mix[mix.length - 1][0] : null;
+    };
+    for (const [k] of mix) if (!geoms[k]) geoms[k] = this._speciesGeometry(k, rng2);
+    if (mix.length && cfg.mixDensity) {
+      const taken = new Set();
+      for (const k in lists) for (const p of lists[k]) taken.add(Math.floor(p[0] / 3) + ',' + Math.floor(p[2] / 3));
+      const near = (x, z) => { const i = Math.floor(x / 3), j = Math.floor(z / 3); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (taken.has(i + a + ',' + (j + b))) return true; return false; };
+      const density = cfg.mixDensity * qMul;
+      for (let z = -t.half + 2; z < t.half - 2; z += step)
+        for (let x = -t.half + 2; x < t.half - 2; x += step) {
+          const px = x + rng2.range(-1.4, 1.4), pz = z + rng2.range(-1.4, 1.4);
+          const clump = clamp(0.5 + 1.1 * nz.fbm2(px / 45 + 7, pz / 45 - 2, 3), 0, 1.6);
+          if (rng2.next() > density * step * step * clump) continue;
+          if (near(px, pz)) continue;
+          const h = spot(px, pz, cfg.mixClearR ?? cfg.clearR);
+          if (h === null) continue;
+          const kind = pick(px, pz);
+          const S = SPECIES[kind];
+          addTree(kind, px, h, pz, rng2.range(S.H[0], S.H[1]), rng2.range(0, TAU), rng2.range(0.85, 1.12));
+          taken.add(Math.floor(px / 3) + ',' + Math.floor(pz / 3));
+        }
+    }
+    // planted rows (Irish hedgerow ash, Swedish avenues...)
+    if (this._rowTrees) for (const [kind, x, z, H] of this._rowTrees) {
+      if (!geoms[kind]) geoms[kind] = this._speciesGeometry(kind, rng2);
+      const h = t.heightAt(x, z);
+      if (h < t.waterLevel + 0.2) continue;
+      addTree(kind, x, h, z, H, rng2.range(0, TAU), rng2.range(0.88, 1.1));
+    }
     for (const kind of Object.keys(geoms)) {
-      const L = lists[kind];
+      const L = lists[kind] || [];
       const g = geoms[kind];
       g.foliage.computeBoundingBox(); g.trunk.computeBoundingBox();
       const bb = g.foliage.boundingBox.clone().union(g.trunk.boundingBox);
       const box = { hw: Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) * 0.92, y0: Math.min(0, bb.min.y), y1: bb.max.y };
-      const fmat = kind === 'conifer' ? this.mats.needle : this.mats.leaf;
-      const impTex = this._bakeImpostor(g, fmat, box, kind === 'conifer' && !!this.map.snow);
+      const fmat = this._folMat(kind);
+      const impTex = this._bakeImpostor(g, fmat, box, SPECIES[kind].fol === 'needle' && !!this.map.snow);
       const impMat = foliageMaterial(impTex, { noFlip: true, alphaTest: 0.35 });
       impMat.vertexColors = false;
       const impGeo = impostorGeometry(box);
@@ -1411,10 +1563,30 @@ export class Scenery {
         for (const im of [grp.trunk, grp.fol, grp.imp]) { im.name = 'trees-' + kind; this.group.add(im); }
         this.treeGroups.push(grp);
       }
-      if (id !== 'city') this._backdropTrees(kind, conifer && broad, impGeo, impMat);
+      if (id === 'city') continue;
+      if (cfg.legacy && (kind === 'conifer' || kind === 'broad')) this._backdropTrees(kind, impGeo, impMat, { pick: legacyPick, total: cfg.backdrop, rng, kind });
+      else if (!cfg.legacy) this._backdropTrees(kind, impGeo, impMat, { pick, total: cfg.backdrop, rng: rng2, kind });
     }
     this._hedges();
     this._partition(sp.x, sp.z);
+  }
+
+  _speciesGeometry(kind, rng) {
+    if (kind === 'conifer') return coniferGeometry(rng, !!this.map.snow);
+    if (kind === 'broad') return broadleafGeometry(rng);
+    if (kind === 'birch') return birchGeometry(rng);
+    if (kind === 'pine') return pineGeometry(rng, !!this.map.snow);
+    return eucGeometry(rng);
+  }
+
+  // the foliage material of a species (the extra leaf textures are only painted when a map has them)
+  _folMat(kind) {
+    const key = SPECIES[kind].fol, m = this.mats;
+    if (!m[key]) {
+      const cols = key === 'leafBirch' ? [[0.33, 0.47, 0.13], [0.42, 0.55, 0.18], [0.27, 0.41, 0.11]] : [[0.36, 0.43, 0.31], [0.44, 0.5, 0.37], [0.3, 0.36, 0.27]];
+      m[key] = foliageMaterial(leafTexture(256, key === 'leafBirch' ? 43 : 47, cols, false), { noFlip: true });
+    }
+    return m[key];
   }
 
   _bakeImpostor(g, fmat, box, snow) {
@@ -1452,30 +1624,32 @@ export class Scenery {
     return rt.texture;
   }
 
-  _backdropTrees(kind, mixed, impGeo, impMat) {
-    const id = this.map.id, rng = this.rng, nz = this.noise, t = this.t;
-    const total = ({ forest: 3200, winter: 1400, countryside: 1300, coast: 600, quarry: 900 }[id] || 600) * ({ low: 0.45, medium: 0.8, high: 1, ultra: 1.4 }[this.quality] || 1);
+  _backdropTrees(kind, impGeo, impMat, o) {
+    const id = this.map.id, rng = o.rng, nz = this.noise, t = this.t;
+    const total = (o.total || 600) * ({ low: 0.45, medium: 0.8, high: 1, ultra: 1.4 }[this.quality] || 1);
     const ray = new THREE.Raycaster();
     const mesh = this.backdrop;
     mesh.updateMatrixWorld();
-    const o = V(), dwn = V(0, -1, 0);
+    const O = V(), dwn = V(0, -1, 0);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
     const list = [];
+    const S = SPECIES[kind];
     for (let i = 0; i < total; i++) {
       const a = rng.range(0, TAU), r = t.half * 1.42 + Math.pow(rng.next(), 1.5) * 520;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (Math.max(Math.abs(x), Math.abs(z)) < t.half + 3) continue;
       if (id === 'coast' && z > -8) continue;
       const clump = nz.fbm2(x / 80, z / 80, 3);
-      if (clump < (id === 'forest' ? -0.45 : id === 'winter' ? -0.1 : 0.05)) continue;
-      const k = mixed ? (nz.fbm2(x / 60 + 3, z / 60, 2) > -0.1 ? 'conifer' : 'broad') : kind;
-      if (k !== kind) continue;
-      ray.set(o.set(x, 800, z), dwn);
+      if (clump < (id === 'forest' ? -0.45 : id === 'winter' || id === 'sweden' ? -0.1 : id === 'mine' ? 0.35 : 0.05)) continue;
+      if (o.pick(x, z) !== kind) continue;
+      if (this._backdropKeep && !this._backdropKeep(x, z)) continue;
+      ray.set(O.set(x, 800, z), dwn);
       const hit = ray.intersectObject(mesh, false)[0];
       if (!hit) continue;
       if (hit.face && hit.face.normal.y < 0.75) continue;
       if (id === 'winter' && hit.point.y > 110) continue;
-      const H = kind === 'conifer' ? rng.range(11, 21) : rng.range(9, 15);
+      if (hit.point.y < (this.backdropWater ?? -1e9) + 0.5) continue;
+      const H = kind === 'conifer' ? rng.range(11, 21) : kind === 'broad' ? rng.range(9, 15) : rng.range(S.H[0] + 1, S.H[1] + 1);
       m.compose(V(x, hit.point.y - 0.4, z), q.setFromAxisAngle(V(0, 1, 0), rng.range(0, TAU)), V(H * 0.9, H, H * 0.9));
       list.push(m.clone());
     }
@@ -1491,11 +1665,11 @@ export class Scenery {
 
   _hedges() {
     const id = this.map.id;
-    if (id !== 'countryside' && id !== 'coast') return;
+    if (id !== 'countryside' && id !== 'coast' && !this._hedgeList) return;
     const rng = this.rng, t = this.t, sp = this.info.spawn || { x: 0, z: 0 };
     const geo = bushGeometry(rng);
-    const list = [];
-    const lines = id === 'countryside' ? 6 : 3;
+    const list = this._hedgeList || [];
+    const lines = this._hedgeList ? 0 : id === 'countryside' ? 6 : 3;
     for (let l = 0; l < lines; l++) {
       const a = rng.range(0, TAU), d = rng.range(58, 92);
       const cx = sp.x + Math.cos(a) * d, cz = sp.z + Math.sin(a) * d;
@@ -1589,8 +1763,9 @@ export class Scenery {
     if (this._lastPart) this._partition(this._lastPart[0], this._lastPart[1]);
   }
 
-  update(dt, camPos) {
+  update(dt, camPos, obstacles) {
     this.time += dt;
+    if (this.traffic) this.traffic.update(dt, obstacles);
     if (camPos && this._lastPart) {
       const dx = camPos.x - this._lastPart[0], dz = camPos.z - this._lastPart[1];
       if (dx * dx + dz * dz > 25) this._partition(camPos.x, camPos.z);
@@ -1611,5 +1786,9 @@ export class Scenery {
     this.scene.remove(this.group);
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     for (const rt of this._rts || []) rt.dispose();
+    if (this._spinMat) this._spinMat.dispose();
   }
 }
+
+// the Scenery module's own builders, lent to the per-site code in sites.js
+const SITE_HELPERS = { polyDist, Batch, siteCabin, container, portaloo, bowser, crusher, fuelTank, jetty, boat, signBoard };

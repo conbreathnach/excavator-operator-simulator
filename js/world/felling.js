@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { lathe, merge, cylBetween, paint } from '../gfx/geom.js';
 import { LOOSE_SOIL } from './terrain.js';
+import { SPECIES_KEYS, speciesOf } from './trees.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -20,13 +21,11 @@ const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.
 const UP = new THREE.Vector3(0, 1, 0);
 
 // how firmly roots are anchored on each site: frozen ground holds, sand and thin soil let go
-const ANCHOR = { forest: 1, countryside: 0.85, winter: 1.6, quarry: 0.8, coast: 0.65, city: 1 };
+const ANCHOR = { forest: 1, countryside: 0.85, winter: 1.6, quarry: 0.8, coast: 0.65, city: 1, ireland: 0.75, sweden: 0.95, mine: 0.7 };
 // critical turning moment of a root plate, from tree-pulling trials: about this much per kg of stem
 const NM_PER_KG = 110;
-// the forest geometry (scenery.js): where the stem ends and the span of the crown, as fractions of
-// the tree's height
-const TOP = { conifer: 0.75, broad: 0.56 };
-const CROWN = { conifer: [0.12, 1.06], broad: [0.48, 0.98] };
+// the forest geometry (trees.js): where the stem ends, the span of the crown, the stem's taper
+const SP = (T) => speciesOf(T.kind);
 const WOOD = 800; // kg/m3, green timber
 const MIN_LEN = 0.35; // the shortest length the saw will take off
 
@@ -34,8 +33,8 @@ const MIN_LEN = 0.35; // the shortest length the saw will take off
 // logs (kind 'log': H is its length, r0 / r1 the radius at the butt / the top end)
 function trunkR(T, y) {
   if (T.kind === 'log') return T.r0 + (T.r1 - T.r0) * clamp(y / T.H, 0, 1);
-  const H = T.H, u = clamp(y / H, 0, TOP[T.kind] ?? 0.56);
-  return T.kind === 'conifer' ? 0.9 * H * (0.02 - (0.014 * u) / 0.75) : 0.9 * H * 0.022 * (1.4 - u);
+  const S = SP(T), H = T.H, u = clamp(y / H, 0, S.top);
+  return 0.9 * H * (S.r[0] + ((S.r[1] - S.r[0]) * u) / S.top);
 }
 // volume of stem between two heights, and the height of its centroid
 function stemVol(T, a, b) {
@@ -47,7 +46,7 @@ function stemVol(T, a, b) {
   }
   return { v: (v * (b - a)) / n, y: v > 0 ? m / v : (a + b) / 2 };
 }
-const stemTop = (T) => TOP[T.kind] * T.H;
+const stemTop = (T) => SP(T).top * T.H;
 const fullSeg = (T) => ({ a: 0, b: T.H, plate: true, crown: true });
 
 // bark a little out of round, the same at a cut end as on the stem
@@ -56,7 +55,7 @@ const wob = (a, y, seed) => 1 + 0.045 * Math.sin(a * 3 + seed + y * 0.7) + 0.025
 
 // a length of stem from y0 to y1 (m, tree frame): a bark tube with the forest's taper
 function trunkSegment(T, y0, y1, color) {
-  const kind = T.kind, seed = T.seed;
+  const seed = T.seed;
   const n = Math.max(2, Math.min(24, Math.ceil((y1 - y0) / 0.6) + 1));
   const pos = [], uv = [], idx = [];
   for (let i = 0; i < n; i++) {
@@ -76,7 +75,7 @@ function trunkSegment(T, y0, y1, color) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
-  return paint(g, color ?? (kind === 'conifer' ? 0x6a5240 : 0x6a5848), { noise: 0.1 });
+  return paint(g, color ?? SP(T).bark, { noise: 0.1 });
 }
 
 // the sawn ends: discs of end grain at each cut ([height, +1 up / -1 down]), following the bark
@@ -186,7 +185,7 @@ export class TreeFelling {
     const T = {
       item, grp, i, kind: ref.kind, H, r, x: grp.x[i], z: grp.z[i], y: grp.y[i], ground: grp.y[i] + 0.1, yaw: grp.ry[i],
       rr: clamp(r * 4.4, 0.7, 1.6), stem, Mreq: NM_PER_KG * stem * this.anchor, hold: 1, cut: [0, 0],
-      seed: (i * 7.31 + (ref.kind === 'conifer' ? 1.7 : 4.2)) % TAU,
+      seed: (i * 7.31 + speciesOf(ref.kind).seed) % TAU,
       top: null, // cut down to a stump this high
       stumpVis: null,
     };
@@ -377,7 +376,7 @@ export class TreeFelling {
   // the crown of a top cut off above where the crown starts: what is above the cut
   _crown(T, a) {
     const u = a / T.H;
-    if (u <= CROWN[T.kind][0] + 0.01) return T.grp.geo.foliage;
+    if (u <= SP(T).crown[0] + 0.01) return T.grp.geo.foliage;
     const key = `fol:${T.kind}:${Math.round(u * 100)}`;
     let g = this._geo.get(key);
     if (!g) {
@@ -423,7 +422,7 @@ export class TreeFelling {
     else {
       // a bare log looks like the logs stacked on site; a top or a stump like the standing trees
       const top = seg.crown ? stemTop(T) : seg.b, log = !seg.crown && !seg.plate;
-      const g = trunkSegment(T, seg.a, top, log ? (T.kind === 'broad' ? 0x857e74 : 0x8a7a68) : null);
+      const g = trunkSegment(T, seg.a, top, log ? (T.kind === 'log' ? 0x8a7a68 : SP(T).log) : null);
       V.own.push(g);
       V.trunk = mk(g, log ? this._logMat(grp) : grp.trunk.material, false);
       const ends = [];
@@ -434,7 +433,7 @@ export class TreeFelling {
         V.own.push(c);
         V.caps = mk(c, this._endMat(grp), false);
       }
-      if (seg.crown && T.kind !== 'conifer') V.br = mk(this._branches(T, seg.a), grp.trunk.material, true);
+      if (seg.crown && T.kind !== 'log' && SP(T).branches) V.br = mk(this._branches(T, seg.a), grp.trunk.material, true);
     }
     if (seg.crown) V.fol = mk(this._crown(T, seg.a), grp.fol.material, true, [grp.cols[i * 3], grp.cols[i * 3 + 1], grp.cols[i * 3 + 2]]);
     if (seg.plate) {
@@ -491,7 +490,7 @@ export class TreeFelling {
   // ------------------------------------------------------------------ bodies
   // collision shapes and masses of a piece, in its body frame (origin on the stem at height a)
   _shapes(T, seg) {
-    const H = T.H, kind = T.kind, a = seg.a, top = seg.crown ? stemTop(T) : seg.b;
+    const H = T.H, S = SP(T), a = seg.a, top = seg.crown ? stemTop(T) : seg.b;
     const parts = [];
     // the stem: a tapering hull
     const ra = trunkR(T, a), rb = trunkR(T, top), pts = [];
@@ -501,12 +500,12 @@ export class TreeFelling {
     // the crown (what is above the cut of it): the branches bend, so it props the top up a little
     // and only touches the ground
     if (seg.crown) {
-      const [c0, c1] = CROWN[kind], lo = Math.max(a / H + 0.02, c0);
+      const [c0, c1] = S.crown, lo = Math.max(a / H + 0.02, c0);
       const mC = 0.4 * T.stem * clamp((c1 - lo) / (c1 - c0), 0.05, 1);
-      if (kind === 'conifer') {
-        const y0 = Math.max(a + 0.1, 0.18 * H), y1 = 1.02 * H;
-        parts.push([{ type: 'cone', r: (0.09 * H * (y1 - y0)) / (0.84 * H), hh: (y1 - y0) / 2, pos: [0, (y0 + y1) / 2 - a, 0], soft: true }, mC, y0 + (y1 - y0) / 4 - a]);
-      } else parts.push([{ type: 'ball', r: 0.11 * H, pos: [0, 0.73 * H - a, 0], soft: true }, mC, 0.73 * H - a]);
+      if (S.cone) {
+        const [f0, f1, rc] = S.cone, y0 = Math.max(a + 0.1, f0 * H), y1 = f1 * H;
+        parts.push([{ type: 'cone', r: (rc * H * (y1 - y0)) / ((f1 - f0) * H), hh: (y1 - y0) / 2, pos: [0, (y0 + y1) / 2 - a, 0], soft: true }, mC, y0 + (y1 - y0) / 4 - a]);
+      } else parts.push([{ type: 'ball', r: S.ball[1] * H, pos: [0, S.ball[0] * H - a, 0], soft: true }, mC, S.ball[0] * H - a]);
     }
     // the root plate, soil and all
     if (seg.plate) parts.push([{ type: 'cyl', r: T.rr * 0.7, hh: 0.2, pos: [0, -0.15, 0] }, 0.6 * T.stem, -0.15]);
@@ -801,7 +800,7 @@ export class TreeFelling {
     const segs = [{ a: f.seg.a, b: y, plate: f.seg.plate, crown: false }, { a: y, b: f.seg.b, plate: false, crown: f.seg.crown }];
     // the branches on the length that loses its crown snap off as it is cut
     if (f.seg.crown && T.kind !== 'log') {
-      const c0 = Math.max(f.seg.a, CROWN[T.kind][0] * T.H);
+      const c0 = Math.max(f.seg.a, SP(T).crown[0] * T.H);
       if (y > c0 + 0.3) {
         for (let k = 0; k < 3; k++) {
           const m = c0 + ((k + 0.5) / 3) * (y - c0);
@@ -945,7 +944,7 @@ export class TreeFelling {
   serialize() {
     const r3 = (v) => Math.round(v * 1000) / 1000, r5 = (v) => Math.round(v * 1e5) / 1e5;
     const gone = [];
-    for (const it of this.st.items) if (it.tag === 'tree' && it.gone && it.ref) gone.push([it.ref.kind === 'conifer' ? 0 : 1, it.ref.i]);
+    for (const it of this.st.items) if (it.tag === 'tree' && it.gone && it.ref) gone.push([Math.max(0, SPECIES_KEYS.indexOf(it.ref.kind)), it.ref.i]);
     return {
       v: 2,
       gone, // uprooted, whether or not anything of them is left on site
@@ -964,11 +963,11 @@ export class TreeFelling {
     // the first saves kept whole felled trees only
     const v1 = Array.isArray(d);
     for (const [k, i] of v1 ? [] : d.gone || []) {
-      const it = byRef.get((k ? 'broad' : 'conifer') + ':' + i);
+      const kind = SPECIES_KEYS[k] || 'broad', it = byRef.get(kind + ':' + i);
       if (!it || it.gone) continue;
       this.st.disable(it);
       this.ph.removeStatic(it);
-      this.sc.setTreeHidden(k ? 'broad' : 'conifer', i, true);
+      this.sc.setTreeHidden(kind, i, true);
     }
     const stumps = v1 ? [] : d.stumps || [];
     const pieces = v1 ? d.map((e) => ({ ...e, a: 0, b: null, pl: 1, cr: 1 })) : d.pieces || [];

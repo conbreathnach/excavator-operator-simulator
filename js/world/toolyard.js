@@ -21,6 +21,9 @@ const SPARES = {
   desert: ['trench', 'grading', 'forks', 'compactor'],
   winter: ['ripper', 'breaker', 'grading', 'forks'],
   coast: ['rock', 'grapple', 'grading', 'sieve'],
+  ireland: ['trench', 'grading', 'breaker', 'forks', 'sieve'],
+  sweden: ['breaker', 'grading', 'ripper', 'forks', 'saw'],
+  mine: ['rock', 'breaker', 'ripper', 'grading'],
 };
 
 // a cloud of points over the attachment's surfaces, in its own (pin) frame

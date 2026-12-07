@@ -28,7 +28,7 @@ import { preset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
 
 // how high the surroundings stand, seen from the site (the sine of the angle): what puddles mirror near the horizon
-const SURROUND = { city: 0.32, quarry: 0.28, forest: 0.26, countryside: 0.09, winter: 0.1, desert: 0.04, coast: 0.05 };
+const SURROUND = { city: 0.32, quarry: 0.28, forest: 0.26, countryside: 0.09, winter: 0.1, desert: 0.04, coast: 0.05, ireland: 0.1, sweden: 0.16, mine: 0.3 };
 const STEP = 1 / 60;
 
 function soilColors(pal) {
@@ -151,7 +151,7 @@ export class Game {
     // tipper lorries coming and going to be loaded
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
-    this.stickyBase = this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1;
+    this.stickyBase = { countryside: 1.3, ireland: 1.45, desert: 0.2, coast: 0.2, mine: 0.8 }[this.mapDef.id] ?? 1;
     this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, map: this.mapDef.id, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
@@ -276,7 +276,14 @@ export class Game {
         su.set(f.r * 0.32, f.g * 0.32, f.b * 0.3, SURROUND[this.mapDef.id] ?? 0.12);
       }
     }
-    this.scenery.update(dt, this.camera.position);
+    // the site's traffic stops for the machine and the lorry rather than driving through them
+    const mp = this.ex.root.position, lorry = this.trucks.truck;
+    const o = this._trafficObs || (this._trafficObs = { m: { x: 0, z: 0, r: 4, w: 2.6 }, l: { x: 0, z: 0, r: 5, w: 1.4 }, list: [] });
+    o.m.x = mp.x; o.m.z = mp.z;
+    o.list.length = 0;
+    o.list.push(o.m);
+    if (lorry && Number.isFinite(lorry.x)) { o.l.x = lorry.x; o.l.z = lorry.z; o.list.push(o.l); }
+    this.scenery.update(dt, this.camera.position, o.list);
     this.props.update();
     this.trees.update();
     this.trucks.frame(dt);

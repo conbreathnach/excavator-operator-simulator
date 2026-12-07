@@ -401,6 +401,7 @@ export class Sound {
       countryside: { wind: 0.05, amb2: 0.0, birds: 1 }, forest: { wind: 0.07, amb2: 0.0, birds: 1.4 }, city: { wind: 0.03, amb2: 0.22, birds: 0.2, traffic: true },
       quarry: { wind: 0.09, amb2: 0.04, birds: 0.2 }, desert: { wind: 0.14, amb2: 0.0, birds: 0 }, winter: { wind: 0.12, amb2: 0.0, birds: 0.15 },
       coast: { wind: 0.1, amb2: 0.0, birds: 0.6, waves: true },
+      ireland: { wind: 0.09, amb2: 0.0, birds: 1.2 }, sweden: { wind: 0.05, amb2: 0.05, birds: 1.1 }, mine: { wind: 0.13, amb2: 0.09, birds: 0.1 },
     }[mapId] || { wind: 0.06, amb2: 0, birds: 0.5 };
     this.amb = A;
     this.n.wind.g.gain.setTargetAtTime(A.wind, t, 0.5);

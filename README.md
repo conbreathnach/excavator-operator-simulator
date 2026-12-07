@@ -114,17 +114,23 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - trunks thicker than the saw can take are refused.
 
 **The sites**
-- Seven maps, each generated from a seed, so every site is different:
+- Ten maps, each generated from a seed, so every site is different:
 
   | Map | What's there |
   |---|---|
   | Countryside farm | Pond, soft topsoil over clay |
-  | City centre lot | Old slab to break, buried services |
+  | City centre lot | Old slab to break, buried services, a frame going up, a parked mobile crane, traffic round the block |
   | Granite quarry | Benches and a spiral haul road, boulders, crusher |
   | Logging forest | Creek with a culvert, stumps and logs |
   | Desert pipeline | Running sand over sandstone |
   | Frozen highlands | Frost-hard crust, frozen tarn |
   | Harbour coast | Beach and dunes that flood when you dig near the sea |
+  | Irish countryside | Drumlins, peat over boulder clay over limestone, a lough, drystone walls and hedgerows, a walled boreen, a farmyard with a hay shed and silage pit, a thatched cottage, cattle and sheep |
+  | Swedish lakeside town | Granite whalebacks under thin till, a lake with a boathouse and jetty, falu-red houses along a main road with real traffic, a barn and roundpole fences, a church across the water |
+  | Pilbara iron ore mine | An open pit of benches with a haul ramp, a blasted muckpile, laterite and banded iron, haul trucks parked on the go-line, lighting plants, termite mounds and spinifex |
+
+- Trees by region: Norway spruce, oak, birch, Scots pine and ghost gums, each with its own shape and bark, all of them can be pushed over.
+- Cars on the Swedish road and round the city block keep their distance, and stop for the machine and the lorries.
 
 - Tipper lorries come in on graded haul roads, wait to be loaded and drive off with what you put in them. Call one in, or send it off, whenever you like.
 - The machine burns diesel. Every site has a fuel bowser or tank (⛽ on the site map): park beside it and the tank fills. Run it dry and the engine dies; call the bowser out from the pause menu and it cranks back into life.
