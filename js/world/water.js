@@ -37,9 +37,24 @@ const FRAG = /* glsl */ `
   #include <fog_pars_fragment>
   uniform sampler2D uHeight, uNormal;
   uniform vec3 uHMap; // half size, texel size (m), texels per side
-  uniform float uTime, uIce, uNight, uLight, uChop;
+  uniform float uTime, uIce, uNight, uLight, uChop, uRain;
   uniform vec3 uZenith, uHorizon, uSunDir, uSunCol, uDeep, uShallow;
   varying vec3 vW;
+  // raindrops: each cell of two offset grids has a ring spreading out from a random point
+  vec2 rainRings(vec2 p, float t) {
+    vec2 n = vec2(0.0);
+    for (int k = 0; k < 2; k++) {
+      vec2 q = p * 2.6 + float(k) * 0.5;
+      vec2 c = floor(q);
+      float h = fract(sin(dot(c, vec2(12.9898, 78.233)) + float(k) * 3.1) * 43758.5453);
+      vec2 d = fract(q) - 0.5 - (vec2(fract(h * 7.13), fract(h * 3.71)) - 0.5) * 0.4;
+      float ph = fract(t * (0.8 + h * 0.5) + h * 5.0);
+      float r = length(d), R = ph * 0.42;
+      float ring = sin((r - R) * 70.0) * smoothstep(0.07, 0.0, abs(r - R)) * (1.0 - ph) * (1.0 - ph);
+      n += d / max(r, 1e-3) * ring;
+    }
+    return n;
+  }
   void main() {
     vec2 huv = ((vW.xz + uHMap.x) / uHMap.y + 0.5) / uHMap.z;
     vec2 hv = texture2D(uHeight, huv).rg;
@@ -56,6 +71,10 @@ const FRAG = /* glsl */ `
     float ice = uIce * step(0.5, hv.g);
     float chop = uChop * (1.0 - ice) / (1.0 + dist * 0.012);
     vec3 N = normalize(vec3((n1.x + n2.x * 1.4 + n3.x * 0.5) * chop, 1.0, (n1.y + n2.y * 1.4 + n3.y * 0.5) * chop));
+    if (uRain > 0.01) {
+      vec2 rr = rainRings(vW.xz, uTime) * uRain * (1.0 - ice) * 0.6 / (1.0 + dist * 0.06);
+      N = normalize(N + vec3(rr.x, 0.0, rr.y));
+    }
     N = normalize(mix(N, vec3(0.0, 1.0, 0.0), ice * 0.85));
     vec3 R = reflect(-V, N);
     R.y = abs(R.y);
@@ -114,7 +133,7 @@ export class Water {
     this.uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uHeight: { value: null }, uNormal: { value: null },
       uHMap: { value: new THREE.Vector3(t.half, t.cell * this.step, this.M) },
-      uTime: { value: 0 }, uIce: { value: mapDef.snow ? 1 : 0 }, uNight: { value: 0 }, uLight: { value: 1 }, uChop: { value: coast ? 0.55 : 0.32 },
+      uTime: { value: 0 }, uIce: { value: mapDef.snow ? 1 : 0 }, uNight: { value: 0 }, uLight: { value: 1 }, uChop: { value: coast ? 0.55 : 0.32 }, uRain: { value: 0 },
       uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() },
       uDeep: { value: new THREE.Color(coast ? 0x0d3a48 : mapDef.id === 'quarry' ? 0x1d4a4a : 0x1c3326) },
       uShallow: { value: new THREE.Color(coast ? 0x4f8f86 : mapDef.id === 'quarry' ? 0x6a9a92 : 0x5a6a48) },
@@ -177,6 +196,15 @@ export class Water {
       this.dirty.clear();
       this.tex.needsUpdate = true;
     }
+  }
+
+  // rain on the water: rings where the drops land, and a rougher surface
+  setRain(r) {
+    if (!this.enabled) return;
+    const u = this.uniforms;
+    u.uRain.value = r;
+    if (this._chop0 === undefined) this._chop0 = u.uChop.value;
+    u.uChop.value = this._chop0 * (1 + r * 0.5);
   }
 
   // is there unbroken ice at this point?

@@ -42,6 +42,8 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uMacro: { value: macroTex },
     uTexScale: { value: opts.texScale ?? 0.45 },
     uStrata: { value: new THREE.Vector4(0.35, -1000, 0, 0) },
+    // 1: the natural surface turns to silt under water (turf, leaf litter); 0: it doesn't (a sandy beach)
+    uSilt: { value: 1 },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
     // wet weather: x rain falling (0..1), y time; the sky and sun the wet ground and puddles reflect
     uWet: { value: new THREE.Vector2(0, 0) },
@@ -83,6 +85,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform sampler2D uMacro;
         uniform float uTexScale;
         uniform vec4 uStrata;
+        uniform float uSilt;
         uniform vec3 uTint;
         uniform vec2 uWet;
         uniform vec3 uSkyHor;
@@ -125,8 +128,11 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         float soilW = natural - wRock;
         float atSurf = 1.0 - smoothstep(0.03, 0.14, abs(depth + nz * 0.04));
         float disturbed = smoothstep(0.3, 0.7, dist + nz * 0.6);
-        float surfW = soilW * atSurf * (1.0 - disturbed);
-        float mudW = soilW * atSurf * disturbed;
+        // under the water the turf gives way to silt
+        float sunk = smoothstep(uStrata.y + 0.02, uStrata.y - 0.2, vWPos.y + nz * 0.1) * uSilt;
+        float mudK = disturbed + (1.0 - disturbed) * sunk;
+        float surfW = soilW * atSurf * (1.0 - mudK);
+        float mudW = soilW * atSurf * mudK;
         float baseW = max(soilW - surfW - mudW, 0.0);
         float wSub = smoothstep(-0.06, 0.06, depth - uStrata.x + nz * 0.3);
         float w[6];

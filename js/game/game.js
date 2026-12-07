@@ -77,6 +77,7 @@ export class Game {
     const macro = buildMacroTexture(256, 5);
     this.terrainMat = createTerrainMaterial(ground, macro);
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
+    this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;
     progress(0.55, 'Building the ground…');
     await tick();
     const spawn = this.info.spawn;
@@ -267,6 +268,7 @@ export class Game {
     this.props.update();
     this.trees.update();
     this.trucks.frame(dt);
+    this.water.setRain(this.mapDef.snow ? 0 : this.rainAmount);
     this.water.update(dt);
     this._pressDecor();
     this.decor.update(dt, this.camera.position);
