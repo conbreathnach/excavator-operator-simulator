@@ -208,6 +208,8 @@ async function startGame(opts, setup) {
     g.on('machine', (ex) => { sound.setMachine(ex); touch.configure(ex); });
     // the machine set down on its tracks: a heavy thump and the clank of the running gear
     g.on('recovered', () => { sound.impact('earth', 1); sound.impact('steel', 0.6); });
+    // water in the engine: it stops dead with a clunk
+    g.on('flooded', () => { sound.impact('steel', 0.45); sound.impact('soil', 0.8); });
     g.on('refuelled', () => sound.impact('steel', 0.35));
     g.on('started', () => sound.crank(0.9));
     g.on('weather', (r) => sound.setAmbient(g.mapDef.id, r));
@@ -370,12 +372,13 @@ const menus = new MenuUI(ui, input, {
     game.hud.toast(`${game.ex.spec.name} delivered`, 2000);
   },
   overturned: () => !!game && game.ex.tilt > 0.87,
+  drowned: () => !!game && !!game.ex.engine.drowned,
   recover: () => {
     resume();
     game.recoverMachine();
   },
   lowFuel: () => !!game && game.ex.engine.fuel < 0.9,
-  dry: () => !!game && !game.ex.engine.running,
+  dry: () => !!game && !game.ex.engine.running && !game.ex.engine.drowned,
   callBowser: () => {
     resume();
     game.callBowser();

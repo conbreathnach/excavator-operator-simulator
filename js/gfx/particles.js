@@ -202,7 +202,19 @@ export class Dust {
     scene.add(this.points);
   }
 
-  setColor(r, g, b) { this.mat.uniforms.color.value.setRGB(r, g, b); }
+  setColor(r, g, b) { this.base = [r, g, b]; this._tint(); }
+
+  // the puffs are unlit: dim them with the daylight so dust and exhaust don't glow at night
+  setLight(l) {
+    if (Math.abs(l - (this.light ?? 1)) < 0.005) return;
+    this.light = l;
+    this._tint();
+  }
+
+  _tint() {
+    const b = this.base || [0.62, 0.55, 0.45], l = this.light ?? 1;
+    this.mat.uniforms.color.value.setRGB(b[0] * l, b[1] * l, b[2] * l);
+  }
 
   puff(x, y, z, size = 1, alpha = 0.5, vy = 0.4) {
     alpha *= this.damp;

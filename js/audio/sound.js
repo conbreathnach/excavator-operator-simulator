@@ -248,6 +248,7 @@ export class Sound {
     nv('rain', 'highpass', 2200, 0.3, this.ambBus);
     nv('chain', 'bandpass', 3400, 1.3, this.fxBus);
     nv('fuel', 'bandpass', 520, 2.2, this.fxBus);
+    nv('wash', 'lowpass', 600, 0.6, this.fxBus);
     // tonal voices
     const osc = (type, f, dest, g0 = 0) => {
       const o = c.createOscillator(); o.type = type; o.frequency.value = f;
@@ -502,6 +503,11 @@ export class Sound {
       }
     }
     S(this.n.rumble.g.gain, clamp(trackSp * 0.06 + Math.abs(ex.speed) * 0.05, 0, 0.12), 0.1);
+    // wading: water washing round the tracks and slapping the house as it swings
+    const wd = clamp((game.wadeDepth || 0) / ex.spec.track.height, 0, 1.5);
+    const churn = trackSp * 0.5 + Math.abs(ex.speed) * 0.4 + Math.abs(qd.swing) * 0.3;
+    S(this.n.wash.g.gain, wd > 0.02 ? clamp(wd * (0.012 + churn * 0.11) * (0.75 + 0.25 * Math.sin(t * 2.3) * Math.sin(t * 0.9)), 0, 0.2) : 0, 0.15);
+    S(this.n.wash.fl.frequency, 380 + churn * 420, 0.2);
     // digging
     S(this.n.cut.g.gain, clamp(fx.cut * 0.22 + (fx.dozer || 0) * 0.15, 0, 0.3), 0.05);
     S(this.n.scrape.g.gain, clamp(fx.scrape * 0.14, 0, 0.16), 0.04);

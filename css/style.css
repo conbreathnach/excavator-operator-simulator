@@ -387,9 +387,13 @@ body.touch .hud-gauges { bottom: auto; top: calc(44px + var(--safe-t)); min-widt
 body.touch .hud-payload { left: auto; right: calc(12px + var(--safe-r)); bottom: auto; top: calc(60px + var(--safe-t)); min-width: 120px; }
 body.touch .hud-incl { top: calc(128px + var(--safe-t)); }
 body.touch .hud-grade { bottom: auto; top: calc(52px + var(--safe-t)); }
-body.touch .hud-clock { right: calc(264px + var(--safe-r)); }
-body.touch .hud-truck { right: calc(264px + var(--safe-r)); }
-body.touch .hud-hint { bottom: auto; top: calc(56px + var(--safe-t)); }
+/* the top row belongs to the site title and the touch buttons: the clock and the tipper go under
+   the gauges, messages under the top row, and the coupler / yard hints above the pedals */
+body.touch .hud-clock { right: auto; left: calc(12px + var(--safe-l)); top: calc(152px + var(--safe-t)); }
+body.touch .hud-truck { right: auto; left: calc(12px + var(--safe-l)); top: calc(184px + var(--safe-t)); }
+body.touch .hud-toasts { top: calc(58px + var(--safe-t)); width: clamp(220px, calc(100vw - 440px - var(--safe-l) - var(--safe-r)), 440px); }
+body.touch .hud-toasts .toast { max-width: 100%; font-size: 12.5px; padding: 6px 11px; }
+body.touch .hud-hint { bottom: calc(150px + var(--safe-b)); }
 body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
 @media (max-width: 760px), (max-height: 480px) {
   .tbtns.lefty { left: calc(24px + 126px * var(--tscale) + var(--safe-l)); }

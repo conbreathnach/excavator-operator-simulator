@@ -110,6 +110,9 @@ export class Game {
     // diesel exhaust from the stack
     this.smoke = new Dust(scene, 90);
     this.smoke.setColor(0.05, 0.048, 0.045);
+    // white water churned up by a machine wading
+    this.foam = new Dust(scene, 120);
+    this.foam.setColor(0.8, 0.84, 0.84);
     const cols = soilColors(this.mapDef.palette);
     // the palette is in sRGB (the ground textures are painted from it); the clods and the
     // falling soil are lit as they are, so they get the linear colour
@@ -173,6 +176,7 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.dust.setPixelScale(h * this.renderer.getPixelRatio());
     this.smoke.setPixelScale(h * this.renderer.getPixelRatio());
+    this.foam.setPixelScale(h * this.renderer.getPixelRatio());
     this._pxH = h * this.renderer.getPixelRatio();
   }
 
@@ -227,6 +231,7 @@ export class Game {
     }
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
     ex.cabRain.update(this.paused ? 0 : dt, this);
@@ -257,9 +262,15 @@ export class Game {
     this._pressDecor();
     this.decor.update(dt, this.camera.position);
     this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
+    // daylight on the unlit puffs (dust, exhaust, spray)
+    const sky = this.sky, lit = Math.min(1, 0.05 + (sky.sun.intensity / 2.6) * Math.max(0, sky.sunDir.y) * 1.4 + sky.hemi.intensity * 0.35);
+    this.dust.setLight(lit);
+    this.smoke.setLight(lit);
+    this.foam.setLight(lit);
     this.dust.update(dt);
     this._exhaust(dt);
     this.smoke.update(dt);
+    this.foam.update(dt);
     this.stream.sync(this.camera, this.sky.sunDir);
     this.hud.update(dt, this);
     this.emit('frame', dt);
@@ -312,6 +323,7 @@ export class Game {
     // on its side or roof for a while: the HUD offers the recovery crane
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
     this._fuel(dt);
+    this._wade(dt);
     this._soak(dt);
     this.emit('step', dt);
   }
@@ -377,7 +389,7 @@ export class Game {
       eng.running = false;
       this.hud.toast('⛽ Out of fuel: the engine has stalled', 3000);
       this.emit('stalled');
-    } else if (!eng.running && eng.fuel > 0.005) {
+    } else if (!eng.running && eng.fuel > 0.005 && !eng.drowned) {
       eng.running = true;
       eng.crank = 0.9;
       this.emit('started');
@@ -394,6 +406,79 @@ export class Game {
     this.emit('refuelled');
   }
 
+  // ---------------------------------------------------------------- water
+  // A machine wades happily to the top of its tracks. Deeper and the swing bearing, the slew motor
+  // and the cab floor go under; once the water reaches the engine bay the fan throws it over the
+  // engine, the intake swallows it and the engine stops dead: it needs the recovery crane.
+  _wade(dt) {
+    const ex = this.ex, eng = ex.engine, w = this.water;
+    this.wadeDepth = 0;
+    if (!w || !w.enabled) return;
+    const wl = this.terrain.waterLevel, T = ex.spec.track, H = ex.spec.house;
+    const hm = ex.rig.model.house, v = this._wv || (this._wv = new THREE.Vector3());
+    // the engine fan, a little over half way up the engine bay, ahead of the counterweight
+    hm.group.localToWorld(v.set(0, (H.hood - H.deck) * 0.5, H.tail * 0.3));
+    const atFan = w.depthAt(v.x, v.z) > 0 && wl > v.y;
+    this._floodT = atFan ? (this._floodT || 0) + dt : 0;
+    if (this._floodT > 0.4 && eng.running && !eng.drowned) {
+      eng.drowned = true;
+      eng.running = false;
+      this.hud.toast('🌊 The engine has swallowed water and stopped dead. Call the recovery crane to pull the machine out.', 5200, 'warn');
+      this.emit('flooded');
+      return;
+    }
+    // how far the water stands over the bottom of the tracks, and over the deck (swing bearing)
+    const deep = w.depthAt(ex.p.x, ex.p.z) > 0 ? Math.max(0, wl - ex.p.y) : 0;
+    this.wadeDepth = deep;
+    // white water where the leading idlers and the track sides break the surface
+    const churn = Math.abs(ex.speed) + Math.abs(ex.belt[0] - ex.belt[1]) * 0.35;
+    if (deep > 0.08 && churn > 0.08) {
+      this._foamAcc = (this._foamAcc || 0) + dt * churn * (5 + 9 * Math.min(1, deep / T.height));
+      const s = ex.spec.s, hw = (T.gauge + T.shoe) / 2, hl = T.length / 2;
+      const dir = Math.sign(ex.belt[0] + ex.belt[1]) || 1, spin = Math.abs(ex.belt[0] - ex.belt[1]) > Math.abs(ex.belt[0] + ex.belt[1]);
+      while (this._foamAcc >= 1) {
+        this._foamAcc -= 1;
+        const lead = Math.random() < (spin ? 0.3 : 0.6);
+        const lx = lead ? (Math.random() * 2 - 1) * hw : (Math.random() < 0.5 ? -1 : 1) * (hw + 0.08 * s);
+        const lz = lead ? -dir * (hl + 0.12 * s) : (Math.random() * 2 - 1) * hl;
+        v.set(lx, 0, lz).applyQuaternion(ex.R).add(ex.p);
+        if (w.depthAt(v.x, v.z) > 0.03) this.foam.puff(v.x, wl + 0.03, v.z, (0.35 + Math.random() * 0.35) * s, 0.55, 0.05);
+      }
+    }
+    if (eng.drowned) return;
+    const warn = deep > H.deck * 0.98 ? 2 : deep > T.height * 0.98 ? 1 : 0;
+    if (warn > (this._wadeWarn || 0)) {
+      this.hud.toast(warn === 2
+        ? '🌊 Water at the swing bearing! Back out before it reaches the engine.'
+        : '🌊 Water over the tracks: keep it below the house deck or the machine will drown.', warn === 2 ? 4200 : 3600, warn === 2 ? 'warn' : '');
+      this._wadeWarn = warn;
+    } else if (deep < T.height * 0.7) this._wadeWarn = 0;
+    else if (warn < this._wadeWarn && deep < H.deck * 0.85) this._wadeWarn = warn;
+  }
+
+  // Under the surface the camera sees murky water: thick fog in the water's colour and no sky (the
+  // water surface is only drawn from above, so this is all that marks it).
+  _underwater() {
+    const w = this.water, cam = this.camera, f = this.scene.fog;
+    const under = !!(w && w.enabled) && cam.position.y < this.terrain.waterLevel - 0.02 && w.depthAt(cam.position.x, cam.position.z) > 0.02;
+    if (under) {
+      const light = Math.min(1, w.uniforms.uLight.value);
+      const c = this._uwCol || (this._uwCol = new THREE.Color());
+      c.copy(w.uniforms.uDeep.value).lerp(w.uniforms.uShallow.value, 0.35).multiplyScalar(0.25 + 0.75 * light);
+      f.color.copy(c);
+      f.near = 0.1;
+      f.far = 4 + 6 * light;
+      this.scene.background = c;
+      this.rain.mesh.visible = false;
+    }
+    if (under !== !!this._under) {
+      this._under = under;
+      this.sky.dome.visible = !under;
+      if (!under) this.scene.background = null;
+      this.rain.mesh.visible = !under && this.rain.amount > 0.001;
+    }
+  }
+
   // ---------------------------------------------------------------- recovery
   // A recovery crane lifts the machine and sets it back on its tracks on firm, level, open
   // ground nearby, house straight and arm tucked. Whatever was in the bucket spills first.
@@ -407,7 +492,14 @@ export class Game {
     this.physics.teleportMachine();
     this.physics.wakeNear(from.x, from.z, 8 * ex.spec.s + 4);
     this.overturnT = 0;
-    this.hud.toast('🏗 The recovery crane set the machine back on its tracks', 3000);
+    const drowned = ex.engine.drowned;
+    if (drowned) {
+      // the fitter drains the oil and the intake and turns it over until it fires
+      ex.engine.drowned = false;
+      this._floodT = 0;
+      this._wadeWarn = 0;
+    }
+    this.hud.toast(drowned ? '🏗 The recovery crane pulled the machine out of the water and the fitter got the engine going again' : '🏗 The recovery crane set the machine back on its tracks', 3400);
     this.emit('recovered', spot);
     return spot;
   }

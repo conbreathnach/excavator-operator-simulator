@@ -184,12 +184,16 @@ export class Hud {
       this.incl.classList.toggle('danger', deg > 20);
     } else this.incl.style.display = 'none';
     // warnings
-    const over = (game.overturnT || 0) > 2;
-    const rk = over ? input.lastDevice || 'keyboard' : '';
+    // on its side or roof, or drowned in deep water: either way the recovery crane
+    const drowned = !!ex.engine.drowned;
+    const over = drowned || (game.overturnT || 0) > 2;
+    const rdev = input.lastDevice || 'keyboard';
+    const rk = over ? (drowned ? 'w ' : 'o ') + rdev : '';
     if (rk !== this._recKey) {
       this._recKey = rk;
       this.recover.style.display = over ? '' : 'none';
-      this.recover.querySelector('small').textContent = rk === 'gamepad' ? 'or press ☰ and pick Recover machine' : rk === 'touch' ? '' : 'or press Esc and pick Recover machine';
+      this.recover.querySelector('b').textContent = drowned ? 'Engine flooded' : 'Machine overturned';
+      this.recover.querySelector('small').textContent = rdev === 'gamepad' ? 'or press ☰ and pick Recover machine' : rdev === 'touch' ? '' : 'or press Esc and pick Recover machine';
     }
     const dry = !over && !ex.engine.running && ex.engine.fuel <= 0.005;
     const dk = dry ? input.lastDevice || 'keyboard' : '';

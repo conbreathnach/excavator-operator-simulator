@@ -385,7 +385,8 @@ export class MenuUI {
     this.closeAll();
     const info = this.ctx.gameInfo();
     // on its side, on its roof or stuck: a recovery crane sets it back on its tracks nearby
-    const over = !!(this.ctx.overturned && this.ctx.overturned());
+    const drowned = !!(this.ctx.drowned && this.ctx.drowned());
+    const over = drowned || !!(this.ctx.overturned && this.ctx.overturned());
     // out of fuel: the bowser comes first (after the crane, if it is on its side as well)
     const dry = !over && !!(this.ctx.dry && this.ctx.dry());
     const urgent = over || dry;
@@ -393,7 +394,7 @@ export class MenuUI {
     const fuel = this.ctx.lowFuel && this.ctx.lowFuel() ? btn('Call the fuel bowser', dry ? 'primary' : '', () => this.ctx.callBowser(), dry ? { 'data-first': '' } : {}) : null;
     const el = h('div', { class: 'screen dim pause-screen' },
       h('div', { class: 'menu-main pause' },
-        h('div', { class: 'pause-title' }, over ? 'Machine overturned' : dry ? 'Out of fuel' : 'Paused'),
+        h('div', { class: 'pause-title' }, drowned ? 'Engine flooded' : over ? 'Machine overturned' : dry ? 'Out of fuel' : 'Paused'),
         h('div', { class: 'pause-info' }, info),
         ...(over ? [recover] : []),
         ...(dry && fuel ? [fuel] : []),

@@ -3,7 +3,8 @@
 // seconds in light rain. Once it stops the glass dries off over a minute or so and the wiper parks.
 //
 // One transparent overlay just outside the glass draws the drops from a tiled texture: R is the
-// drop's shading (a little lens: dark rim, the bright sky refracted into its lower half, a glint),
+// drop's shading (a little lens: dark rim, the bright sky refracted into its lower half, a glint;
+// the shader keeps its body clear, so a drop only darkens or lightens what is behind it),
 // G its coverage and B a random phase. A drop shows once the share of drops back on the glass
 // passes its phase, so after each wipe they come back one by one, in a different order each time.
 import * as THREE from 'three';
@@ -87,8 +88,16 @@ const FRAG = `
     }
     float vis = smoothstep(d.b - 0.03, d.b + 0.03, f) * d.g;
     if (vis < 0.02) discard;
-    vec3 c = mix(vec3(d.r) * vec3(0.8, 0.86, 0.92), vec3(0.93, 0.95, 0.98), uSnow) * uLight;
-    gl_FragColor = vec4(c, vis * mix(0.62, 0.9, uSnow));
+    // a drop is a clear little lens: its body shows what is behind it; only the rim and the
+    // (upside-down) dark ground in its upper half darken the view, and the sky refracted into its
+    // lower half and the glint lighten it. Snowflakes are white.
+    float l = d.r;
+    float dk = clamp((0.5 - l) * 2.2, 0.0, 1.0), lt = clamp((l - 0.5) * 2.0, 0.0, 1.0);
+    vec3 c = l < 0.5 ? vec3(0.04, 0.05, 0.06) : vec3(0.86, 0.9, 0.96) * uLight;
+    float a = l < 0.5 ? 0.07 + dk * 0.5 : 0.07 + lt * 0.75;
+    c = mix(c, vec3(0.93, 0.95, 0.98) * uLight, uSnow);
+    a = mix(a, 0.9, uSnow);
+    gl_FragColor = vec4(c, vis * a);
   }`;
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _u = new THREE.Vector3(), _v = new THREE.Vector3(), _n = new THREE.Vector3(), _c = new THREE.Vector3();
