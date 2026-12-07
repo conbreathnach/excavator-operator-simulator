@@ -18,7 +18,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - Chase and orbit cameras for when you want to see the whole machine.
 
 **Machines**
-- Seven machines:
+- Seven excavators:
 
   | Machine | Weight | Notes |
   |---|---|---|
@@ -31,6 +31,21 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   | Long reach | 24 t | 16 m reach |
 
 - Each machine has its own hydraulics, speeds and lift capacity. They are built from detailed, properly shaped parts: banana booms, linkages with working hydraulic rams, track rollers and idlers, a counterweight and a full cab.
+- Sixteen more machines, each driven from its own cab:
+
+  | Group | Machines |
+  |---|---|
+  | Loaders | Skid steer 3.9 t, compact track loader 5 t, compact wheel loader 5.5 t, wheel loader 19 t (Z-bar), mining loader 195 t |
+  | Dozers, graders & rollers | Dozer 21 t with a three-shank ripper, mining dozer 105 t, motor grader 18 t, soil roller 12 t |
+  | Haulers | Front-tip site dumper 6 t, articulated dumper 30 t, mining haul truck 230 t |
+  | Lifting | Telehandler 4 t / 17 m, forklift 3 t, all-terrain crane 60 t, tower crane 8 t / 50 m |
+
+  - Loaders fill their buckets from the ground and the piles, carry and load the tipper lorries; most also take pallet forks.
+  - Dozer and grader blades cut, push and spread the ground; the ripper tears up hard ground behind the dozer.
+  - Dump bodies are filled (load them with a loader or excavator, or press A for the site loader) and tip their load out where you want it.
+  - The roller compacts and flattens fill, with the vibration on.
+  - The mobile crane sets its outriggers (D-pad ↓) before it lifts; the cranes hook the nearest load with A and set it down with B. Both have a load moment indicator: overload a crane and it tips.
+  - Wheeled machines: left stick steers, RT drives forwards, LT backwards, LB / RB pick the low or high speed range. Tracked and skid-steer machines: left stick or the pedals drive each side. The right stick works the implement.
 - Seven paint schemes.
 
 **Attachments**

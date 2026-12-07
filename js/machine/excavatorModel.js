@@ -115,7 +115,7 @@ function sprocketGeometry(r, teeth, width, s) {
 }
 
 // --------------------------------------------------------------------------- undercarriage
-function buildUndercarriage(spec, livery, M) {
+export function buildUndercarriage(spec, livery, M, centre = true) {
   const s = spec.s, T = spec.track;
   const grp = new THREE.Group();
   grp.name = 'undercarriage';
@@ -182,16 +182,18 @@ function buildUndercarriage(spec, livery, M) {
       fb.add(G.xf(G.cylX(0.016 * s, 0.03 * s, 6), motorX - Math.sign(x) * 0.12 * s, yW + Math.cos(a) * rW * 0.48, zS + Math.sin(a) * rW * 0.48), 0x555555);
     }
   }
-  // car body (centre frame) between tracks
-  const cbW = T.gauge - shoeW * 0.5;
-  const cbY0 = yR + rR * 0.6, cbY1 = Math.max(cbY0 + 0.25 * s, Ht * 0.92);
-  const cbL = Math.min(Lt * 0.42, 1.9 * s);
-  const cbProf = [[cbL / 2 + 0.25 * s, cbY0 + 0.05 * s], [cbL / 2, cbY1], [-cbL / 2, cbY1], [-cbL / 2 - 0.25 * s, cbY0 + 0.05 * s], [-cbL / 2 + 0.1 * s, cbY0], [cbL / 2 - 0.1 * s, cbY0]];
-  fb.add(G.extrudeSide(G.filletShape(cbProf, 0.04 * s), cbW, 0.03 * s), frameCol, { dirt: 0.5, dirtY: cbY1, dirtRange: 0.5 });
-  // swing bearing ring
-  const deck = spec.house.deck;
-  const ringR = 0.62 * s;
-  fb.add(G.lathe([[ringR * 0.8, cbY1 - 0.01], [ringR, cbY1 - 0.01], [ringR, deck - 0.06 * s], [ringR * 1.04, deck - 0.05 * s], [ringR * 1.04, deck], [ringR * 0.8, deck]], 28), 0x333333);
+  if (centre) {
+    // car body (centre frame) between tracks
+    const cbW = T.gauge - shoeW * 0.5;
+    const cbY0 = yR + rR * 0.6, cbY1 = Math.max(cbY0 + 0.25 * s, Ht * 0.92);
+    const cbL = Math.min(Lt * 0.42, 1.9 * s);
+    const cbProf = [[cbL / 2 + 0.25 * s, cbY0 + 0.05 * s], [cbL / 2, cbY1], [-cbL / 2, cbY1], [-cbL / 2 - 0.25 * s, cbY0 + 0.05 * s], [-cbL / 2 + 0.1 * s, cbY0], [cbL / 2 - 0.1 * s, cbY0]];
+    fb.add(G.extrudeSide(G.filletShape(cbProf, 0.04 * s), cbW, 0.03 * s), frameCol, { dirt: 0.5, dirtY: cbY1, dirtRange: 0.5 });
+    // swing bearing ring
+    const deck = spec.house.deck;
+    const ringR = 0.62 * s;
+    fb.add(G.lathe([[ringR * 0.8, cbY1 - 0.01], [ringR, cbY1 - 0.01], [ringR, deck - 0.06 * s], [ringR * 1.04, deck - 0.05 * s], [ringR * 1.04, deck], [ringR * 0.8, deck]], 28), 0x333333);
+  }
   // grease/swing gear cover detail
   grp.add(mesh(fb.build(), M.paint, true, true));
 

@@ -1,6 +1,8 @@
 // Machine and attachment catalogue. Dimensions in metres, mass in tonnes.
 // Arm pin geometry is generated from these numbers in linkage.js.
 
+import { VEHICLES, MACHINE_GROUPS, VEHICLE_TOOLS } from './vehicleSpecs.js';
+
 const D = Math.PI / 180;
 
 export const LIVERIES = [
@@ -94,7 +96,11 @@ export const MACHINES = [
   },
 ];
 
-export const machineById = (id) => MACHINES.find((m) => m.id === id) || MACHINES[3];
+export const excavatorById = (id) => MACHINES.find((m) => m.id === id) || MACHINES[3];
+// any machine: the excavators here and the loaders, dozers, haulers and cranes (vehicleSpecs.js)
+export const machineById = (id) => MACHINES.find((m) => m.id === id) || VEHICLES.find((m) => m.id === id) || MACHINES[3];
+export const isVehicleId = (id) => VEHICLES.some((m) => m.id === id);
+export { VEHICLES, MACHINE_GROUPS, VEHICLE_TOOLS };
 
 // Attachment types. size options are widths (m) per machine class; 'auto' types use machine scale.
 export const TOOL_TYPES = [
@@ -112,11 +118,11 @@ export const TOOL_TYPES = [
   { id: 'compactor', name: 'Compaction plate', icon: '🧱', desc: 'Vibrating plate to compact and flatten loose fill.', sizes: { compact: [1], midi: [1], standard: [1] } },
   { id: 'magnet', name: 'Lifting magnet', icon: '🧲', desc: 'Electro-magnet: picks up steel plates, pipes and scrap.', sizes: { midi: [1], standard: [1], heavy: [1] } },
 ];
-export const toolTypeById = (id) => TOOL_TYPES.find((t) => t.id === id) || TOOL_TYPES[0];
+export const toolTypeById = (id) => TOOL_TYPES.find((t) => t.id === id) || VEHICLE_TOOLS.find((t) => t.id === id) || TOOL_TYPES[0];
 
 export function toolSizes(typeId, klass) {
   const t = toolTypeById(typeId);
-  if (!t) return null; // 'none': the bare coupler
+  if (!t || !t.sizes) return null; // 'none': the bare coupler
   if (t.sizes.auto) return t.sizes.auto;
   return t.sizes[klass] || null;
 }
@@ -126,11 +132,14 @@ export const TILTROTATOR_CLASSES = ['compact', 'midi', 'standard', 'heavy'];
 export const THUMB_CLASSES = ['mini', 'compact', 'midi', 'standard', 'heavy'];
 
 export function defaultLoadout(machine) {
+  if (machine.tools) return { tool: machine.tools[0], size: 1, tilt: false, thumb: false };
   const sizes = toolSizes('bucket', machine.klass);
   return { tool: 'bucket', size: sizes[Math.min(1, sizes.length - 1)], tilt: false, thumb: false };
 }
 
 export function describeLoadout(lo) {
+  const vt = VEHICLE_TOOLS.find((t) => t.id === lo.tool);
+  if (vt) return vt.name;
   if (lo.tool === 'none') return lo.tilt ? 'Tiltrotator, no attachment' : 'Quick coupler, no attachment';
   const t = toolTypeById(lo.tool);
   let s = t.name;

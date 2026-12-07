@@ -12,7 +12,7 @@ import { clamp, lerp, wrapAngle } from '../core/util.js';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
 import { glow } from '../machine/lamps.js';
 
-const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m3, same as the bucket: soil, clay, rubble, gravel
+export const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m3, same as the bucket: soil, clay, rubble, gravel
 const TAU = Math.PI * 2;
 
 export const TRUCK_TYPES = {
@@ -85,7 +85,7 @@ function mergeIndexed(list) {
 }
 
 let MATS = null;
-function truckMaterials() {
+export function truckMaterials() {
   if (MATS) return MATS;
   const base = getMaterials();
   MATS = {
@@ -517,7 +517,7 @@ export function buildTruckModel(T, rng = Math.random) {
 // ---------------------------------------------------------------------------------------- heap
 // Load in the body as a small heightfield over the floor: what lands is added where it lands, then
 // slides until no slope is steeper than the angle of repose. What would rise above a wall spills.
-class HeapMesh {
+export class HeapMesh {
   constructor(T, mat) {
     const B = T.body, e = 0.07;
     this.x0 = -B.w / 2 + e; this.x1 = B.w / 2 - e;
@@ -1098,6 +1098,7 @@ export class TruckSystem {
 
   call() {
     const s = this.state;
+    if (s === 'away' && !this._wanted()) { this._toast('🚚 Tipper lorries come to be loaded by an excavator or a loader.'); return; }
     if (s === 'waiting') return this._plan('in');
     if (s === 'loading') return this._leave(true);
     if (s === 'arriving') { this.called = true; this._toast('The tipper will come straight in when it gets here.'); return; }
@@ -1117,6 +1118,9 @@ export class TruckSystem {
   }
 
   _toast(msg, ms = 3200) { this.game.hud && this.game.hud.toast(msg, ms); }
+
+  // a dozer, crane or dumper can't fill a lorry: none are sent for it
+  _wanted() { return !this.game.canLoadLorries || this.game.canLoadLorries(); }
 
   _typeForMachine() { return truckTypeFor(this.game.ex.spec.klass); }
 
@@ -1211,7 +1215,7 @@ export class TruckSystem {
     this.audio.reversing = false;
     switch (this.state) {
       case 'away': {
-        if (this.mode === 'off' || (this.mode === 'call' && !this.called)) break;
+        if (this.mode === 'off' || (this.mode === 'call' && !this.called) || !this._wanted()) break;
         this.timer -= dt;
         if (this.timer <= 0) {
           this._spawn(this._typeForMachine(), this.route[0]);
@@ -1523,7 +1527,7 @@ export class TruckSystem {
 
   // what calling it would do now (for the pause menu)
   actionLabel() {
-    if (!this.route) return '';
+    if (!this.route || (this.state === 'away' && !this._wanted())) return '';
     return this.state === 'waiting' || this.state === 'arriving' ? 'Call the tipper in' : this.state === 'loading' ? 'Send the tipper off' : '';
   }
 
@@ -1532,7 +1536,7 @@ export class TruckSystem {
     const tr = this.truck;
     switch (this.state) {
       case 'away':
-        if (!this.route || this.mode === 'off') return '';
+        if (!this.route || this.mode === 'off' || !this._wanted()) return '';
         if (this.mode === 'call' && !this.called) return `🚚 on call · ${this._hornKey()} ${this._hornKey()} to send for one`;
         return `🚚 next tipper ${Math.max(1, Math.round(this.timer))} s`;
       case 'arriving': return '🚚 tipper arriving';

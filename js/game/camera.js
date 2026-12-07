@@ -73,9 +73,12 @@ export class CameraRig {
       const eye = ex.eyeWorld(_a);
       const qh = ex.houseQuat(_q);
       // where is the tool relative to the operator (house frame)?
-      const tip = ex.rig.toolTipWorld(_b);
-      const pin = ex.rig.model.toolPivot.getWorldPosition(_c);
-      const tgt = tip.add(pin).multiplyScalar(0.5);
+      let tgt = ex.camTarget ? ex.camTarget(_b) : null;
+      if (!tgt) {
+        const tip = ex.rig.toolTipWorld(_b);
+        const pin = ex.rig.model.toolPivot.getWorldPosition(_c);
+        tgt = tip.add(pin).multiplyScalar(0.5);
+      }
       const dl = tgt.sub(eye).applyQuaternion(_q2.copy(qh).invert());
       const hd = Math.hypot(dl.x, dl.z);
       const pitchT = clamp(Math.atan2(dl.y, Math.max(0.3, hd)) + 0.06, -1.05, 0.38);

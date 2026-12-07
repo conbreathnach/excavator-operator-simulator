@@ -236,7 +236,7 @@ class InflowClods {
 }
 
 // ------------------------------------------------------------------ cutting edge
-class Cutter {
+export class Cutter {
   constructor(obj, pts, dirLocal, opts) {
     this.obj = obj;
     this.pts = pts;
@@ -349,7 +349,7 @@ export class ToolWork {
       const tip = m.tip;
       this.cutters.push(new Cutter(tool.group, m.cutPts.map((p) => p.clone()), V(0, -0.9, -0.45), { mode: 'loosen', chain: tchain, width: 0.12 * s + 0.05, hardMul: 0.35 }));
       void tip;
-    } else if (tool.kind === 'forks') {
+    } else if (tool.kind === 'forks' && m.tines && m.tines.length) {
       // tine tips push loose material
       const pts = [];
       for (const tn of m.tines) for (const f of [0, 0.5, 1]) pts.push(V(tn.x, tn.v0 + (tn.v1 - tn.v0) * f * 0.6, -(tn.top + m.tineT)));

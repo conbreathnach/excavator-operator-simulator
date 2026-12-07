@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { disposeTree } from '../gfx/dispose.js';
 import { ExcavatorRig } from './rig.js';
-import { machineById, LIVERIES, defaultLoadout } from './specs.js';
+import { excavatorById, LIVERIES, defaultLoadout } from './specs.js';
 import { clamp, damp } from '../core/util.js';
 import { ToolWork, TRACK_SINK } from './toolwork.js';
 import { Lamps } from './lamps.js';
@@ -33,7 +33,7 @@ const CUSHION_DECEL = { boom: 1.3, stick: 2.0, bucket: 4.0 };
 export class Excavator {
   constructor(env, opts) {
     this.env = env;
-    const spec = (this.spec = { ...machineById(opts.machine) });
+    const spec = (this.spec = { ...excavatorById(opts.machine) });
     this.livery = LIVERIES.find((l) => l.id === opts.livery) || LIVERIES[0];
     const lo = opts.loadout || defaultLoadout(spec);
     this.rig = new ExcavatorRig(spec, this.livery, lo);

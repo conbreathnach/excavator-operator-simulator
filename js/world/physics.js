@@ -346,7 +346,8 @@ export class Physics {
     if (!this.sunk.size || !ex) return;
     const W = this.world, by = this.byCollider;
     // nothing of the machine can reach further from its base than this
-    const reach = ex.arm.Lb + ex.arm.Ls + 4 * (ex.spec.s || 1);
+    const E = ex.spec.ext;
+    const reach = ex.arm ? ex.arm.Lb + ex.arm.Ls + 4 * (ex.spec.s || 1) : E ? Math.max(-E.z0, E.z1, E.x) + 4 * (ex.spec.s || 1) : 12;
     let free = null;
     for (const pr of this.sunk) {
       const p = pr.body.translation();
@@ -446,8 +447,6 @@ export class Physics {
     }
     this.parts = [];
     this.ex = ex;
-    const m = ex.rig.model, s = ex.spec.s, arm = ex.arm;
-    const boxes = ex._houseBox || (ex._houseBox = ex._computeBoxes());
     const byObj = new Map();
     const part = (obj, chain, role) => {
       let p = byObj.get(obj);
@@ -469,6 +468,22 @@ export class Physics {
       this.byCollider.set(col.handle, { part: p });
     };
     const boxDesc = (b) => RAPIER.ColliderDesc.cuboid((b[1] - b[0]) / 2, (b[3] - b[2]) / 2, (b[5] - b[4]) / 2).setTranslation((b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2);
+    if (ex.physicsParts) ex.physicsParts(part, attach, RAPIER);
+    else this._excavatorParts(ex, part, attach, boxDesc, byObj);
+    // grapple jaws are their own parts; remember them for gripping
+    const tool = ex.rig.tool;
+    this.jaws = tool.kind === 'grapple' ? [byObj.get(tool.jawA), byObj.get(tool.jawB)].filter(Boolean) : null;
+    // the most a prop can push on each part: the arm is limited by the hydraulics, the base by its weight
+    const W = ex.mass * 9.81, digF = (ex.spec.maxDigForce || 100) * 1000;
+    for (const p of this.parts) p.fMax = p.role === 'base' || p.role === 'blade' ? W * 0.8 : p.role === 'house' ? W * 0.5 : digF * 1.2;
+    this.toolParts = this.parts.filter((p) => p.role === 'tool');
+    this.thumbParts = this.parts.filter((p) => p.role === 'thumb');
+  }
+
+  _excavatorParts(ex, part, attach, boxDesc, byObj) {
+    const m = ex.rig.model, s = ex.spec.s, arm = ex.arm;
+    const boxes = ex._houseBox || (ex._houseBox = ex._computeBoxes());
+    void byObj;
     // undercarriage (base frame) and house
     const base = part(ex.root, [], 'base');
     for (const b of boxes.under) attach(base, boxDesc(b));
@@ -502,14 +517,6 @@ export class Physics {
         attach(p, attachmentDesc(c));
       }
     }
-    // grapple jaws are their own parts; remember them for gripping
-    const tool = ex.rig.tool;
-    this.jaws = tool.kind === 'grapple' ? [byObj.get(tool.jawA), byObj.get(tool.jawB)].filter(Boolean) : null;
-    // the most a prop can push on each part: the arm is limited by the hydraulics, the base by its weight
-    const W = ex.mass * 9.81, digF = (ex.spec.maxDigForce || 100) * 1000;
-    for (const p of this.parts) p.fMax = p.role === 'base' || p.role === 'blade' ? W * 0.8 : p.role === 'house' ? W * 0.5 : digF * 1.2;
-    this.toolParts = this.parts.filter((p) => p.role === 'tool');
-    this.thumbParts = this.parts.filter((p) => p.role === 'thumb');
   }
 
   _syncMachine() {
@@ -561,12 +568,24 @@ export class Physics {
     return h;
   }
 
+  // a load slung on the crane's hook: a rope joint, so it swings below the hook and sets down slack
+  ropeGrab(prop, part, len, anchorPart, anchorProp) {
+    this.unsink(prop);
+    const jd = RAPIER.JointData.rope(len, anchorPart, { x: anchorProp.x, y: anchorProp.y, z: anchorProp.z });
+    const joint = this.world.createImpulseJoint(jd, part.body, prop.body, true);
+    prop.held = true;
+    prop.body.wakeUp();
+    const h = { prop, part, joint, kind: 'hook', at: 0, rope: true };
+    this.holds.push(h);
+    return h;
+  }
+
   release(h) {
     const i = this.holds.indexOf(h);
     if (i < 0) return;
     this.holds.splice(i, 1);
     this.world.removeImpulseJoint(h.joint, true);
-    for (const c of h.prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_PROP);
+    if (!h.rope) for (const c of h.prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_PROP);
     h.prop.held = false;
     h.prop.body.wakeUp();
   }
@@ -583,11 +602,11 @@ export class Physics {
     if (!ex) return;
     const tool = ex.rig.tool, q = ex.q, work = ex.work;
     for (const h of this.holds.slice()) {
-      if (h.kind === 'magnet') continue;
+      if (h.kind === 'magnet' || h.kind === 'hook') continue;
       const open = h.kind === 'grip' ? q.grip > h.at + 0.05 : q.thumb < h.at - 0.1;
       if (open) { this.release(h); work.gripStop = null; }
     }
-    if (!this.holds.some((h) => h.kind !== 'magnet')) {
+    if (!this.holds.some((h) => h.kind !== 'magnet' && h.kind !== 'hook')) {
       if (tool.kind === 'grapple' && this.jaws && this.jaws.length === 2 && (this._gripPrev ?? q.grip) >= q.grip - 1e-6) {
         for (const [prop, set] of contacts) if (set.has(this.jaws[0]) && set.has(this.jaws[1]) && !prop.held) {
           const head = this.toolHead();

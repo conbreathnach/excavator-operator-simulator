@@ -174,6 +174,7 @@ function stopMenuLoop() { cancelAnimationFrame(menuRaf); menuRaf = 0; }
 function ensureShowroom(setup) {
   if (!showroom) {
     showroom = new Showroom(renderer, { shadows: settings.graphics.shadows });
+    window.__showroom = showroom;
     renderer.setSize(innerWidth, innerHeight);
     showroom.resize();
   }
@@ -234,7 +235,10 @@ async function startGame(opts, setup) {
     const where = opts.machineState ? 'Welcome back to' : 'Welcome to';
     g.hud.toast(`${where} ${g.mapDef.name} ${g.mapDef.icon}`, 2600);
     if (!opts.machineState && !loadPref('tipShown', false)) {
-      setTimeout(() => game === g && g.hud.toast(input.hasGamepad ? 'Sticks are the levers, triggers are the pedals. Menu button pauses.' : coarse ? 'Left and right pads are the levers, the sliders between them drive the tracks.' : 'WASD and IJKL are the levers, Q/E drive the tracks. Esc pauses.', 6000), 2800);
+      const veh = g.ex.isVehicle;
+      setTimeout(() => game === g && g.hud.toast(veh
+        ? (input.hasGamepad ? 'Left stick steers, the triggers drive, the right stick works the implement. Menu button pauses.' : coarse ? 'The left pad drives and steers, the right pad works the implement.' : 'WASD drives and steers, IJKL work the implement. Esc pauses.')
+        : (input.hasGamepad ? 'Sticks are the levers, triggers are the pedals. Menu button pauses.' : coarse ? 'Left and right pads are the levers, the sliders between them drive the tracks.' : 'WASD and IJKL are the levers, Q/E drive the tracks. Esc pauses.'), 6000), 2800);
       savePref('tipShown', true);
     }
     window.__ready = true;

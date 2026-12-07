@@ -120,7 +120,9 @@ export class Hud {
     this._t = 0;
     if (!this.visible) return;
     const ex = game.ex, w = ex.work, input = game.input;
-    const info = `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name.replace(/^.*? /, '')} · ${describeLoadout(ex.loadout)}`;
+    const info = ex.isVehicle
+      ? `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name}${ex.spec.tools.length > 1 ? ' · ' + describeLoadout(ex.loadout) : ''}`
+      : `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name.replace(/^.*? /, '')} · ${describeLoadout(ex.loadout)}`;
     if (info !== this._lastInfo) { this.info.innerHTML = info; this._lastInfo = info; }
     const rpm = ex.engine.rpm;
     this.q('.g-rpm').style.width = `${Math.min(100, (rpm / 2400) * 100)}%`;
@@ -163,8 +165,28 @@ export class Hud {
       fi.classList.add('lift');
       fi.classList.toggle('over', lm > 0.8);
       this.q('.p-text').textContent = `${L.n ? `${L.label} · ${(L.mass / 1000).toFixed(2)} t` : 'No load'} · ${Math.round(Math.min(lm, 9.99) * 100)} %`;
+    } else if (tool.kind === 'body' && ex.impl && ex.impl.heap) {
+      // the dump body: what is in it against its heaped capacity
+      this.payload.style.display = '';
+      const hp = ex.impl.heap, cap = ex.spec.impl.cap || 1;
+      this.q('.p-title').textContent = ex.q.tip > 0.05 ? 'BODY · TIPPING' : 'BODY';
+      const fi = this.q('.p-fill i');
+      fi.style.width = `${Math.min(100, (hp.volume / cap) * 100)}%`;
+      fi.classList.toggle('heap', hp.volume > cap);
+      this.q('.p-text').textContent = `${hp.volume.toFixed(1)} m³ · ${(hp.mass / 1000).toFixed(1)} t`;
+    } else if (tool.kind === 'hook' && ex._craneCap) {
+      // crane load moment indicator: hook load against the rated load at this radius
+      this.payload.style.display = '';
+      const lm = Math.max(0, ex._liftLoad || 0), cap = ex._craneCap();
+      const held = ex.hookHold ? ex.hookHold.prop.mass : 0;
+      this.q('.p-title').textContent = ex.kind === 'crane' && ex.q.jack < 0.6 ? 'LMI · ON WHEELS' : 'LMI';
+      const fi = this.q('.p-fill i');
+      fi.style.width = `${Math.min(100, lm * 100)}%`;
+      fi.classList.add('lift');
+      fi.classList.toggle('over', lm > 0.9);
+      this.q('.p-text').textContent = `${held ? (held / 1000).toFixed(2) + ' t' : 'No load'} · rated ${(cap / 1000).toFixed(1)} t · ${Math.round(Math.min(lm, 9.99) * 100)} %`;
     } else this.payload.style.display = 'none';
-    if (tool.kind !== 'forks' && tool.kind !== 'grapple' && tool.kind !== 'magnet') this.q('.p-fill i').classList.remove('lift', 'over');
+    if (tool.kind !== 'forks' && tool.kind !== 'grapple' && tool.kind !== 'magnet' && tool.kind !== 'hook') this.q('.p-fill i').classList.remove('lift', 'over');
     if (tool.kind === 'bucket') this.q('.p-title').textContent = 'BUCKET';
     // grade: tool tip height relative to the zero reference
     if (this.grade.on) {
@@ -226,8 +248,9 @@ export class Hud {
       const pd = (sel, v) => { const e = this.q(sel); e.style.height = `${Math.abs(v) * 50}%`; e.style.bottom = v >= 0 ? '50%' : `${50 - Math.abs(v) * 50}%`; e.classList.toggle('rev', v < 0); };
       pd('.pd-l', S.pedalL); pd('.pd-r', S.pedalR);
       const iso = input.settings.pattern !== 'SAE';
-      this.q('.lv-labL').textContent = iso ? 'stick · swing' : 'boom · swing';
-      this.q('.lv-labR').textContent = iso ? 'boom · bucket' : 'stick · bucket';
+      const vl = ex.isVehicle ? leverLabels(ex) : null;
+      this.q('.lv-labL').textContent = vl ? vl[0] : iso ? 'stick · swing' : 'boom · swing';
+      this.q('.lv-labR').textContent = vl ? vl[1] : iso ? 'boom · bucket' : 'stick · bucket';
     }
     // clock and weather
     const hrs = game.sky.hours, hh = Math.floor(hrs), mm = Math.floor((hrs - hh) * 60);
@@ -236,14 +259,14 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
-    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || '';
+    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (ex.isVehicle && ex.msg) || '';
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
-    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${tool.kind}|${tool.variant}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}`;
+    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${ex.spec.id}|${tool.kind}|${tool.variant}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}|${!!ex.craneMode}`;
     if (hk !== this._helpKey) {
       this._helpKey = hk;
-      const rows = this.showHelp && dev !== 'touch' ? helpRows(dev, input.settings.pattern, ex) : [];
+      const rows = this.showHelp && dev !== 'touch' ? (ex.isVehicle ? vehicleHelpRows(dev, ex) : helpRows(dev, input.settings.pattern, ex)) : [];
       this.help.innerHTML = rows.map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('');
       this.help.style.display = rows.length ? '' : 'none';
     }
@@ -261,6 +284,58 @@ export class Hud {
   }
 
   dispose() { this.root.remove(); }
+}
+
+// what the two levers do on the other machines
+function leverLabels(ex) {
+  const k = ex.kind, belts = ex.belts;
+  const drive = belts ? 'drive · steer' : ex.static ? '—' : 'drive · steer';
+  if (k === 'tower') return ['slew · trolley', 'hoist'];
+  if (ex.craneMode) return ['slew · telescope', 'hoist · luff'];
+  if (k === 'loader' || k === 'tele') return [drive, 'lift · bucket'];
+  if (k === 'forklift') return [drive, 'lift · tilt'];
+  if (k === 'dozer' || k === 'grader') return [drive, 'blade · tilt'];
+  if (k === 'dump') return [drive, 'tip body'];
+  return [drive, '—'];
+}
+
+// the controls of the other machine types
+function vehicleHelpRows(dev, ex) {
+  const k = ex.kind, gp = dev === 'gamepad', crane = k === 'tower' || ex.craneMode;
+  const rows = [];
+  const add = (g, kb, what) => rows.push([gp ? g : kb, what]);
+  if (crane) {
+    add('L stick', 'W A S D', k === 'tower' ? 'trolley ↕ · slew ↔' : 'telescope ↕ · slew ↔');
+    add('R stick', 'I J K L', k === 'tower' ? 'hoist ↕' : 'hoist ↕ · luff ↔');
+    add('A · B', 'Space · N', 'hook the nearest load · let it go');
+    if (k === 'crane') add('D-pad ↑', 'R', 'stow the outriggers (to drive)');
+  } else {
+    if (ex.belts) add('L stick', 'W A S D', 'drive ↕ · turn ↔ (or the pedals)');
+    else add('L stick · RT LT', 'W A S D', 'steer ↔ · drive ↕ (RT forward, LT back)');
+    if (k === 'loader' || k === 'tele') {
+      add('R stick', 'I J K L', 'lift arms ↕ · crowd / dump ↔');
+      if (k === 'tele') add('D-pad ↕', 'R · F', 'telescope out · in');
+      if (ex.rig.tool.kind === 'bucket') add('A (hold)', 'Space', 'shake the bucket out');
+    } else if (k === 'forklift') {
+      add('R stick', 'I J K L', 'lift ↕ · tilt the mast ↔');
+      add('D-pad ↔', '[ · ]', 'side shift');
+    } else if (k === 'dozer') {
+      add('R stick', 'I J K L', 'blade lift ↕ · tilt ↔');
+      add('D-pad ↕', 'R · F', 'ripper down · up');
+    } else if (k === 'grader') {
+      add('R stick', 'I J K L', 'blade lift ↕ · side shift ↔');
+      add('X · Y', 'U · O', 'turn the moldboard');
+      add('D-pad ↔', '[ · ]', 'articulate the frame');
+    } else if (k === 'dump') {
+      add('R stick ↕', 'I · K', 'tip · lower the body');
+      add('A · B', 'Space · N', 'site loader fills the body · stop');
+    } else if (k === 'roller') add('A', 'Space', 'vibration on · off');
+    else if (k === 'crane') add('D-pad ↓', 'F', 'set the outriggers to lift');
+  }
+  if (!ex.static) add(ex.belts ? 'LT · RT' : 'LB · RB', ex.belts ? 'Q Z · E C' : '3', ex.belts ? 'left · right side (LB · RB reverse)' : 'travel speed 🐢 · 🐇');
+  if (gp) { rows.push(['View · Menu', 'camera (hold: lights) · pause']); }
+  else { rows.push(['Tab · Esc', 'camera · pause']); rows.push(['F1', 'hide hints']); }
+  return rows;
 }
 
 // a compact reminder of the controls that matter for the fitted tools

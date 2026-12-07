@@ -553,11 +553,13 @@ export class Sound {
     const pitch = 0.19 * ex.spec.s + 0.03;
     const rubber = !!ex.spec.track.rubber;
     let trackSp = 0;
+    const links = !ex.isVehicle || !!ex.spec.trk; // tyres roll quietly: no link clank
     for (let i = 0; i < 2; i++) {
       const v = Math.abs(ex.belt[i]);
-      trackSp += v;
+      trackSp += links ? v : v * 0.35;
       this._clankAcc[i] += v * dt;
-      if (this._clankAcc[i] > pitch) {
+      if (this._clankAcc[i] > pitch && !links) this._clankAcc[i] = 0;
+      else if (this._clankAcc[i] > pitch) {
         this._clankAcc[i] -= pitch;
         if (this._clankAcc[i] > pitch) this._clankAcc[i] = 0;
         const B = rubber ? this.bufs.thud : (Math.random() < 0.7 ? this.bufs.clank : this.bufs.clankLow);

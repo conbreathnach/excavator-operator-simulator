@@ -5,6 +5,8 @@ import { disposeTree } from '../gfx/dispose.js';
 import { Sky } from '../gfx/sky.js';
 import { groundTexture2D } from '../gfx/textures.js';
 import { ExcavatorRig } from '../machine/rig.js';
+import { buildVehicleModel } from '../machine/vehicleModel.js';
+import { vehicleQ } from '../machine/vehicle.js';
 import { machineById, LIVERIES } from '../machine/specs.js';
 import { yardDecor } from '../world/scenery.js';
 
@@ -71,6 +73,25 @@ export class Showroom {
     const spec = machineById(machineId);
     const liv = LIVERIES.find((l) => l.id === liveryId) || LIVERIES[0];
     const prevSpec = this.spec;
+    if (spec.tools) { // loaders, dozers, haulers, cranes: their own model, no excavator rig
+      this._disposeRig();
+      const m = buildVehicleModel(spec, liv, loadout);
+      const { q, lim } = vehicleQ(spec);
+      m.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      if (m.impl && m.impl.pose) m.impl.pose(q);
+      m.root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(m.root), size = box.getSize(new THREE.Vector3());
+      this.rig = { root: m.root, veh: m, q, lim, q0: { ...q } };
+      // frame the whole machine: a tower crane needs the camera well back
+      this.frame = { r: Math.max(size.x, size.z) * 0.5, h: size.y, cz: (box.min.z + box.max.z) / 2 };
+      this.scene.add(m.root);
+      this.spec = spec;
+      this.liv = liv;
+      m.root.position.set(0, 0.06, 0);
+      return;
+    }
+    this.frame = null;
+    if (this.rig && this.rig.veh) this._disposeRig();
     if (this.rig && prevSpec && prevSpec.id === spec.id && this.liv === liv) {
       this.rig.setLoadout(loadout);
     } else {
@@ -106,7 +127,8 @@ export class Showroom {
     const rig = this.rig, s = this.spec ? this.spec.s : 1;
     this._idle = (this._idle || 0) + dt;
     if (!this.drag && this._idle > 2) this.orbit += dt * 0.09;
-    if (rig) {
+    if (rig && rig.veh) this._poseVehicle(rig, this.t);
+    else if (rig) {
       const a = rig.arm, t = this.t;
       const mid = (lo, hi, f) => lo + (hi - lo) * f;
       const kind = rig.tool.kind;
@@ -121,15 +143,42 @@ export class Showroom {
         hammer: 0, augerAngle: t * 2, vibe: 0, trackL: 0, trackR: 0,
       });
     }
-    const R = 7.5 * s + 4.2, H = 2.4 * s + 1.4;
-    const ty = 1.35 * s + 0.3;
-    this._target.set(0, ty, -1.2 * s);
-    this.camera.position.set(Math.sin(this.orbit) * R, H, Math.cos(this.orbit) * R - 1.2 * s);
+    const F = this.frame;
+    if (F && F.h > 12) { // tall cranes: back off and look up at them
+      const R = F.r * 1.15 + F.h * 0.55 + 10, H = F.h * 0.32 + 2;
+      this._target.set(0, F.h * 0.42, F.cz);
+      this.camera.position.set(Math.sin(this.orbit) * R, H, Math.cos(this.orbit) * R + F.cz);
+    } else if (F) {
+      const R = F.r * 1.55 + 4.2, H = F.h * 0.62 + 1.2;
+      this._target.set(0, F.h * 0.38, F.cz);
+      this.camera.position.set(Math.sin(this.orbit) * R, H, Math.cos(this.orbit) * R + F.cz);
+    } else {
+      const R = 7.5 * s + 4.2, H = 2.4 * s + 1.4;
+      const ty = 1.35 * s + 0.3;
+      this._target.set(0, ty, -1.2 * s);
+      this.camera.position.set(Math.sin(this.orbit) * R, H, Math.cos(this.orbit) * R - 1.2 * s);
+    }
     this.camera.lookAt(this._target);
     const w = innerWidth, h = innerHeight;
     if (this.offsetFrac > 0 && w > h) this.camera.setViewOffset(w, h, w * this.offsetFrac, 0, w, h);
     else this.camera.clearViewOffset();
     this.sky.update(dt, this._target);
+  }
+
+  // a slow showing-off cycle for the other machines: arms up and down, blades, bodies and booms
+  _poseVehicle(rig, t) {
+    const { q, lim, q0 } = rig, m = rig.veh, k = this.spec.kind;
+    const ph = Math.sin(t * 0.35) * 0.5 + 0.5;
+    const mid = (r, f) => r[0] + (r[1] - r[0]) * f;
+    Object.assign(q, q0);
+    if (k === 'loader' || k === 'tele') { q.lift = mid(lim.lift, 0.05 + ph * 0.45); q.tilt = mid(lim.tilt, 0.55 + Math.sin(t * 0.5) * 0.12); if (lim.ext) q.ext = mid(lim.ext, ph * 0.35); }
+    else if (k === 'forklift') { q.lift = mid(lim.lift, ph * 0.4); q.tilt = mid(lim.tilt, 0.6); }
+    else if (k === 'dozer') { q.blade = mid(lim.blade, 0.45 + ph * 0.2); q.btilt = Math.sin(t * 0.3) * lim.btilt[1] * 0.4; q.ripper = ph * 0.4; }
+    else if (k === 'grader') { q.brot = Math.sin(t * 0.25) * lim.brot[1] * 0.7; q.bshift = Math.sin(t * 0.4) * lim.bshift[1] * 0.6; }
+    else if (k === 'dump') q.tip = mid(lim.tip, Math.max(0, Math.sin(t * 0.3)) * 0.7);
+    else if (k === 'crane') { q.luff = mid(lim.luff, 0.1 + ph * 0.25); q.slew = Math.sin(t * 0.13) * 0.3; }
+    else if (k === 'tower') { q.slew = t * 0.05; q.trolley = mid(lim.trolley, 0.3 + ph * 0.4); }
+    if (m.impl && m.impl.pose) m.impl.pose(q);
   }
 
   render() {

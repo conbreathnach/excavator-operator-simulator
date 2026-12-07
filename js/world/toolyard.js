@@ -76,6 +76,7 @@ export class ToolYard {
     this.hint = '';
     this.audio = { unlock: false, events: [] };
     this.time = 0;
+    this._pendingSpares = !!(saved && saved.pending);
     if (saved && Array.isArray(saved.items)) for (const s of saved.items) this._restoreItem(s);
     else if (!saved) this._spares();
     if (saved && Array.isArray(saved.sleepers)) for (const s of saved.sleepers) this._sleeper(s[0], s[1], s[2]);
@@ -175,6 +176,9 @@ export class ToolYard {
   // ---------------------------------------------------------------- spares on site at the start
   _spares() {
     const game = this.game, ex = game.ex, klass = ex.spec.klass, id = game.mapDef.id;
+    // the site started with a loader, dozer or crane: the rack is laid out when an excavator arrives
+    if (ex.isVehicle) { this._pendingSpares = true; return; }
+    this._pendingSpares = false;
     const cur = ex.loadout.tool;
     const want = (SPARES[id] || []).concat(['grading', 'forks', 'breaker', 'trench', 'bucket']);
     const picks = [];
@@ -297,6 +301,12 @@ export class ToolYard {
     const game = this.game, ex = game.ex;
     const ev = this.audio.events;
     if (ev.length > 6) ev.splice(0, ev.length - 6);
+    // wheel loaders, dozers, cranes…: their implements are pinned on; the coupler does nothing
+    if (ex.isVehicle) {
+      this.hold = 0; this.fired = false; this.audio.unlock = false; this.hint = '';
+      for (const it of this.items.slice()) if (!it.anim) this._update(it, dt);
+      return;
+    }
     const held = !!game.input.state.coupler;
     if (held && !this.busy) {
       this.hold += dt;
@@ -487,6 +497,8 @@ export class ToolYard {
   // a different machine was delivered: the attachments are swapped for ones that fit it
   onMachine() {
     const ex = this.game.ex, klass = ex.spec.klass;
+    if (ex.isVehicle) { this.busy = null; return; } // the spares wait for the next excavator
+    if (this._pendingSpares && !this.items.length) { this._spares(); this.busy = null; return; }
     for (const it of this.items.slice()) {
       if (it.anim) { this._remove(it); continue; }
       const sizes = toolSizes(it.lo.tool, klass);
@@ -513,6 +525,7 @@ export class ToolYard {
         return { t: it.lo.tool, s: it.lo.size, k: it.klass, p: [r(p.x), r(p.y), r(p.z)], q: [r(q.x, 4), r(q.y, 4), r(q.z, 4), r(q.w, 4)] };
       }),
       sleepers: this.sleepers.map((s) => [r(s.x), r(s.z), r(s.psi, 3)]),
+      pending: this._pendingSpares || undefined,
     };
   }
 

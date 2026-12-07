@@ -16,6 +16,7 @@ import { SoilParticles, Dust } from '../gfx/particles.js';
 import { SoilStream } from '../gfx/soilstream.js';
 import { WaterFx } from '../gfx/waterfx.js';
 import { Excavator } from '../machine/excavator.js';
+import { createMachine } from '../machine/vehicle.js';
 import { CameraRig } from './camera.js';
 import { Hud } from '../ui/hud.js';
 import { Rain } from '../gfx/rain.js';
@@ -151,15 +152,15 @@ export class Game {
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
     this.stickyBase = this.mapDef.id === 'countryside' ? 1.3 : this.mapDef.id === 'desert' || this.mapDef.id === 'coast' ? 0.2 : 1;
-    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, map: this.mapDef.id, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     this.env.trees = this.trees;
     const ms = o.machineState;
-    this.ex = new Excavator(this.env, {
+    this.ex = createMachine(this.env, {
       machine: o.machine || 'standard', livery: o.livery || 'yellow', loadout: o.loadout,
       x: ms ? ms.p[0] : spawn.x, z: ms ? ms.p[2] : spawn.z, yaw: spawn.yaw || 0,
-    });
+    }, Excavator);
     if (ms) this.ex.restore(ms);
     this.physics.setMachine(this.ex);
     // spare attachments on site and the quick coupler that swaps them
@@ -255,7 +256,7 @@ export class Game {
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
     if (this.gfx.glassRain) ex.cabRain.update(this.paused ? 0 : dt, this);
-    else ex.cabRain.mesh.visible = false;
+    else if (ex.cabRain.mesh) ex.cabRain.mesh.visible = false;
     if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
     if (!this._lampHint && this.sky.night > 0.6 && !ex.lights && !this.paused) {
       this._lampHint = true;
@@ -296,6 +297,7 @@ export class Game {
     this.foam.update(dt);
     this.waterFx.update(dt);
     this.stream.sync(this.camera, this.sky.sunDir);
+    if (this.ex.toasts && this.ex.toasts.length) for (const t of this.ex.toasts.splice(0)) this.hud.toast(t, 2400);
     this.hud.update(dt, this);
     this.emit('frame', dt);
     // medium and low redraw the sun's shadows every other frame
@@ -498,7 +500,8 @@ export class Game {
       }
     }
     // the engine fan, a little over half way up the engine bay, ahead of the counterweight
-    hm.group.localToWorld(v.set(0, (H.hood - H.deck) * 0.5, H.tail * 0.3));
+    if (ex.fanLocal) hm.group.localToWorld(v.copy(ex.fanLocal));
+    else hm.group.localToWorld(v.set(0, (H.hood - H.deck) * 0.5, H.tail * 0.3));
     const atFan = w.depthAt(v.x, v.z) > 0 && wl > v.y;
     this._floodT = atFan ? (this._floodT || 0) + dt : 0;
     if (this._floodT > 0.4 && eng.running && !eng.drowned) {
@@ -529,9 +532,10 @@ export class Game {
     if (eng.drowned) return;
     const warn = deep > H.deck * 0.98 ? 2 : deep > T.height * 0.98 ? 1 : 0;
     if (warn > (this._wadeWarn || 0)) {
+      const veh = ex.isVehicle, tr = !veh || ex.spec.trk;
       this.hud.toast(warn === 2
-        ? '🌊 Water at the swing bearing! Back out before it reaches the engine.'
-        : '🌊 Water over the tracks: keep it below the house deck or the machine will drown.', warn === 2 ? 4200 : 3600, warn === 2 ? 'warn' : '');
+        ? (veh ? '🌊 Water up to the engine bay! Back out before the intake swallows it.' : '🌊 Water at the swing bearing! Back out before it reaches the engine.')
+        : (veh ? `🌊 Water over the ${tr ? 'tracks' : 'wheels'}: keep it below the engine bay or the machine will drown.` : '🌊 Water over the tracks: keep it below the house deck or the machine will drown.'), warn === 2 ? 4200 : 3600, warn === 2 ? 'warn' : '');
       this._wadeWarn = warn;
     } else if (deep < T.height * 0.7) this._wadeWarn = 0;
     else if (warn < this._wadeWarn && deep < H.deck * 0.85) this._wadeWarn = warn;
@@ -702,6 +706,13 @@ export class Game {
     this.sky.fogBoost = r * (this.mapDef.snow ? 0.55 : 0.35);
   }
 
+  // tipper lorries only come for machines that can fill them
+  canLoadLorries() {
+    const ex = this.ex;
+    if (!ex.isVehicle) return true;
+    return (ex.kind === 'loader' || ex.kind === 'tele') && ex.loadout.tool === 'lbucket';
+  }
+
   setLoadout(lo) {
     this.physics.releaseAll();
     this.ex.setLoadout(lo);
@@ -717,7 +728,7 @@ export class Game {
     const stranded = !!old.engine.drowned || old.tilt > 0.87;
     this.physics.releaseAll();
     old.dispose();
-    this.ex = new Excavator(this.env, { machine: setup.machine, livery: setup.livery, loadout: setup.loadout, x, z, yaw });
+    this.ex = createMachine(this.env, { machine: setup.machine, livery: setup.livery, loadout: setup.loadout, x, z, yaw }, Excavator);
     this.ex.engine.hours = engine.hours;
     if (stranded) {
       const spot = this._recoverySpot(this.ex.planBounds());

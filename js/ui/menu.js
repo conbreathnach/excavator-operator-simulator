@@ -4,6 +4,7 @@
 import { MAPS, mapById } from '../world/maps.js';
 import {
   MACHINES, LIVERIES, TOOL_TYPES, toolSizes, toolTypeById, TILTROTATOR_CLASSES, THUMB_CLASSES, describeLoadout, machineById,
+  VEHICLES, MACHINE_GROUPS,
 } from '../machine/specs.js';
 import { controlHelp } from '../core/input.js';
 import { timeAgo } from '../core/save.js';
@@ -94,6 +95,7 @@ function dialog(title, { side = false, cls = '' } = {}) {
 }
 
 export function machineFacts(m) {
+  if (m.tools) return vehicleFacts(m);
   const reach = m.boom.len + m.stick.len + m.bucketR * 0.9 + 0.35 * m.s;
   const facts = [`${m.mass} t`, `${m.power} kW`, `reach ≈ ${reach.toFixed(1)} m`, `breakout ${m.maxDigForce} kN`];
   const feat = [];
@@ -103,6 +105,57 @@ export function machineFacts(m) {
   if (m.track.rubber) feat.push('rubber tracks');
   if (m.house.zeroTail) feat.push('zero tail swing');
   return { facts, feat };
+}
+
+function vehicleFacts(m) {
+  const I = m.impl || {}, d = m.drive || {};
+  const n = (v) => (v >= 20 ? Math.round(v) : v >= 2 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100);
+  const facts = [`${m.mass} t`];
+  if (d.vHigh) facts.push(`${Math.round(d.vHigh * 3.6)} km/h`);
+  if (m.kind === 'loader' || (m.kind === 'tele' && I.cap)) facts.push(`bucket ${n(I.cap)} m³`);
+  if (m.kind === 'tele') facts.push(`lift ${(I.base + I.ext * 0.55).toFixed(0)} m`);
+  if (I.forkCap) facts.push(`forks ${I.forkCap >= 10000 ? (I.forkCap / 1000).toFixed(0) + ' t' : Math.round(I.forkCap / 50) * 50 + ' kg'}`);
+  if (m.kind === 'dump') facts.push(`body ${n(I.cap)} m³`);
+  if (m.kind === 'dozer') facts.push(`blade ${n(I.bw)} m`);
+  if (m.kind === 'grader') facts.push(`moldboard ${n(I.bw)} m`);
+  if (m.kind === 'crane') facts.push(`${I.capMax / 1000} t max`, `boom ${(I.base + I.ext).toFixed(0)} m`);
+  if (m.kind === 'tower') facts.push(`${I.capMax / 1000} t max`, `jib ${I.jib} m`, `${I.mast} m high`);
+  const feat = [];
+  const steer = { skid: 'skid steer', artic: 'articulated', all: 'four-wheel steer', rear: 'rear-wheel steer', front: 'front steer' }[d.steer];
+  if (d.type === 'tracks') feat.push(m.trk && m.trk.rubber ? 'rubber tracks' : 'steel tracks');
+  else if (steer && d.type === 'wheels') feat.push(steer);
+  if (m.kind === 'dozer') feat.push(I.shanks > 1 ? `${I.shanks}-shank ripper` : 'single-shank ripper');
+  if (m.kind === 'crane') feat.push('outriggers');
+  if (m.kind === 'tower') feat.push('fixed on site');
+  if (m.cab && m.cab.canopy) feat.push('canopy');
+  return { facts, feat };
+}
+
+// every machine, excavators first, then the other machines in their groups
+function machineCards(selected, onpick) {
+  const wrap = h('div');
+  const cards = [];
+  const section = (title, list) => {
+    const grid = h('div', { class: 'grid machines' });
+    for (const m of list) {
+      if (!m) continue;
+      const { facts, feat } = machineFacts(m);
+      const card = h('div', { class: 'card' + (m.id === selected ? ' sel' : ''), 'data-f': '' },
+        h('h3', null, (m.icon ? m.icon + ' ' : '') + m.name), h('p', null, m.desc),
+        h('div', { class: 'stats' }, ...facts.map((f) => h('span', { class: 'tag y' }, f)), ...feat.map((f) => h('span', { class: 'tag' }, f))));
+      card.addEventListener('click', () => {
+        for (const c of cards) c.classList.remove('sel');
+        card.classList.add('sel');
+        onpick(m);
+      });
+      cards.push(card);
+      grid.append(card);
+    }
+    wrap.append(h('div', { class: 'section-title' }, title), grid);
+  };
+  section('Excavators', MACHINES);
+  for (const g of MACHINE_GROUPS) section(g.name, g.ids.map((id) => VEHICLES.find((v) => v.id === id)));
+  return wrap;
 }
 
 export class MenuUI {
@@ -347,23 +400,12 @@ export class MenuUI {
     };
     const renderMachine = () => {
       const wrap = h('div');
-      wrap.append(h('div', { class: 'section-title' }, 'Machine'));
-      const grid = h('div', { class: 'grid machines' });
-      for (const m of MACHINES) {
-        const { facts, feat } = machineFacts(m);
-        const card = h('div', { class: 'card' + (m.id === setup.machine ? ' sel' : ''), 'data-f': '' },
-          h('h3', null, m.name), h('p', null, m.desc),
-          h('div', { class: 'stats' }, ...facts.map((f) => h('span', { class: 'tag y' }, f)), ...feat.map((f) => h('span', { class: 'tag' }, f))));
-        card.addEventListener('click', () => {
-          setup.machine = m.id;
-          for (const c of grid.children) c.classList.remove('sel');
-          card.classList.add('sel');
-          fixLoadout(setup);
-          preview();
-        });
-        grid.append(card);
-      }
-      wrap.append(grid, h('div', { class: 'section-title' }, 'Paint'));
+      wrap.append(machineCards(setup.machine, (m) => {
+        setup.machine = m.id;
+        fixLoadout(setup);
+        preview();
+      }));
+      wrap.append(h('div', { class: 'section-title' }, 'Paint'));
       wrap.append(liveryPicker(setup.livery, (id) => { setup.livery = id; preview(); }));
       return wrap;
     };
@@ -436,20 +478,7 @@ export class MenuUI {
     const setup = { ...cur, loadout: { ...cur.loadout } };
     const d = dialog('Change machine', { side: true });
     const body = h('div', { class: 'dialog-body' });
-    const grid = h('div', { class: 'grid machines' });
-    for (const m of MACHINES) {
-      const { facts, feat } = machineFacts(m);
-      const card = h('div', { class: 'card' + (m.id === setup.machine ? ' sel' : ''), 'data-f': '' },
-        h('h3', null, m.name), h('p', null, m.desc),
-        h('div', { class: 'stats' }, ...facts.map((f) => h('span', { class: 'tag y' }, f)), ...feat.map((f) => h('span', { class: 'tag' }, f))));
-      card.addEventListener('click', () => {
-        setup.machine = m.id;
-        for (const c of grid.children) c.classList.remove('sel');
-        card.classList.add('sel');
-        fixLoadout(setup);
-      });
-      grid.append(card);
-    }
+    const grid = machineCards(setup.machine, (m) => { setup.machine = m.id; fixLoadout(setup); });
     body.append(h('p', { class: 'note' }, 'The new machine is delivered where you are parked. Dug ground and everything on site stays as it is.'),
       grid, h('div', { class: 'section-title' }, 'Paint'), liveryPicker(setup.livery, (id) => { setup.livery = id; }));
     d.foot.append(btn('Cancel', '', () => this.pop()), btn('Swap machine', 'primary', () => this.ctx.applyMachine(setup), { 'data-first': '' }));
@@ -579,12 +608,17 @@ function liveryPicker(value, onchange) {
 export function fixLoadout(setup) {
   const m = machineById(setup.machine);
   const lo = setup.loadout;
+  if (m.tools) { // wheel loaders, dozers, cranes…: their own implements, no sizes or options
+    if (!m.tools.includes(lo.tool)) lo.tool = m.tools[0];
+    lo.size = 1; lo.tilt = false; lo.thumb = false;
+    return;
+  }
   if (lo.tool === 'none') { // the attachment was set down on site: the bare coupler stays bare
     lo.thumb = false;
     if (lo.tilt && !TILTROTATOR_CLASSES.includes(m.klass)) lo.tilt = false;
     return;
   }
-  if (!toolSizes(lo.tool, m.klass)) { lo.tool = 'bucket'; }
+  if (!toolSizes(lo.tool, m.klass) || !TOOL_TYPES.some((t) => t.id === lo.tool)) { lo.tool = 'bucket'; }
   const sizes = toolSizes(lo.tool, m.klass);
   if (!sizes.includes(lo.size)) lo.size = sizes[Math.min(1, sizes.length - 1)];
   if (lo.tilt && !TILTROTATOR_CLASSES.includes(m.klass)) lo.tilt = false;
@@ -596,6 +630,28 @@ function attachmentPicker(setup, onchange) {
   const m = machineById(setup.machine);
   const lo = setup.loadout;
   fixLoadout(setup);
+  if (m.tools) {
+    const grid = h('div', { class: 'grid tools' });
+    const sum = h('div', { class: 'loadout-sum' });
+    const cards = m.tools.map((id) => {
+      const t = toolTypeById(id);
+      const desc = id === 'forks' ? 'Pallet forks on the quick coupler: lift pallets of bricks, blocks and pipes. Mind the load chart.' : t.desc;
+      const card = h('div', { class: 'card' + (id === lo.tool ? ' sel' : ''), 'data-f': '' }, h('div', { class: 'ico' }, t.icon), h('h3', null, t.name), h('p', null, desc));
+      card.addEventListener('click', () => {
+        lo.tool = id;
+        for (const c of cards) c.classList.remove('sel');
+        card.classList.add('sel');
+        sum.innerHTML = '';
+        sum.append(h('span', { class: 'note' }, 'Fitted: '), h('b', null, describeLoadout(lo)));
+        onchange();
+      });
+      return card;
+    });
+    grid.append(...cards);
+    sum.append(h('span', { class: 'note' }, 'Fitted: '), h('b', null, describeLoadout(lo)));
+    wrap.append(h('div', { class: 'section-title' }, `Implements for the ${m.name}`), grid, sum);
+    return wrap;
+  }
   const sizeBox = h('div');
   const optBox = h('div', { class: 'tog-list' });
   const sum = h('div', { class: 'loadout-sum' });
