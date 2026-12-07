@@ -71,7 +71,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - ripper tooth and root rake;
   - compaction plate and compaction wheel (roll the wheel along a trench to firm the backfill);
   - lifting magnet;
-  - vacuum lifter: A switches the pump on and lifts pipes, kerbs, slabs and blocks off their top face; B lets go;
+  - vacuum lifter: A switches the pump on and lifts pipes, steel plates and beams, manhole rings, concrete blocks, barriers and drums off their top face; B lets go;
   - lifting hook: A hooks the nearest load on its chain, or lets it go; B lets it go.
 - Sizes to suit each machine.
 - Tiltrotator (tilt ±40°, endless rotation) on the 3 t mini and the compact to heavy machines. It combines with every attachment, for example pallet forks on a tiltrotator.
