@@ -546,7 +546,7 @@ export class Game {
 
   // ---------------------------------------------------------------- recovery
   // A recovery crane lifts the machine and sets it back on its tracks on firm, level, open
-  // ground nearby, house straight and arm tucked. Whatever was in the bucket spills first.
+  // ground nearby, house straight and arm parked. Whatever was in the bucket spills first.
   recoverMachine() {
     const ex = this.ex, from = ex.p.clone();
     this.physics.releaseAll();

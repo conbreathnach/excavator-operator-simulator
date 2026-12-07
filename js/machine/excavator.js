@@ -221,7 +221,7 @@ export class Excavator {
     for (const c of this.contacts) { c.dt = c.dl = 0; }
     this._poseLocal();
     for (let i = 0; i < 40; i++) this._stepBase(1 / 240, true);
-    this._safeArmPose();
+    this._parkArm();
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     for (const p of this.probes) p.init = false;
     this.work.resetMotion();
@@ -239,40 +239,45 @@ export class Excavator {
     this._vPrev.copy(this.v); this._wPrev.copy(this.w);
   }
 
-  // raise the boom until the attachment clears the ground (spawning / restoring)
-  _safeArmPose() {
-    const q = this.q, t = this.env.terrain;
+  // the arm as an operator leaves it parked (spawning, recovery, a new machine): stick in, bucket
+  // curled, boom lowered until the attachment hangs just clear of the ground in front, the site's
+  // own ground under it or, with `level`, flat ground level with the tracks. Only the parts the
+  // boom carries count: the tracks and the house sit on the ground whatever the arm does.
+  _parkArm(level = false) {
+    const q = this.q, t = this.env.terrain, L = this.limits, s = this.spec.s || 1;
     const clearance = () => {
+      this._poseLocal();
       let worst = 1e9;
       for (const pr of this.probes) {
-        if (pr.kind === 'house') continue;
+        if (!pr.chain.includes('boom')) continue;
+        if (level) { worst = Math.min(worst, pr.pb.y - pr.r); continue; }
         _r.copy(pr.pb).applyQuaternion(this.R).add(this.p);
         worst = Math.min(worst, _r.y - pr.r - t.heightAt(_r.x, _r.z));
       }
       return worst;
     };
-    this._poseLocal();
-    if (clearance() > 0.12) return;
-    for (let b = this.limits.boom[0]; b <= this.limits.boom[1]; b += 0.02) {
+    for (const k in this.qd) this.qd[k] = 0;
+    q.stick = clamp(-1.35, L.stick[0], L.stick[1]);
+    q.bucket = clamp(-1.3, L.bucket[0], L.bucket[1]);
+    const gap = Math.max(0.2, 0.3 * s);
+    for (let b = L.boom[0]; b <= L.boom[1]; b += 0.01) {
       q.boom = b;
-      this._poseLocal();
-      if (clearance() > 0.15) return;
+      if (clearance() > gap) return;
     }
+    q.boom = L.boom[1];
+    this._poseLocal();
   }
 
-  // the pose a machine is delivered in (house straight, arm tucked), ready to be lifted by a
-  // recovery crane; leaves the rig posed in the base frame so planBounds() can be read
+  // the pose a recovery crane sets a machine down in (house straight, arm parked as it will be
+  // on level ground); leaves the rig posed in the base frame so planBounds() can be read
   tuck() {
-    const q = this.q, L = this.limits;
+    const q = this.q;
     for (const k in this.qd) this.qd[k] = 0;
     q.swing = 0; q.offset = 0; q.tilt = 0;
-    q.boom = clamp(0.3, L.boom[0], L.boom[1]);
-    q.stick = clamp(-1.75, L.stick[0], L.stick[1]);
-    q.bucket = clamp(-0.9, L.bucket[0], L.bucket[1]);
     this.v.set(0, 0, 0); this.w.set(0, 0, 0);
     this._settleDynamics();
     for (const c of this.contacts) { c.dt = c.dl = 0; c.on = false; c.fn = 0; }
-    this._poseLocal();
+    this._parkArm(true);
   }
 
   // the machine's plan in its own frame (x across, z along, forward is -z) after _poseLocal:
