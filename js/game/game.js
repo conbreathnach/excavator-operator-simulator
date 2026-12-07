@@ -627,10 +627,19 @@ export class Game {
     const old = this.ex;
     const x = old.p.x, z = old.p.z, yaw = old.yaw;
     const engine = { hours: old.engine.hours };
+    // the old one on its side or drowned: the low-loader drops the new one off on firm, dry ground nearby
+    const stranded = !!old.engine.drowned || old.tilt > 0.87;
     this.physics.releaseAll();
     old.dispose();
     this.ex = new Excavator(this.env, { machine: setup.machine, livery: setup.livery, loadout: setup.loadout, x, z, yaw });
     this.ex.engine.hours = engine.hours;
+    if (stranded) {
+      const spot = this._recoverySpot(this.ex.planBounds());
+      this.ex.place(spot.x, spot.z, spot.yaw);
+      this.overturnT = 0;
+      this._floodT = 0;
+      this._wadeWarn = 0;
+    }
     this.physics.setMachine(this.ex);
     this.yard.onMachine();
     this.emit('machine', this.ex);
