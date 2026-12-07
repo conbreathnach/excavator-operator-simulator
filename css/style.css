@@ -228,7 +228,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border: 1px soli
 .hud-info { position: absolute; left: calc(12px + var(--safe-l)); top: calc(10px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 11px; font-size: 12.5px; color: var(--muted); max-width: 60vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-info b { color: var(--text); }
-.hud-toasts { position: absolute; left: 50%; top: calc(12px + var(--safe-t)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.hud-toasts { position: absolute; left: 50%; top: calc(48px + var(--safe-t)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .hud-toasts .toast { opacity: 0; transform: translateY(-6px); transition: opacity 0.3s, transform 0.3s; animation: none; }
 .hud-toasts .toast.show { opacity: 1; transform: none; }
 .hud-gauges { position: absolute; left: calc(12px + var(--safe-l)); bottom: calc(12px + var(--safe-b)); background: var(--bg); border: 1px solid var(--line);

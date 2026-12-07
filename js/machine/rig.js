@@ -1,6 +1,7 @@
 // Visual rig: assembles the machine model with its coupler / tiltrotator / tool / thumb and
 // poses every part (cylinders, links, hoses, tracks) from the joint state.
 import * as THREE from 'three';
+import { disposeTree } from '../gfx/dispose.js';
 import { ArmGeometry } from './linkage.js';
 import { buildExcavatorModel } from './excavatorModel.js';
 import { buildTool, buildCoupler, buildTiltrotator, buildThumb, toolDims } from './attachments.js';
@@ -33,7 +34,7 @@ export class ExcavatorRig {
       const p = this[k];
       if (p && p.group) {
         p.group.parent && p.group.parent.remove(p.group);
-        p.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+        disposeTree(p.group, true);
       }
       this[k] = null;
     }

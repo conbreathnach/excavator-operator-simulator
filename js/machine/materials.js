@@ -1,5 +1,6 @@
 // Shared materials for machines and props.
 import * as THREE from 'three';
+import { markShared } from '../gfx/dispose.js';
 import { paintGrime, steelTexture, rubberTexture, treadPlate, textTexture } from '../gfx/textures.js';
 
 let cache = null;
@@ -75,5 +76,8 @@ export function getMaterials() {
     interior: bounceLit(new THREE.MeshLambertMaterial({ vertexColors: true })),
     decal: (text, color = '#111', w = 512, h = 128, size = 84) => new THREE.MeshLambertMaterial({ map: textTexture(text, { color, w, h, size, italic: true }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
+  // every machine uses these: a machine or tool going away leaves them be (decals are its own)
+  markShared(env);
+  for (const k in cache) if (cache[k] && cache[k].isMaterial) markShared(cache[k]);
   return cache;
 }

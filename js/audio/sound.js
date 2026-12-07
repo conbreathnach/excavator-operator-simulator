@@ -368,6 +368,10 @@ export class Sound {
     this.uiBus.gain.setTargetAtTime(v.effects * 0.6, t, 0.05);
   }
 
+  // back to the menu: let go of the old site's machine (and with it the whole old site), the next
+  // site sets its own
+  release() { this.ex = null; this._pendingMachine = null; }
+
   // engine voice for this machine: cylinder count and resonances by size
   setMachine(ex) {
     if (!this.ready) { this._pendingMachine = ex; return; }

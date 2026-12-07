@@ -173,13 +173,19 @@ export class Hud {
       this.gradeBox.style.display = '';
       this.gradeBox.innerHTML = `<span>GRADE</span><b>${rel >= 0 ? '+' : ''}${rel.toFixed(2)} m</b><small>reach ${w.reach.toFixed(1)} m</small>`;
     } else this.gradeBox.style.display = 'none';
-    // inclinometer
+    // inclinometer: a bubble in a dish on the dashboard, so it reads in the cab's own frame
+    // (whichever way the house is slewed) and runs to the high side: nose up, it goes forward.
+    // Green inside about 8 degrees, amber to about 21, red beyond
     const deg = (ex.tilt * 180) / Math.PI;
     if (deg > 6) {
       this.incl.style.display = '';
-      const up = ex.root.up.clone().applyQuaternion(ex.R);
+      const hq = ex.houseQuat(this._hq || (this._hq = ex.R.clone())).invert();
+      const up = (this._up || (this._up = ex.root.up.clone())).set(0, 1, 0).applyQuaternion(hq);
+      let bx = up.x * 70, by = up.z * 70;
+      const bl = Math.hypot(bx, by);
+      if (bl > 26) { bx *= 26 / bl; by *= 26 / bl; }
       const bub = this.q('.incl-bub');
-      bub.style.transform = `translate(${(-up.x * 120).toFixed(1)}px, ${(up.z * 120).toFixed(1)}px)`;
+      bub.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
       this.q('.incl-txt').textContent = `${deg.toFixed(0)}°`;
       this.incl.classList.toggle('danger', deg > 20);
     } else this.incl.style.display = 'none';

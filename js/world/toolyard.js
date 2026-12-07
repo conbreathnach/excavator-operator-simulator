@@ -3,6 +3,7 @@
 // up on a parked attachment's pins, to lock onto it. A few spares for the machine wait in a row on
 // timber sleepers near the start.
 import * as THREE from 'three';
+import { disposeTree } from '../gfx/dispose.js';
 import { buildTool } from '../machine/attachments.js';
 import { toolSizes, toolTypeById, describeLoadout } from '../machine/specs.js';
 import { RNG } from '../core/rng.js';
@@ -100,7 +101,7 @@ export class ToolYard {
     const i = this.items.indexOf(it);
     if (i >= 0) this.items.splice(i, 1);
     it.group.parent && it.group.parent.remove(it.group);
-    it.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    disposeTree(it.group, true);
     this._unbox(it);
   }
 

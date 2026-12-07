@@ -1,6 +1,7 @@
 // Lamps and the cab monitor: roof and boom work lights that really light the dig at night, the
 // rotating beacon, lens glows, and the machine display on the right-hand pillar.
 import * as THREE from 'three';
+import { markShared } from '../gfx/dispose.js';
 import { getMaterials } from './materials.js';
 import { describeLoadout } from './specs.js';
 
@@ -23,6 +24,7 @@ function glowTexture() {
   x.fillRect(0, 0, 64, 64);
   glowTex = new THREE.CanvasTexture(c);
   glowTex.colorSpace = THREE.SRGBColorSpace;
+  markShared(glowTex);
   return glowTex;
 }
 

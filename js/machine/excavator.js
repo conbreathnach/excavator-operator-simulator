@@ -4,6 +4,7 @@
 // lifted, tipped and walked with the bucket), contact probes on the house, arm and tools,
 // and the coupling between contact loads and the hydraulics (stall / relief).
 import * as THREE from 'three';
+import { disposeTree } from '../gfx/dispose.js';
 import { ExcavatorRig } from './rig.js';
 import { machineById, LIVERIES, defaultLoadout } from './specs.js';
 import { clamp, damp } from '../core/util.js';
@@ -109,6 +110,7 @@ export class Excavator {
     this.press = { boom: 0, stick: 0, bucket: 0, swing: 0 };
     this.stall = { boom: 1, stick: 1, bucket: 1, swing: 1 };
     this.tauExt = { swing: 0, boom: 0, stick: 0, bucket: 0, blade: 0, tilt: 0, thumb: 0 };
+    this.tauPush = 0; // boom torque from what the arm is pushing on (not its own weight)
     this.extForces = [];
     this._Rinv = new THREE.Quaternion();
     this._iScale = 1;
@@ -345,7 +347,11 @@ export class Excavator {
     // horsepower control: above ~45 % of relief pressure the pump trades flow for pressure
     const hp = (j) => clamp(0.45 / Math.max(0.45, this.press[j]), 0.35, 1);
     const want = this._want || (this._want = { boom: 0, stick: 0, bucket: 0 });
-    want.boom = cushion('boom', tBoom * st.boom * hp('boom'));
+    // boom down in free air drops on its own weight (the regeneration valve recycles the oil);
+    // pushed into the ground or jacking the machine up it only has one pump's flow into the
+    // rod side, so it goes at about half the speed and the machine rises slowly and heavily
+    const push = c.boom < 0 ? clamp(this.tauPush / (0.09 * this._tmax().boom), 0, 1) : 0;
+    want.boom = cushion('boom', tBoom * st.boom * hp('boom') * (1 - 0.42 * push));
     want.stick = cushion('stick', tStick * st.stick * hp('stick'));
     want.bucket = cushion('bucket', tBucket * st.bucket * hp('bucket'));
     // then the arm only speeds up and slows down as fast as the cylinders can swing its inertia:
@@ -988,6 +994,7 @@ export class Excavator {
       for (const j of pr.chain) addT(j, pr.pb, pr.fAcc);
     }
     for (const ef of this.extForces) for (const j of ef.chain || CHAIN) addT(j, ef.pb, ef.f);
+    this.tauPush = tau.boom;
     // gravity of the arm parts and the payload (base frame)
     _q1.copy(this.R).invert();
     const g = V(0, -GRAV, 0).applyQuaternion(_q1);
@@ -1099,7 +1106,7 @@ export class Excavator {
   dispose() {
     this.env.scene.remove(this.root);
     this.work.dispose();
-    this.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    disposeTree(this.root, true);
   }
 }
 

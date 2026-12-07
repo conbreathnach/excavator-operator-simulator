@@ -9,6 +9,7 @@
 //    falling curtain of soil (gfx/soilstream.js), rubble as lumps.
 //  * Auxiliary hydraulics: thumb, grapple, hammer, auger, compaction plate, magnet, shake.
 import * as THREE from 'three';
+import { markShared } from '../gfx/dispose.js';
 import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
 import { clamp, damp, smoothstep } from '../core/util.js';
 import { offsetPath } from './attachments.js';
@@ -70,7 +71,7 @@ function resample(path, step) {
 
 let fillMat = null;
 function getFillMaterial() {
-  if (!fillMat) fillMat = soilMaterial(128, 66, true);
+  if (!fillMat) fillMat = markShared(soilMaterial(128, 66, true));
   return fillMat;
 }
 
@@ -186,7 +187,7 @@ class FillMesh {
 let clodMat = null;
 class InflowClods {
   constructor(parent) {
-    if (!clodMat) clodMat = soilMaterial(64, 67, false);
+    if (!clodMat) clodMat = markShared(soilMaterial(64, 67, false));
     this.max = 56;
     const m = new THREE.InstancedMesh(clodGeometry(), clodMat, this.max);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

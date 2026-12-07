@@ -1,6 +1,7 @@
 // Menu backdrop: the selected machine parked on a dealer's yard, slowly orbited by the camera.
 // Doubles as the live preview while choosing machine, livery and attachments.
 import * as THREE from 'three';
+import { disposeTree } from '../gfx/dispose.js';
 import { Sky } from '../gfx/sky.js';
 import { groundTexture2D } from '../gfx/textures.js';
 import { ExcavatorRig } from '../machine/rig.js';
@@ -88,7 +89,7 @@ export class Showroom {
   _disposeRig() {
     if (!this.rig) return;
     this.scene.remove(this.rig.root);
-    this.rig.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    disposeTree(this.rig.root, true);
     this.rig = null;
   }
 
@@ -142,9 +143,6 @@ export class Showroom {
     c.removeEventListener('pointerdown', this._down);
     removeEventListener('pointermove', this._move);
     removeEventListener('pointerup', this._up);
-    this.scene.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose && o.material.dispose(); }
-    });
+    disposeTree(this.scene);
   }
 }

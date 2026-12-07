@@ -304,6 +304,7 @@ async function quit(save) {
   if (sitemap) { sitemap.dispose(); sitemap = null; }
   if (game) { game.dispose(); game = null; window.__game = null; }
   sound.silence();
+  sound.release();
   touch.setVisible(false);
   document.body.classList.remove('touch');
   ensureShowroom();

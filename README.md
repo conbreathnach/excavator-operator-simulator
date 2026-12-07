@@ -78,7 +78,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - the counterweight balances the arm the way it does on a real machine, so each one lifts about what its lift chart says before it starts to tip (for example around 6 t at 6 m out to the side on the 21 t machine). Over the side it tips sooner than over the front, and on a slope sooner still;
   - near the limit the cab monitor beeps and the HUD shows **⚠ OVERLOAD** while the load hangs free. Set it down, bring it in closer, or turn over the tracks;
   - lift too much and it tips. If it goes right over, a recovery crane sets it back on its tracks on level ground nearby (pause menu → **Recover machine**, which also gets you out of a hole you can't climb out of);
-  - use the arm as a lever, pushing the bucket down to raise the front of the tracks. Push too hard and too far and it will stand on its counterweight.
+  - use the arm as a lever, pushing the bucket down to raise the front of the tracks. The boom drops quickly through the air on its own weight, but pushing against the ground it only has the pump's oil, so the machine comes up slowly and heavily. Push too hard and too far and it will stand on its counterweight.
 - A working dozer blade on the mini, compact and midi:
   - standing still, press it down and it lifts the front of the machine, like a foot;
   - set it level with the tracks and drive, and it shaves off bumps and pushes loose spoil ahead of it;
@@ -114,7 +114,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - Time of day and weather: sunrise to night, overcast and rain. The work lights light the site at night, and the tippers come in with their headlights on.
 - Rain soaks the ground: it darkens and shines, puddles gather in ruts, scrapes and the bottom of the dig, the tracks lose grip and flick up mud, and clay sticks in the bucket. It dries out again once the rain stops.
 - Rain (or snow on the highlands) gathers on the cab glass, and the wiper sweeps the windscreen: back to back in heavy rain, every few seconds in light rain. The cab has a roof window too, for watching the bucket when it's up high.
-- A site map, a cut/fill view, a grade readout with an adjustable zero, and an inclinometer.
+- A site map, a cut/fill view, a grade readout with an adjustable zero, and an inclinometer. The inclinometer reads like the bubble level on the dash: its bubble runs to the high side, whichever way the cab faces.
 
 **Everything else**
 - Engine, hydraulic, track, breaker, travel alarm and coupler sounds, all synthesised in the browser.

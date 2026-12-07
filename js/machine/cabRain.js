@@ -8,6 +8,7 @@
 // G its coverage and B a random phase. A drop shows once the share of drops back on the glass
 // passes its phase, so after each wipe they come back one by one, in a different order each time.
 import * as THREE from 'three';
+import { markShared } from '../gfx/dispose.js';
 
 const TILE = 0.3; // m of glass per texture tile
 
@@ -50,7 +51,7 @@ function dropTexture(size = 256, n = 110) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.needsUpdate = true;
-  dropTex = t;
+  dropTex = markShared(t);
   return t;
 }
 

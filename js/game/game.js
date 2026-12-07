@@ -1,5 +1,6 @@
 // One running site: world, machine, camera, HUD and the fixed-step simulation loop.
 import * as THREE from 'three';
+import { disposeTree } from '../gfx/dispose.js';
 import { Terrain } from '../world/terrain.js';
 import { TerrainRenderer, createTerrainMaterial } from '../world/terrainMesh.js';
 import { mapById, generateMap, GEN_VERSION } from '../world/maps.js';
@@ -725,6 +726,10 @@ export class Game {
   dispose() {
     this.stop();
     removeEventListener('resize', this._resize);
+    // everything on the GPU goes with it, textures too (the procedural ground, scenery, water,
+    // decals, particle sprites...), swept while it is all still in the scene: the parts below take
+    // their own groups out as they go. Shared ones the menu uses again are simply uploaded again
+    disposeTree(this.scene);
     this.hud.dispose();
     this.ex.dispose();
     this.terrainR.dispose();
@@ -737,10 +742,6 @@ export class Game {
     this.props.dispose();
     this.physics.dispose();
     this.rain.dispose();
-    this.scene.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
-    });
     this.renderer.renderLists.dispose();
   }
 }
