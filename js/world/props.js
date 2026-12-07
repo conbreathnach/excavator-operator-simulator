@@ -954,7 +954,10 @@ export class Props {
     return this.items.map((it) => {
       if (it.gone) return [it.def.key, 0, 0, 0, 0, 0, 0, 1, 1];
       const p = it.prop.body.translation(), r = it.prop.body.rotation();
-      return [it.def.key, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4), +r.w.toFixed(4)];
+      const s = [it.def.key, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4), +r.w.toFixed(4)];
+      // buried: [..., 0, 1, bed heights]
+      if (it.prop.sunk) s.push(0, 1, Array.from(it.prop.sunk.bed, (h) => +h.toFixed(3)));
+      return s;
     });
   }
 
@@ -968,6 +971,7 @@ export class Props {
       b.setTranslation({ x: s[1], y: s[2], z: s[3] }, false);
       b.setRotation({ x: s[4], y: s[5], z: s[6], w: s[7] }, false);
       b.sleep();
+      if (s[9]) this.ph.sink(it.prop, Array.isArray(s[10]) && s[10].length === 5 ? s[10] : null);
     });
     this.update(true);
   }
@@ -978,6 +982,8 @@ export class Props {
     for (const it of this.items) {
       if (it.gone) continue;
       const p = it.prop.body.translation(), r = it.prop.body.rotation();
+      // mostly under the soil: driven and grown over
+      if (it.prop.sunk && this.t.heightAt(p.x, p.z) > p.y) continue;
       _q.set(r.x, r.y, r.z, r.w);
       const fp = this._footprint(it.def, p.x, p.z, _q);
       if (fp.hx < 0.15 && fp.hz < 0.15) continue;

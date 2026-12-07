@@ -17,6 +17,9 @@ const GROUPS_TERRAIN = groups(G_WORLD | G_GROUND, G_PROP);
 const GROUPS_SOFT = groups(G_PROP, G_GROUND);
 // a query that meets every prop shape (soft ones too) and nothing else
 const QUERY_PROPS = groups(G_MACHINE | G_GROUND, G_PROP);
+// buried in the soil: out of the ground's (and lorries') reach, still met by the machine and props
+const GROUPS_SUNK = groups(G_PROP, G_PROP | G_MACHINE);
+const GROUPS_SUNK_SOFT = groups(G_PROP, 0);
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
 
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -43,6 +46,7 @@ export class Physics {
     this.parts = [];
     this.machineForces = [];
     this.holds = [];
+    this.sunk = new Set(); // props buried in the soil
     this.toolLoad = { mass: 0, n: 0, label: '' }; // what the attachment carries (kg), for the HUD
     this.time = 0;
     this._chunkTimer = 0;
@@ -70,6 +74,7 @@ export class Physics {
     this.world.removeCollider(it._col, true);
     it._col = null;
     for (const pr of this.props) {
+      if (pr.sunk) continue;
       const p = pr.body.translation();
       if (Math.abs(p.x - it.x) < pr.radius + 3 && Math.abs(p.z - it.z) < pr.radius + 3) pr.body.wakeUp();
     }
@@ -78,6 +83,7 @@ export class Physics {
   // wake whatever rests within r of a point (the machine was lifted away from it)
   wakeNear(x, z, r) {
     for (const pr of this.props) {
+      if (pr.sunk) continue;
       const p = pr.body.translation();
       if (Math.abs(p.x - x) < r + pr.radius && Math.abs(p.z - z) < r + pr.radius) pr.body.wakeUp();
     }
@@ -132,19 +138,23 @@ export class Physics {
     this._dirtyTimer += dt;
     if (this.dirty.size && this._dirtyTimer > 0.15) {
       this._dirtyTimer = 0;
+      const done = this._done || (this._done = []);
+      done.length = 0;
       for (const key of this.dirty) {
         const ch = this.chunks.get(key);
         if (!ch) continue;
         this.world.removeCollider(ch.collider, false);
         ch.collider = this._chunkCollider(key);
-        this._wakeIn(key);
+        done.push(key);
       }
       this.dirty.clear();
+      if (done.length) this._afterDig(done);
     }
     // keep ground under every object, drop chunks nothing has used for a while
     this._chunkTimer += dt;
     if (this._chunkTimer < 0.25) return;
     this._chunkTimer = 0;
+    this._recordBeds();
     const need = this._need || (this._need = new Set());
     need.clear();
     for (const pr of this.props) {
@@ -165,7 +175,7 @@ export class Physics {
     const keys = this._gKeys || (this._gKeys = new Set());
     for (const pr of this.props) {
       const b = pr.body;
-      if (b.isSleeping()) continue;
+      if (b.isSleeping() || pr.sunk) continue;
       const p = b.translation();
       const ci = Math.floor(t.gx(p.x) / c), cj = Math.floor(t.gz(p.z) / c);
       if (ci >= 0 && cj >= 0 && ci < n && cj < n && !this.chunks.has(cj * n + ci)) {
@@ -184,13 +194,176 @@ export class Physics {
     }
   }
 
-  _wakeIn(key) {
+  // The ground under some chunks has changed: wake whatever rests there. Something lying still that
+  // soil was heaped against is buried where it lies instead (the new heightfield would otherwise
+  // shove it up through the fill, so a pipe laid in a trench ended up on top of the backfill), and
+  // something buried comes free once the soil is dug back down to where it lay, or from under it.
+  _afterDig(keys) {
     const t = this.t, n = t.chunksPerSide, c = t.chunk * t.cell;
-    const x0 = t.wx((key % n) * t.chunk), z0 = t.wz(((key / n) | 0) * t.chunk);
     for (const pr of this.props) {
-      const p = pr.body.translation();
-      if (p.x > x0 - 2 && p.x < x0 + c + 2 && p.z > z0 - 2 && p.z < z0 + c + 2) pr.body.wakeUp();
+      const p = pr.body.translation(), m = Math.max(2, pr.radius + 0.5);
+      let near = false;
+      for (const key of keys) {
+        const x0 = t.wx((key % n) * t.chunk), z0 = t.wz(((key / n) | 0) * t.chunk);
+        if (p.x > x0 - m && p.x < x0 + c + m && p.z > z0 - m && p.z < z0 + c + m) { near = true; break; }
+      }
+      if (!near) continue;
+      if (pr.sunk) { if (this._dugFree(pr)) this.unsink(pr); }
+      else if (this._buried(pr)) this.sink(pr, pr.bed);
+      else pr.body.wakeUp();
     }
+  }
+
+  // ------------------------------------------------------------------ burying
+  // Where a prop meets the ground: under its middle and under the four lowest corners of its bounds
+  // (drawn in a little), as [x, z, underside y] x 5. Null for things without bounds (felled trees).
+  _foot(pr) {
+    const b = pr.def.bbox;
+    if (!b) return null;
+    const S = this._S || (this._S = new Float32Array(15));
+    const cs = this._cs || (this._cs = Array.from({ length: 8 }, () => new THREE.Vector3()));
+    const p = pr.body.translation(), r = pr.body.rotation();
+    _q.set(r.x, r.y, r.z, r.w);
+    for (let i = 0; i < 8; i++) cs[i].set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyQuaternion(_q);
+    cs.sort((u, v) => u.y - v.y);
+    _v.set((b.min.x + b.max.x) / 2, 0, (b.min.z + b.max.z) / 2).applyQuaternion(_q);
+    let yc = 0;
+    for (let i = 0; i < 4; i++) {
+      const k = (i + 1) * 3;
+      S[k] = p.x + cs[i].x + (_v.x - cs[i].x) * 0.2;
+      S[k + 1] = p.z + cs[i].z + (_v.z - cs[i].z) * 0.2;
+      S[k + 2] = p.y + cs[i].y;
+      yc += cs[i].y / 4;
+    }
+    S[0] = p.x + _v.x; S[1] = p.z + _v.z; S[2] = p.y + yc;
+    return S;
+  }
+
+  // not held, not under the machine's hand just now, not a felled tree
+  _canBury(pr) { return !pr.held && !!pr.def.bbox && !(pr.user && pr.user.tree) && !(this.time - (pr.touchT ?? -9) < 0.6); }
+
+  // the ground under every resting prop, remembered while nothing is changing it, so that soil
+  // heaped on later is measured from where the prop lay (rises add up; a lowered bed is followed)
+  _recordBeds() {
+    const t = this.t, n = t.chunksPerSide, c = t.chunk;
+    for (const pr of this.props) {
+      if (pr.sunk || !this._canBury(pr)) continue;
+      const b = pr.body;
+      if (!b.isSleeping()) {
+        const v = b.linvel(), w = b.angvel();
+        if (v.x * v.x + v.y * v.y + v.z * v.z > 0.0025 || w.x * w.x + w.y * w.y + w.z * w.z > 0.01) continue;
+      }
+      const S = this._foot(pr);
+      let dirty = false;
+      for (let i = 0; i < 5 && !dirty; i++) {
+        const ci = Math.floor(t.gx(S[i * 3]) / c), cj = Math.floor(t.gz(S[i * 3 + 1]) / c);
+        dirty = this.dirty.has(cj * n + ci);
+      }
+      if (dirty) continue; // the ground there has changed since its collider was built: keep the last bed
+      const p = b.translation(), at = pr.bedAt;
+      const fresh = !pr.bed || !at || (p.x - at.x) ** 2 + (p.z - at.z) ** 2 > 0.0064 || Math.abs(p.y - at.y) > 0.08;
+      const bed = pr.bed || (pr.bed = new Float32Array(5));
+      for (let i = 0; i < 5; i++) {
+        const h = t.heightAt(S[i * 3], S[i * 3 + 1]);
+        bed[i] = fresh ? h : Math.min(bed[i], h);
+      }
+      if (fresh) pr.bedAt = { x: p.x, y: p.y, z: p.z };
+    }
+  }
+
+  // has soil been heaped against (or onto) this prop since it came to rest?
+  _buried(pr) {
+    const bed = pr.bed, at = pr.bedAt;
+    if (!bed || !at || !this._canBury(pr)) return false;
+    const b = pr.body, p = b.translation();
+    if ((p.x - at.x) ** 2 + (p.z - at.z) ** 2 > 0.0064 || Math.abs(p.y - at.y) > 0.08) return false;
+    if (!b.isSleeping()) {
+      const v = b.linvel(), w = b.angvel();
+      if (v.x * v.x + v.y * v.y + v.z * v.z > 0.04 || w.x * w.x + w.y * w.y + w.z * w.z > 0.25) return false;
+    }
+    const S = this._foot(pr);
+    for (let i = 0; i < 5; i++) if (this.t.heightAt(S[i * 3], S[i * 3 + 1]) > bed[i] + 0.012) return true;
+    return false;
+  }
+
+  // dug back down to where it lay, or undercut
+  _dugFree(pr) {
+    const S = this._foot(pr), bed = pr.sunk.bed;
+    if (!S) return true;
+    let covered = false;
+    for (let i = 0; i < 5; i++) {
+      const d = this.t.heightAt(S[i * 3], S[i * 3 + 1]) - bed[i];
+      if (d < -0.03) return true;
+      if (d > 0.005) covered = true;
+    }
+    return !covered;
+  }
+
+  // Buried: held by the soil where it lies, as a body that doesn't move by itself. It doesn't fall,
+  // the ground doesn't push it, loose things can't shift it, lorries pass over it; the machine
+  // touching it breaks it free (see _digOut). bed: the ground heights it lay on (by default its own
+  // underside, for a buried thing from a saved game).
+  sink(pr, bed) {
+    if (pr.sunk || !this._canBury(pr)) return;
+    const b = pr.body;
+    if (!bed) {
+      const S = this._foot(pr);
+      bed = new Float32Array(5);
+      for (let i = 0; i < 5; i++) bed[i] = S[i * 3 + 2];
+    }
+    pr.sunk = { bed: Float32Array.from(bed) };
+    b.resetForces(false);
+    b.resetTorques(false);
+    b.setLinvel({ x: 0, y: 0, z: 0 }, false);
+    b.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    b.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, false);
+    for (const c of pr.colliders) {
+      c.setCollisionGroups(c._soft ? GROUPS_SUNK_SOFT : GROUPS_SUNK);
+      // (machine parts are kinematic too: let the pair be found, though never solved)
+      c.setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.DEFAULT | RAPIER.ActiveCollisionTypes.KINEMATIC_KINEMATIC);
+    }
+    this.sunk.add(pr);
+  }
+
+  unsink(pr) {
+    if (!pr.sunk) return;
+    pr.sunk = null;
+    pr.bed = null;
+    this.sunk.delete(pr);
+    const b = pr.body;
+    b.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    for (const c of pr.colliders) {
+      c.setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.DEFAULT);
+      c.setCollisionGroups(c._soft ? GROUPS_SOFT : pr.held ? GROUPS_HELD : GROUPS_PROP);
+    }
+    b.wakeUp();
+  }
+
+  // a buried thing the machine has reached is broken free (it is dynamic again for the next step,
+  // so the machine then pushes, lifts or grips it like anything else)
+  _digOut() {
+    const ex = this.ex;
+    if (!this.sunk.size || !ex) return;
+    const W = this.world, by = this.byCollider;
+    // nothing of the machine can reach further from its base than this
+    const reach = ex.arm.Lb + ex.arm.Ls + 4 * (ex.spec.s || 1);
+    let free = null;
+    for (const pr of this.sunk) {
+      const p = pr.body.translation();
+      if ((p.x - ex.p.x) ** 2 + (p.z - ex.p.z) ** 2 > (reach + pr.radius) ** 2) continue;
+      let hit = false;
+      for (const c of pr.colliders) {
+        if (hit) break;
+        W.contactPairsWith(c, (o) => {
+          if (hit) return;
+          const u = by.get(o.handle);
+          if (!u || !u.part) return;
+          W.contactPair(c, o, (man) => { for (let i = 0; i < man.numContacts() && !hit; i++) if (man.contactDist(i) < 0.005) hit = true; });
+        });
+      }
+      if (hit) (free || (free = [])).push(pr);
+    }
+    if (free) for (const pr of free) { pr.touchT = this.time; this.unsink(pr); }
   }
 
   // ------------------------------------------------------------------ props
@@ -209,7 +382,7 @@ export class Physics {
     const vTot = vols.reduce((a, b) => a + b, 0) || 1;
     let fixedFrac = 0, vRest = 0;
     def.shapes.forEach((sh, i) => { if (sh.massFrac != null) fixedFrac += sh.massFrac; else vRest += vols[i]; });
-    const prop = { def, body, colliders: [], user, radius: def.radius || 1, mass: def.mass, volume: def.volume ?? vTot, held: false, wet: 0 };
+    const prop = { def, body, colliders: [], user, radius: def.radius || 1, mass: def.mass, volume: def.volume ?? vTot, held: false, wet: 0, box: def.bbox || solidBounds(def.shapes) };
     def.shapes.forEach((sh, i) => {
       const d = shapeDesc(sh);
       if (!d) return;
@@ -229,12 +402,13 @@ export class Physics {
 
   // let a prop pass through the machine for a while (or stop doing so)
   setPropMachineContact(prop, on) {
-    if (prop.held) return;
+    if (prop.held || prop.sunk) return;
     for (const c of prop.colliders) if (!c._soft) c.setCollisionGroups(on ? GROUPS_PROP : GROUPS_HELD);
   }
 
   removeProp(prop) {
     for (const h of this.holds.slice()) if (h.prop === prop) this.release(h);
+    this.sunk.delete(prop);
     for (const c of prop.colliders) this.byCollider.delete(c.handle);
     this.world.removeRigidBody(prop.body);
     this.props.splice(this.props.indexOf(prop), 1);
@@ -371,6 +545,7 @@ export class Physics {
   }
 
   grab(prop, part, kind, at = 0) {
+    this.unsink(prop);
     const b = prop.body, kb = part.body;
     const pt = b.translation(), pr = b.rotation(), kt = kb.translation(), kr = kb.rotation();
     // the prop's pose in the part's frame, kept by a fixed joint
@@ -441,7 +616,7 @@ export class Physics {
     const t = this.t;
     for (const pr of this.props) {
       const rl = pr.def.roll;
-      if (!rl || pr.held) continue;
+      if (!rl || pr.held || pr.sunk) continue;
       const b = pr.body;
       if (b.isSleeping()) continue;
       const p = b.translation();
@@ -486,7 +661,7 @@ export class Physics {
     const face = _w.set(0, 0, c0.center[2] - c0.h / 2).applyMatrix4(tool.hang.matrixWorld);
     const axis = _v.set(0, 0, -1).transformDirection(tool.hang.matrixWorld);
     for (const pr of this.props) {
-      if (!pr.def.steel || pr.held) continue;
+      if (!pr.def.steel || pr.held || pr.sunk) continue;
       const p = pr.body.translation();
       const dx = p.x - face.x, dy = p.y - face.y, dz = p.z - face.z;
       const along = dx * axis.x + dy * axis.y + dz * axis.z;
@@ -515,10 +690,11 @@ export class Physics {
     this._updateChunks(dt);
     this._guardProps();
     if (this.ex) this._syncMachine();
-    // user forces are reset every step (magnet pull, buoyancy)
+    // user forces are reset every step (magnet pull, buoyancy and the water's drag; torques are kept
+    // apart from forces, and a drag torque left standing builds up into a spin)
     const mf0 = this._magForce || (this._magForce = []);
     for (const pr of mf0) pr.body.resetForces(false);
-    for (const pr of this._wetSet || []) pr.body.resetForces(false);
+    for (const pr of this._wetSet || []) { pr.body.resetForces(false); pr.body.resetTorques(false); }
     mf0.length = 0;
     this._wetSet = [];
     // buoyancy and drag in water
@@ -526,16 +702,30 @@ export class Physics {
     if (wl > -50) {
       for (const pr of this.props) {
         const b = pr.body;
-        if (b.isSleeping()) continue;
-        const p = b.translation(), r = Math.min(pr.radius * 0.6, 0.8);
-        const sub = Math.min(1, Math.max(0, (wl - (p.y - r)) / (2 * r)));
+        if (b.isSleeping() || pr.sunk) continue;
+        const p = b.translation();
+        if (p.y - pr.radius > wl) { pr.wet = 0; continue; }
+        // how much of it is under: by the height of its solid bounds as it lies now (a pallet floats
+        // in the water, not on a cushion its own width above it)
+        const r = b.rotation(), bb = pr.box;
+        _q.set(r.x, r.y, r.z, r.w);
+        let lo = 1e9, hi = -1e9;
+        for (let i = 0; i < 8; i++) {
+          const y = _v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyQuaternion(_q).y;
+          if (y < lo) lo = y;
+          if (y > hi) hi = y;
+        }
+        const span = Math.max(0.05, hi - lo);
+        const sub = Math.min(1, Math.max(0, (wl - p.y - lo) / span));
         pr.wet = sub;
         if (sub <= 0) continue;
         this._wetSet.push(pr);
         const lift = 1000 * 9.81 * pr.volume * sub;
-        b.addForce({ x: 0, y: lift, z: 0 }, true);
         const v = b.linvel(), w = b.angvel(), k = pr.mass * 1.2 * sub;
-        b.addForce({ x: -v.x * k, y: -v.y * k, z: -v.z * k }, true);
+        // bobbing at the surface: the water it pushes about damps it out in a couple of bobs
+        // (about 0.4 of critical damping on its buoyancy spring)
+        const kv = sub < 1 ? Math.min(0.8 * Math.sqrt(((1000 * 9.81 * pr.volume) / span) * pr.mass), pr.mass * 30) : 0;
+        b.addForce({ x: -v.x * k, y: lift - v.y * (k + kv), z: -v.z * k }, true);
         b.addTorque({ x: -w.x * k * 0.3, y: -w.y * k * 0.3, z: -w.z * k * 0.3 }, true);
       }
     }
@@ -544,6 +734,7 @@ export class Physics {
     // the magnet pulls (and picks up what touched it last step) before the world moves
     this._magnet(this._contacts || new Map());
     this.world.step(this.events);
+    this._digOut();
     // contact forces on the machine
     const mf = this.machineForces;
     mf.length = 0;
@@ -558,6 +749,8 @@ export class Physics {
       if (!a || !b) return;
       const mp = a.part || b.part, prop = a.prop || b.prop;
       if (!mp || !prop) return;
+      // nothing the machine is pushing on gets buried
+      prop.touchT = this.time;
       const tf = e.totalForce();
       // totalForce acts on collider2 (pushed away from collider1): flip it to get the push on the part
       const sg = a.part ? -1 : 1;
@@ -654,6 +847,23 @@ export class Physics {
 }
 
 // ------------------------------------------------------------------ shape helpers
+// local bounds of the solid (not soft) shapes
+function solidBounds(shapes) {
+  const bb = new THREE.Box3(), q = new THREE.Quaternion(), P = new THREE.Vector3();
+  const solid = shapes.some((s) => !s.soft) ? shapes.filter((s) => !s.soft) : shapes;
+  for (const sh of solid) {
+    if (sh.type === 'hull') { for (let i = 0; i < sh.points.length; i += 3) bb.expandByPoint(P.set(sh.points[i], sh.points[i + 1], sh.points[i + 2])); continue; }
+    const h = sh.type === 'box' ? sh.half : sh.type === 'ball' ? [sh.r, sh.r, sh.r] : [sh.r, sh.hh, sh.r];
+    if (sh.rot) q.setFromEuler(new THREE.Euler(sh.rot[0], sh.rot[1], sh.rot[2])); else q.identity();
+    for (let i = 0; i < 8; i++) {
+      P.set(i & 1 ? h[0] : -h[0], i & 2 ? h[1] : -h[1], i & 4 ? h[2] : -h[2]).applyQuaternion(q);
+      if (sh.pos) P.x += sh.pos[0], P.y += sh.pos[1], P.z += sh.pos[2];
+      bb.expandByPoint(P);
+    }
+  }
+  return bb;
+}
+
 function staticDesc(c) {
   let d;
   if (c.box) {

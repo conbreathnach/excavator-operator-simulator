@@ -85,6 +85,8 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - lower it while driving and it cuts down to where you set it, until the tracks spin. Lift it a touch to get going again;
   - when the tracks drop into a dip, the blade drops with them and cuts, just as it does on a real machine.
 - Rigid-body objects you can push, lift, grab and stack: pallets of blocks and bricks, pipes, logs, boulders, cones, barriers and drums.
+  - Lay a pipe in a trench and backfill it, and it stays where you laid it, buried. Soil heaped on anything lying still buries it the same way. Dig down to it and the bucket catches it and drags it free.
+  - Things in the water float at their own waterline and settle after a bob or two. Light ones float high, a full drum floats low, and a steel pipe or beam sinks.
 - Trees can be pushed over:
   - push on the trunk with the bucket or the arm; it creaks, leans, and the roots give way bit by bit;
   - a small machine can't shift a big tree, but digging round the root plate weakens it until it falls on its own;
