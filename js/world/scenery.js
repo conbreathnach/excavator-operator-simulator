@@ -1351,7 +1351,7 @@ export class Scenery {
     const lists = { conifer: [], broad: [] };
     const sp = this.info.spawn || { x: 0, z: 0 };
     const clearR = { forest: 24, city: 1e9, countryside: 50, winter: 46, quarry: 88, coast: 40 }[id] ?? 48;
-    const density = ({ forest: 0.034, countryside: 0.006, winter: 0.012, quarry: 0.008, coast: 0.006 }[id] ?? 0.005) * (q === 'low' ? 0.6 : 1);
+    const density = ({ forest: 0.034, countryside: 0.006, winter: 0.012, quarry: 0.008, coast: 0.006 }[id] ?? 0.005) * ({ low: 0.55, medium: 0.85, high: 1, ultra: 1.3 }[q] || 1);
     const step = 3.5;
     for (let z = -t.half + 2; z < t.half - 2; z += step)
       for (let x = -t.half + 2; x < t.half - 2; x += step) {
@@ -1378,7 +1378,7 @@ export class Scenery {
         lists.broad.push([x, 0.15, z, rng.range(7, 10), rng.range(0, TAU), 1]);
       }
     }
-    const nearR = q === 'low' ? 34 : q === 'high' ? 80 : 52;
+    const nearR = { low: 30, medium: 48, high: 80, ultra: 130 }[q] || 48;
     this.nearR2 = nearR * nearR;
     for (const kind of Object.keys(geoms)) {
       const L = lists[kind];
@@ -1419,7 +1419,7 @@ export class Scenery {
 
   _bakeImpostor(g, fmat, box, snow) {
     const renderer = this.renderer;
-    const W = this.quality === 'low' ? 128 : 256;
+    const W = this.quality === 'low' ? 128 : this.quality === 'ultra' ? 512 : 256;
     const H = Math.max(16, Math.round((W * (box.y1 - box.y0)) / (box.hw * 2) / 16) * 16);
     const rt = new THREE.WebGLRenderTarget(W, H, { depthBuffer: true });
     rt.texture.colorSpace = THREE.SRGBColorSpace;
@@ -1454,7 +1454,7 @@ export class Scenery {
 
   _backdropTrees(kind, mixed, impGeo, impMat) {
     const id = this.map.id, rng = this.rng, nz = this.noise, t = this.t;
-    const total = ({ forest: 3200, winter: 1400, countryside: 1300, coast: 600, quarry: 900 }[id] || 600) * (this.quality === 'low' ? 0.5 : 1);
+    const total = ({ forest: 3200, winter: 1400, countryside: 1300, coast: 600, quarry: 900 }[id] || 600) * ({ low: 0.45, medium: 0.8, high: 1, ultra: 1.4 }[this.quality] || 1);
     const ray = new THREE.Raycaster();
     const mesh = this.backdrop;
     mesh.updateMatrixWorld();

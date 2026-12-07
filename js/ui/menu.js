@@ -7,6 +7,7 @@ import {
 } from '../machine/specs.js';
 import { controlHelp } from '../core/input.js';
 import { timeAgo } from '../core/save.js';
+import { PRESETS, PRESET_IDS } from '../core/gfx.js';
 
 export const TIMES = [['Dawn', 6.4], ['Morning', 9], ['Midday', 12.5], ['Afternoon', 15.5], ['Sunset', 19.1], ['Night', 22.5]];
 export const SKIES = [['Clear', 0.04], ['Cloudy', 0.4], ['Overcast', 0.8]];
@@ -35,7 +36,7 @@ const clampI = (i, n) => ((i % n) + n) % n;
 function seg(options, value, onchange, cls = '') {
   const wrap = h('div', { class: 'seg ' + cls });
   const bs = options.map(([label, v]) => {
-    const b = h('button', { 'data-f': '', class: v === value ? 'on' : '' }, label);
+    const b = h('button', { 'data-f': '', 'data-v': String(v), class: v === value ? 'on' : '' }, label);
     b.addEventListener('click', () => {
       for (const x of bs) x.classList.remove('on');
       b.classList.add('on');
@@ -498,9 +499,14 @@ export class MenuUI {
           toggle('Invert look', s.controls.invertLook, (v) => { s.controls.invertLook = v; set(); }),
           toggle('Controller rumble', s.controls.rumble, (v) => { s.controls.rumble = v; set(); }, 'Feel the bucket hit rock and the breaker hammer'))),
       () => h('div', null,
-        field('Graphics quality', seg([['Low', 'low'], ['Medium', 'medium'], ['High', 'high']], s.graphics.quality, (v) => { s.graphics.quality = v; set(); })),
-        h('p', { class: 'note' }, 'Quality changes texture sizes, draw distance and ground detail. It applies when a site is loaded.'),
-        field('Shadows', seg([['Off', 'off'], ['Low', 'low'], ['Medium', 'medium'], ['High', 'high']], s.graphics.shadows, (v) => { s.graphics.shadows = v; set(); })),
+        field('Graphics preset', seg(PRESET_IDS.map((id) => [PRESETS[id].label, id]), s.graphics.quality, (v) => {
+          s.graphics.quality = v;
+          s.graphics.shadows = PRESETS[v].shadows;
+          for (const b of this._shadowSeg.children) b.classList.toggle('on', b.dataset.v === s.graphics.shadows);
+          set();
+        })),
+        h('p', { class: 'note' }, 'Low is for phones and older laptops: no shadows, a shorter view, sparse grass and simpler ground. Ultra is for gaming PCs: sharp shadows, a far view, dense grass and trees and finer models. View distance, ground detail and shadows change at once; trees, grass and model detail when a site is next loaded; anti-aliasing (High and Ultra) when the game is reloaded.'),
+        field('Shadows', (this._shadowSeg = seg([['Off', 'off'], ['Low', 'low'], ['Medium', 'medium'], ['High', 'high'], ['Ultra', 'ultra']], s.graphics.shadows, (v) => { s.graphics.shadows = v; set(); }))),
         range('Resolution scale', s.graphics.renderScale, 0.5, 1.5, 0.05, (v) => { s.graphics.renderScale = v; set(); }, pct),
         h('div', { class: 'tog-list' }, toggle('Automatic resolution', s.graphics.dynRes, (v) => { s.graphics.dynRes = v; set(); }, 'Lowers the resolution a little while the frame rate drops, and brings it back when it recovers')),
         range('Cab field of view', s.graphics.fov, 50, 100, 1, (v) => { s.graphics.fov = v; set(); }, (v) => `${Math.round(v)}°`),

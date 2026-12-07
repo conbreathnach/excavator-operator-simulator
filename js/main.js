@@ -12,6 +12,7 @@ import { Showroom } from './ui/showroom.js';
 import { MenuUI, fixLoadout, randomSeed } from './ui/menu.js';
 import { TouchControls } from './ui/touch.js';
 import { Sound } from './audio/sound.js';
+import { preset } from './core/gfx.js';
 import { SiteMap } from './ui/sitemap.js';
 
 const params = new URLSearchParams(location.search);
@@ -29,14 +30,21 @@ function progress(f, text) {
 
 // ------------------------------------------------------------------ settings
 let settings = loadSettings();
-if (!loadPref('seen', false)) {
-  // first visit on a phone or tablet: start light
-  if (coarse) { settings.graphics.quality = 'low'; settings.graphics.shadows = 'low'; settings.graphics.renderScale = 0.9; }
+if (!loadPref('seen', false) || (settings.graphics.v || 0) < 2) {
+  // first visit (or first since the graphics presets): a phone or tablet starts on Low, anything
+  // else on Medium, with the automatic resolution on
+  const G = settings.graphics;
+  G.quality = coarse ? 'low' : 'medium';
+  G.shadows = preset(G.quality).shadows;
+  G.renderScale = 1;
+  G.dynRes = true;
+  G.v = 2;
   savePref('seen', true);
   saveSettings(settings);
 }
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: 'high-performance' });
+// anti-aliasing is fixed when the page loads: High and Ultra on a desktop
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse && preset(settings.graphics.quality).msaa, powerPreference: 'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -58,7 +66,8 @@ let menuRaf = 0;
 const dynRes = { scale: 1, t: 0, frames: 0 };
 function applyPixelRatio() {
   const g = settings.graphics;
-  const pr = Math.min(devicePixelRatio, 1.5) * g.renderScale * (g.dynRes ? dynRes.scale : 1);
+  const P = preset(g.quality);
+  const pr = Math.min(devicePixelRatio, P.prMax) * P.pr * g.renderScale * (g.dynRes ? dynRes.scale : 1);
   if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) {
     renderer.setPixelRatio(pr);
     renderer.setSize(innerWidth, innerHeight);
@@ -77,9 +86,9 @@ function dynResUpdate(dt) {
   dynRes.t = 0;
   dynRes.frames = 0;
   let s = dynRes.scale;
-  if (fps < 24 && s > 0.5) s = Math.max(0.5, s * 0.85);
-  else if (fps < 40 && s > 0.72) s = Math.max(0.72, s * 0.88);
-  else if (fps > 55 && s < 1) s = Math.min(1, s * 1.1);
+  if (fps < 26 && s > 0.5) s = Math.max(0.5, s * 0.8);
+  else if (fps < 45 && s > 0.62) s = Math.max(0.62, s * 0.9);
+  else if (fps > 57 && s < 1) s = Math.min(1, s * 1.08);
   if (s !== dynRes.scale) { dynRes.scale = s; applyPixelRatio(); }
 }
 
@@ -432,7 +441,7 @@ if (params.get('map') || params.has('play')) {
   if (params.get('thumb')) lo.thumb = params.get('thumb') === '1';
   // a size the chosen attachment doesn't come in (?tool=grading keeps the bucket's) -> its usual one
   fixLoadout({ machine, loadout: lo });
-  if (params.get('q')) settings.graphics.quality = params.get('q');
+  if (params.get('q')) { settings.graphics.quality = params.get('q'); settings.graphics.shadows = preset(params.get('q')).shadows; }
   startGame({
     map: params.get('map') || 'countryside', seed: params.get('seed') || 'groundwork', machine, livery: params.get('liv') || 'yellow', loadout: lo,
     hours: params.get('hours') ? +params.get('hours') : undefined, rain: params.get('rain') ? +params.get('rain') : 0,

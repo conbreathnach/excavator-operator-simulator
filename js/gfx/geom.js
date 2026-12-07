@@ -9,6 +9,11 @@ const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _s = new THREE.Vector3(1, 1, 1);
 
+// Model detail: the graphics preset scales how finely every curve is cut (wheels, pins, hoses,
+// rounded panels, tree trunks...). Set before a site's models are built.
+export const DETAIL = { k: 1 };
+export const sg = (n, min = 3) => Math.max(min, Math.round(n * DETAIL.k));
+
 export function shape(pts) {
   const s = new THREE.Shape();
   s.moveTo(pts[0][0], pts[0][1]);
@@ -21,7 +26,7 @@ export function shape(pts) {
 export function smoothShape(pts, segs = 6, closed = true) {
   const v = pts.map((p) => new THREE.Vector2(p[0], p[1]));
   const curve = new THREE.SplineCurve(closed ? [...v, v[0]] : v);
-  const out = curve.getPoints(pts.length * segs);
+  const out = curve.getPoints(pts.length * sg(segs, 2));
   const s = new THREE.Shape(out);
   return s;
 }
@@ -45,6 +50,7 @@ export function roundedRectShape(w, h, r, cx = 0, cy = 0) {
 // Rounded polygon: each corner gets a fillet of radius r[i] (or single number)
 export function filletShape(pts, r, segs = 4) {
   const n = pts.length;
+  void segs;
   const s = new THREE.Shape();
   for (let i = 0; i < n; i++) {
     const p = pts[i], a = pts[(i - 1 + n) % n], b = pts[(i + 1) % n];
@@ -71,8 +77,8 @@ function extrudeBase(sh, depth, bevel, bevelSegs, curveSegs) {
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: -bevel,
-    bevelSegments: bevelSegs,
-    curveSegments: curveSegs,
+    bevelSegments: sg(bevelSegs, 1),
+    curveSegments: sg(curveSegs, 2),
     steps: 1,
   });
   g.translate(0, 0, -(depth - 2 * bevel) / 2);
@@ -106,7 +112,7 @@ export function extrudeFront(sh, depth, bevel = 0.02, bevelSegs = 2, curveSegs =
 
 // Lathe around Y; profile = [[radius, y], ...]
 export function lathe(profile, segs = 16) {
-  return new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(Math.max(p[0], 1e-4), p[1])), segs);
+  return new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(Math.max(p[0], 1e-4), p[1])), sg(segs, 5));
 }
 export function latheX(profile, segs = 16) {
   const g = lathe(profile, segs);
@@ -121,26 +127,26 @@ export function latheZ(profile, segs = 16) {
 
 export function tube(points, radius, segs = 24, radial = 8, closed = false) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => (p.isVector3 ? p : new THREE.Vector3(p[0], p[1], p[2]))), closed, 'centripetal');
-  return new THREE.TubeGeometry(curve, segs, radius, radial, closed);
+  return new THREE.TubeGeometry(curve, sg(segs, 4), radius, sg(radial, 4), closed);
 }
 
 export function box(w, h, d) { return new THREE.BoxGeometry(w, h, d); }
 export function roundBox(w, h, d, r = 0.03, segs = 2) {
   r = Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
-  return new RoundedBoxGeometry(w, h, d, segs, r);
+  return new RoundedBoxGeometry(w, h, d, sg(segs, 1), r);
 }
-export function cyl(r, h, segs = 16, r2 = r) { return new THREE.CylinderGeometry(r2, r, h, segs); }
+export function cyl(r, h, segs = 16, r2 = r) { return new THREE.CylinderGeometry(r2, r, h, sg(segs, 5)); }
 export function cylX(r, h, segs = 16) { const g = cyl(r, h, segs); g.rotateZ(Math.PI / 2); return g; }
 export function cylZ(r, h, segs = 16) { const g = cyl(r, h, segs); g.rotateX(Math.PI / 2); return g; }
-export function sphere(r, ws = 12, hs = 8) { return new THREE.SphereGeometry(r, ws, hs); }
-export function torus(R, r, rs = 8, ts = 20, arc = Math.PI * 2) { return new THREE.TorusGeometry(R, r, rs, ts, arc); }
+export function sphere(r, ws = 12, hs = 8) { return new THREE.SphereGeometry(r, sg(ws, 5), sg(hs, 3)); }
+export function torus(R, r, rs = 8, ts = 20, arc = Math.PI * 2) { return new THREE.TorusGeometry(R, r, sg(rs, 3), sg(ts, 6), arc); }
 
 // Cylinder from point a to b
 export function cylBetween(a, b, r, segs = 10, r2 = r) {
   const A = a.isVector3 ? a : new THREE.Vector3(...a), B = b.isVector3 ? b : new THREE.Vector3(...b);
   const d = new THREE.Vector3().subVectors(B, A);
   const L = d.length();
-  const g = new THREE.CylinderGeometry(r2, r, L, segs);
+  const g = new THREE.CylinderGeometry(r2, r, L, sg(segs, 5));
   _q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
   _m.compose(_v.copy(A).add(B).multiplyScalar(0.5), _q, _s);
   g.applyMatrix4(_m);

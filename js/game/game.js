@@ -23,6 +23,8 @@ import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
 import { interiorBounce } from '../machine/materials.js';
+import { preset } from '../core/gfx.js';
+import { DETAIL } from '../gfx/geom.js';
 
 // how high the surroundings stand, seen from the site (the sine of the angle): what puddles mirror near the horizon
 const SURROUND = { city: 0.32, quarry: 0.28, forest: 0.26, countryside: 0.09, winter: 0.1, desert: 0.04, coast: 0.05 };
@@ -60,8 +62,11 @@ export class Game {
     const tick = () => new Promise((r) => setTimeout(r, 0));
     this.mapDef = mapById(o.map);
     this.seed = o.seed || 'groundwork';
+    // the graphics preset: model detail is set before anything is built
+    const P = (this.gfx = preset(this.settings.quality));
+    DETAIL.k = P.detail;
     const scene = (this.scene = new THREE.Scene());
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 3000);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, P.view * 1.15 + 60);
     progress(0.08, 'Surveying the site…');
     await tick();
     const terrain = (this.terrain = new Terrain({ N: 1024, cell: 0.2, chunk: 64 }));
@@ -74,9 +79,9 @@ export class Game {
     if (o.terrainChunks) terrain.importChunks(o.terrainChunks);
     progress(0.35, 'Mixing soils…');
     await tick();
-    const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : 512, 7);
+    const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : q === 'ultra' ? 1024 : 512, 7);
     const macro = buildMacroTexture(256, 5);
-    this.terrainMat = createTerrainMaterial(ground, macro);
+    this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ });
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
     this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;
     progress(0.55, 'Building the ground…');
@@ -87,13 +92,14 @@ export class Game {
     progress(0.7, 'Lighting…');
     await tick();
     this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
+    this.sky.setView(P.view, P.fogNear, this.camera);
     this.overcast = o.overcast ?? this.mapDef.sky.overcast;
     this.sky.overcast = this.overcast;
     this.timeFlow = !!o.timeFlow;
     this.fuelScale = 24; // diesel burns 24 times faster than real (Settings → Gameplay → Fuel use)
     this.playTime = o.playTime || 0;
     // rain, or snowfall on the winter site
-    this.rain = new Rain(scene, { count: q === 'low' ? 1500 : q === 'high' ? 3600 : 2600, snow: !!this.mapDef.snow });
+    this.rain = new Rain(scene, { count: { low: 1200, medium: 2400, high: 3600, ultra: 5200 }[q] || 2400, snow: !!this.mapDef.snow });
     this.rainAmount = 0;
     this.setRain(o.rain || 0);
     // how soaked the ground is, and how far the puddles have spread (a site that starts in rain is already wet)
@@ -107,7 +113,7 @@ export class Game {
     this.water = new Water(scene, terrain, this.mapDef, this.sky);
     this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders, head: this.terrainMat.userData.uniforms.uHead, headDir: this.terrainMat.userData.uniforms.uHeadDir });
     // effects
-    this.particles = new SoilParticles(scene, terrain, 700);
+    this.particles = new SoilParticles(scene, terrain, Math.round(700 * P.particles));
     this.dust = new Dust(scene, 160);
     this.particles.dust = this.dust;
     // diesel exhaust from the stack
@@ -226,12 +232,15 @@ export class Game {
       this.acc += dt;
       let n = 0;
       const t0 = performance.now();
-      while (this.acc >= STEP && n < 4) {
-        this.step(STEP);
-        this.acc -= STEP;
+      // behind (a slow frame): one double-length step rather than two, so a device that can't keep
+      // up doesn't spend even longer catching up and fall further behind
+      while (this.acc >= STEP && n < 3) {
+        const h = this.acc >= 2 * STEP ? 2 * STEP : STEP;
+        this.step(h);
+        this.acc -= h;
         n++;
       }
-      if (n === 4) this.acc = 0;
+      if (n === 3) this.acc = 0;
       this.simMs = this.simMs * 0.9 + (performance.now() - t0) * 0.1;
     }
     const ex = this.ex;
@@ -245,7 +254,8 @@ export class Game {
     this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
-    ex.cabRain.update(this.paused ? 0 : dt, this);
+    if (this.gfx.glassRain) ex.cabRain.update(this.paused ? 0 : dt, this);
+    else ex.cabRain.mesh.visible = false;
     if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
     if (!this._lampHint && this.sky.night > 0.6 && !ex.lights && !this.paused) {
       this._lampHint = true;
@@ -273,7 +283,7 @@ export class Game {
     this.water.update(dt);
     this._pressDecor();
     this.decor.update(dt, this.camera.position);
-    this.terrainR.update(this.camera.position.x, this.camera.position.z, 4);
+    this.terrainR.update(this.camera.position.x, this.camera.position.z, this.gfx.buildMs);
     // daylight on the unlit puffs (dust, exhaust, spray)
     const sky = this.sky, lit = Math.min(1, 0.05 + (sky.sun.intensity / 2.6) * Math.max(0, sky.sunDir.y) * 1.4 + sky.hemi.intensity * 0.35);
     this.dust.setLight(lit);
@@ -288,6 +298,12 @@ export class Game {
     this.stream.sync(this.camera, this.sky.sunDir);
     this.hud.update(dt, this);
     this.emit('frame', dt);
+    // medium and low redraw the sun's shadows every other frame
+    const sh = this.sky.sun.shadow;
+    if (this.gfx.shadowEvery > 1) {
+      sh.autoUpdate = false;
+      if ((this._shF = (this._shF || 0) + 1) % this.gfx.shadowEvery === 0) sh.needsUpdate = true;
+    } else sh.autoUpdate = true;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -647,7 +663,12 @@ export class Game {
   // ---------------------------------------------------------------- live changes from the menus
   applySettings(s) {
     const g = s.graphics;
-    this.settings = { ...this.settings, quality: this.settings.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, sway: g.sway, hud: { ...s.hud } };
+    this.settings = { ...this.settings, quality: g.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, sway: g.sway, hud: { ...s.hud } };
+    // what can change on a running site: view distance, ground detail, shadow rate (trees, grass
+    // and model detail follow when a site is next loaded)
+    const P = (this.gfx = preset(g.quality));
+    this.terrainR.setQuality(g.quality);
+    this.sky.setView(P.view, P.fogNear, this.camera);
     this.camRig.fovCab = g.fov;
     this.camRig.autoLook = g.autoLook;
     this.camRig.sway = g.sway ?? 1;

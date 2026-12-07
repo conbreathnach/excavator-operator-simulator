@@ -13,7 +13,8 @@ export const DEFAULTS = {
     swapPedals: false,
   },
   touch: { mode: 'auto', size: 1.0, opacity: 0.85 },
-  graphics: { quality: 'medium', shadows: 'medium', fov: 70, renderScale: 1.0, autoLook: true, dynRes: true, sway: 1.0 },
+  // v: settings from before the graphics presets are moved onto them once
+  graphics: { quality: 'medium', shadows: 'low', fov: 70, renderScale: 1.0, autoLook: true, dynRes: true, sway: 1.0, v: 0 },
   audio: { master: 0.8, engine: 0.8, effects: 0.9, alarms: 0.6, muted: false },
   hud: { levers: true, help: true },
   // fuel: off | normal (a tank lasts an hour or two of play) | real (real diesel use, a tank lasts a working day)

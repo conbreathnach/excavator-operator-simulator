@@ -1,6 +1,7 @@
 // Chunked level-of-detail mesh for the deformable terrain plus its splat shader.
 import * as THREE from 'three';
 import { clamp } from '../core/util.js';
+import { preset } from '../core/gfx.js';
 
 const LOD_STEPS = [1, 2, 4, 8];
 
@@ -37,6 +38,9 @@ function buildIndex(n) {
 
 export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  // low graphics: one texture sample per layer (no side-on sampling of steep faces) and no wet
+  // sheen or puddle reflections
+  if (opts.lq) mat.defines = { TERRAIN_LQ: '' };
   mat.userData.uniforms = {
     uGround: { value: groundTex },
     uMacro: { value: macroTex },
@@ -101,7 +105,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         varying vec3 vMat;
         vec4 layerSample(float layer, vec2 uvT, vec2 uvS, float steep) {
           vec4 c = texture(uGround, vec3(uvT, layer));
+          #ifndef TERRAIN_LQ
           if (steep > 0.02) c = mix(c, texture(uGround, vec3(uvS, layer)), steep);
+          #endif
           return c;
         }`
       )
@@ -169,6 +175,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         float wet = max(smoothstep(uStrata.y + 0.15, uStrata.y - 0.05, vWPos.y), uStrata.z * (1.0 - steep * 0.5));
         float puddle = 0.0;
         float bare = 1.0 - surfW; // worked or dug ground: grass and leaf litter soak it up instead
+        #ifndef TERRAIN_LQ
         if (uStrata.w > 0.002 && bare > 0.05) {
           // water gathers in hollows first (ruts, scrapes, the floor of a dig), then in dips on churned mud
           vec4 mac3 = texture2D(uMacro, vWPos.xz * 0.19 + vec2(0.71, 0.29));
@@ -178,6 +185,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
           float th = mix(1.0, 0.5, uStrata.w);
           puddle = smoothstep(th, th + 0.035, field) * smoothstep(0.972, 0.993, tn.y) * smoothstep(0.35, 0.8, bare);
         }
+        #endif
         gcol *= 1.0 - wet * mix(0.4, 0.2, surfW);
         gcol = mix(gcol, gcol * 0.4 + vec3(0.012, 0.011, 0.008), puddle);
         gcol *= uTint;
@@ -200,6 +208,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         }
         // wet soil has a dull sheen at grazing angles; puddles mirror the sky and glint in the sun
         float wetRefl = wet * mix(0.24, 0.07, surfW) + puddle * 0.8;
+        #ifdef TERRAIN_LQ
+        wetRefl = 0.0;
+        #endif
         if (wetRefl > 0.003) {
           vec3 V = normalize(cameraPosition - vWPos);
           vec3 N = normalize(mix(tn, vec3(0.0, 1.0, 0.0), puddle));
@@ -221,7 +232,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         #include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'terrainSplat2';
+  mat.customProgramCacheKey = () => (opts.lq ? 'terrainSplat2lq' : 'terrainSplat2');
   return mat;
 }
 
@@ -250,14 +261,14 @@ export class TerrainRenderer {
     const n = terrain.chunksPerSide;
     for (let cj = 0; cj < n; cj++) for (let ci = 0; ci < n; ci++) this.chunks.push(new Chunk(ci, cj));
     this.setQuality(quality);
-    this.castShadow = true;
   }
 
   setQuality(q) {
     // distance thresholds for LOD0..2 (beyond -> LOD3)
-    const k = q === 'low' ? 0.6 : q === 'high' ? 1.4 : 1;
+    const P = preset(q), k = P.terrLod;
     this.lodDist = [16 * k, 36 * k, 74 * k];
     this.shadowDist = 30;
+    this.castShadow = P.terrShadow;
   }
 
   chooseLod(ch, cx, cz) {

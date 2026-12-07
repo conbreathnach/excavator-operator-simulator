@@ -395,7 +395,7 @@ export class Decor {
     this.scene = scene;
     this.map = mapDef;
     this.cfg = CFG[mapDef.id] || CFG.countryside;
-    const q = { low: [20, 8, 0.5], medium: [30, 12, 1], high: [40, 16, 1.25] }[quality] || [30, 12, 1];
+    const q = { low: [16, 6, 0.35], medium: [26, 10, 0.8], high: [40, 16, 1.25], ultra: [58, 22, 1.7] }[quality] || [26, 10, 0.8];
     this.R = q[0];
     this.Rn = q[1];
     this.dq = q[2];

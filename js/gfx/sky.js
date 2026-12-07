@@ -111,12 +111,20 @@ export class Sky {
     this.update(0, new THREE.Vector3());
   }
 
+  // how far you can see: the fog closes in there and nothing beyond it is drawn
+  setView(far, near, camera) {
+    this.fogFar = far;
+    this.fogNear = near;
+    if (camera) { camera.far = far * 1.15 + 60; camera.updateProjectionMatrix(); }
+    this.dome.scale.setScalar(Math.min(3000, far * 1.05 + 40));
+  }
+
   setShadowQuality(q) {
     const s = this.sun.shadow;
     if (q === 'off') { this.sun.castShadow = false; return; }
     this.sun.castShadow = true;
-    const size = q === 'high' ? 2048 : q === 'low' ? 512 : 1024;
-    this.shadowSize = q === 'high' ? 30 : q === 'low' ? 16 : 22;
+    const size = { low: 1024, medium: 1024, high: 2048, ultra: 4096 }[q] || 1024;
+    this.shadowSize = { low: 18, medium: 22, high: 30, ultra: 34 }[q] || 22;
     s.mapSize.set(size, size);
     if (s.map) { s.map.dispose(); s.map = null; }
     const c = s.camera;
