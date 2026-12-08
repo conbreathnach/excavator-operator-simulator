@@ -272,7 +272,7 @@ export class Hud {
     const wx = game.rainAmount > 0 ? (game.mapDef.snow ? '🌨' : game.rainAmount > 0.6 ? '🌧' : '🌦') : game.sky.night > 0.5 ? '🌙' : game.overcast > 0.6 ? '☁' : game.overcast > 0.25 ? '⛅' : '☀';
     const ct = `${wx} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
-    const jt = game.jobs ? game.jobs.text : null, jk = jt ? `${jt.title}|${jt.got}|${jt.pay}|${jt.bank}` : '';
+    const jt = game.jobs ? game.jobs.text : null, jk = jt ? `${jt.title}|${jt.got}|${jt.pay}|${jt.bank}|${jt.grade}` : '';
     if (jk !== this._jobK) {
       this._jobK = jk;
       this.job.style.display = jt ? '' : 'none';
@@ -280,7 +280,8 @@ export class Hud {
       if (jt) {
         const s = this.job.querySelectorAll('span');
         s[0].textContent = '📋 ' + jt.title; s[1].textContent = jt.pay;
-        s[2].textContent = jt.got; s[3].textContent = 'account ' + jt.bank;
+        s[2].textContent = jt.got; s[3].textContent = jt.grade || 'account ' + jt.bank;
+        s[3].className = jt.gradeK ? 'gr-' + jt.gradeK : '';
         this.job.querySelector('.jb i').style.width = `${Math.round(jt.f * 100)}%`;
       }
     }

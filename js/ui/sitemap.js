@@ -219,6 +219,20 @@ export class SiteMap {
       ctx.stroke();
       ctx.setLineDash([]);
     }
+    // a pegged-out job: its outline in marking orange
+    const jb = g.jobs && g.jobs.enabled && g.jobs.job;
+    if (jb && jb.k === 'grade') {
+      const c = Math.cos(jb.ry), sn = Math.sin(jb.ry);
+      ctx.strokeStyle = '#ff5a1f';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b], i) => {
+        const [px, py] = this._m(jb.x + a * jb.hx * c + b * jb.hz * sn, jb.z - a * jb.hx * sn + b * jb.hz * c);
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      });
+      ctx.closePath();
+      ctx.stroke();
+    }
     const trk = tsys && tsys.truck;
     if (trk) {
       const Tt = trk.T, [tx0, ty0] = this._m(trk.x, trk.z);

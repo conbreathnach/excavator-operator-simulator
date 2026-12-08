@@ -795,6 +795,7 @@ export class Game {
     this.yard.dispose();
     this.trees.dispose();
     if (this.demo) this.demo.dispose();
+    if (this.jobs) this.jobs.dispose();
     this.props.dispose();
     this.physics.dispose();
     this.rain.dispose();

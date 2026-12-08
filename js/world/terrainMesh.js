@@ -55,6 +55,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uPatchK: { value: opts.patch ? opts.patch[2] : 0 },
     // 1 where the natural surface is itself crushed stone: spread or tipped gravel looks like it
     uGravelSurf: { value: opts.gravelSurf ? 1 : 0 },
+    // a pegged-out job sprayed on the ground: centre and axis (x, z, cos, sin), half sizes, level, on
+    uJobA: { value: new THREE.Vector4(0, 0, 1, 0) },
+    uJobB: { value: new THREE.Vector4(1, 1, 0, 0) },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
     // wet weather: x rain falling (0..1), y time; the sky and sun the wet ground and puddles reflect
     uWet: { value: new THREE.Vector2(0, 0) },
@@ -101,6 +104,8 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform vec3 uPatchB;
         uniform float uPatchK;
         uniform float uGravelSurf;
+        uniform vec4 uJobA;
+        uniform vec4 uJobB;
         uniform vec3 uTint;
         uniform vec2 uWet;
         uniform vec3 uSkyHor;
@@ -192,6 +197,14 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         gcol *= mix(0.84, 1.14, mac.r) * mix(vec3(1.04, 0.98, 0.94), vec3(0.95, 1.0, 1.05), mac.g);
         // big patches, metres across, so a field reads as a field and a yard as a worn yard
         gcol = mix(gcol, gcol * mix(uPatchA, uPatchB, smoothstep(0.25, 0.75, mac.b)), (surfW + hardW) * uPatchK);
+        // the engineer's spray line just outside a pegged-out job, gone where the ground is dug away
+        if (uJobB.w > 0.5) {
+          vec2 dj = vWPos.xz - uJobA.xy;
+          vec2 lj = vec2(dj.x * uJobA.z - dj.y * uJobA.w, dj.x * uJobA.w + dj.y * uJobA.z);
+          float o = max(abs(lj.x) - uJobB.x, abs(lj.y) - uJobB.y) + (mac2.g - 0.5) * 0.03;
+          float paint = smoothstep(0.0, 0.025, o) * (1.0 - smoothstep(0.075, 0.11, o)) * smoothstep(uJobB.z + 0.06, uJobB.z + 0.2, vWPos.y);
+          gcol = mix(gcol, vec3(0.98, 0.3, 0.1), paint * (0.8 + 0.2 * mac2.b));
+        }
         // wet ground below the water table and in rain (uStrata.z); puddles on flat, worked ground (uStrata.w)
         float wet = max(smoothstep(uStrata.y + 0.15, uStrata.y - 0.05, vWPos.y), uStrata.z * (1.0 - steep * 0.5));
         float puddle = 0.0;
