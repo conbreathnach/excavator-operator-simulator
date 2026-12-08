@@ -9,6 +9,7 @@
 // the bucket tip's height against the level like a machine-control screen.
 import * as THREE from 'three';
 import * as G from '../gfx/geom.js';
+import { addPay } from './career.js';
 
 const euro = (n) => '€' + Math.round(n).toLocaleString('en-IE');
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -181,6 +182,12 @@ export class Jobs {
     }
     if (g.hud) g.hud.toast(`✅ Job done: ${j.title} · +${euro(j.pay)} · account ${euro(this.bank)}`, 4500);
     this.audio.events.push('jobdone');
+    // every site's pay counts towards the operator's rank
+    const promo = addPay(j.pay);
+    if (promo) {
+      if (g.hud) g.hud.toast(`🏆 Promoted: ${promo}!`, 6500);
+      this.audio.events.push('promote');
+    }
   }
 
   // find a patch of open, even, diggable ground within reach (an excavator: round the house; a dozer,

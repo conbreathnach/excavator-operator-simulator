@@ -476,3 +476,16 @@ body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
   .map-head b { margin: 0; }
   .map-foot { display: none; }
 }
+/* the operator's rank: a card in the corner of the main menu, a strip in the pause menu */
+.career { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.career.main {
+  position: absolute; top: calc(12px + var(--safe-t)); right: calc(14px + env(safe-area-inset-right, 0px)); width: min(230px, 40vw);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px 10px; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+}
+.career.pause { margin: -2px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.career-rank { font-size: 14px; color: var(--text, #f2f2f2); }
+.career-rank b { color: var(--accent); font-weight: 800; }
+.career-bar { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); margin: 6px 0 4px; overflow: hidden; }
+.career-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.career-next { font-size: 11px; opacity: 0.85; }
+@media (max-height: 420px) { .career.main { padding: 6px 10px 7px; } .career-rank { font-size: 13px; } }

@@ -8,6 +8,18 @@ import {
 } from '../machine/specs.js';
 import { controlHelp } from '../core/input.js';
 import { timeAgo } from '../core/save.js';
+import { careerInfo, euro } from '../game/career.js';
+
+// the operator's rank, what the jobs have paid in all and the way to the next rank
+function careerCard(where = 'main') {
+  const c = careerInfo();
+  const line = c.jobs ? `${euro(c.earned)} earned · ${c.jobs} job${c.jobs > 1 ? 's' : ''}` : 'Finish site jobs to earn your next rank';
+  return h('div', { class: 'career ' + where },
+    h('div', { class: 'career-rank' }, '🏅 ', h('b', null, c.name)),
+    h('div', { class: 'career-line' }, line),
+    c.next ? h('div', { class: 'career-bar', title: `${euro(c.toNext)} to ${c.next}` }, h('i', { style: `width:${Math.max(2, Math.round(c.f * 100))}%` })) : null,
+    c.next ? h('div', { class: 'career-next' }, `${euro(c.toNext)} to ${c.next}`) : h('div', { class: 'career-next' }, 'Top of the trade'));
+}
 import { PRESETS, PRESET_IDS } from '../core/gfx.js';
 
 export const TIMES = [['Dawn', 6.4], ['Morning', 9], ['Midday', 12.5], ['Afternoon', 15.5], ['Sunset', 19.1], ['Night', 22.5]];
@@ -305,7 +317,7 @@ export class MenuUI {
     items.push(btn('Controls', '', () => this.showControls()));
     items.push(btn('About', '', () => this.showAbout()));
     const pad = this.input.hasGamepad ? '🎮 Controller connected — D-pad to move, A to select' : 'Plug in an Xbox controller for real lever-and-pedal controls';
-    const el = h('div', { class: 'screen main-screen' },
+    const el = h('div', { class: 'screen main-screen' }, careerCard(),
       h('div', { class: 'menu-main' },
         h('div', { class: 'logo' }, 'GROUND', h('span', null, 'WORK')),
         h('div', { class: 'sub' }, 'Excavator Operator Simulator'),
@@ -441,6 +453,7 @@ export class MenuUI {
       h('div', { class: 'menu-main pause' },
         h('div', { class: 'pause-title' }, drowned ? 'Engine flooded' : over ? 'Machine overturned' : dry ? 'Out of fuel' : 'Paused'),
         h('div', { class: 'pause-info' }, info),
+        careerCard('pause'),
         ...(over ? [recover] : []),
         ...(dry && fuel ? [fuel] : []),
         btn('Resume', urgent ? '' : 'primary', () => this.ctx.resume(), urgent ? {} : { 'data-first': '' }),

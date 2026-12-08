@@ -747,16 +747,16 @@ export class Sound {
     a.events.length = 0;
   }
 
-  // the demolition yard: masonry cracking and bursting, glass going, tiles sliding off, timber
-  // snapping, steel clanging down, the creak before a collapse and the rumble of it
-  // a site job done: a bright two-note chime on the cab speaker
+  // a site job done: a bright three-note chime on the cab speaker; a promotion runs on up the scale
   _jobs(game) {
     const a = game.jobs && game.jobs.audio, c = this.ctx;
     if (!a || !a.events.length) return;
+    const promo = a.events.includes('promote');
     a.events.length = 0;
     if (!c || !this.alarmBus) return;
     const t0 = c.currentTime, v = 0.22 * (this.vol.alarms ?? 0.6);
-    for (const [f, d] of [[784, 0], [1175, 0.15], [1568, 0.3]]) {
+    const notes = promo ? [[523, 0], [659, 0.13], [784, 0.26], [1047, 0.39], [1319, 0.55], [1568, 0.71]] : [[784, 0], [1175, 0.15], [1568, 0.3]];
+    for (const [f, d] of notes) {
       const o = c.createOscillator(), g = c.createGain();
       o.type = 'triangle'; o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t0 + d);
@@ -767,6 +767,8 @@ export class Sound {
     }
   }
 
+  // the demolition yard: masonry cracking and bursting, glass going, tiles sliding off, timber
+  // snapping, steel clanging down, the creak before a collapse and the rumble of it
   _demo(game) {
     const a = game.demo && game.demo.audio;
     if (!a || !a.events.length) return;
