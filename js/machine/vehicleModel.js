@@ -16,7 +16,7 @@ import { circleIntersect } from '../core/util.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const TAU = Math.PI * 2;
 const DARK = 0x2b2c2d, BLACK = 0x151515, STEEL = 0x6f6e6a, TYRE = 0x1e1e1e, GREY = 0x55585a, EDGE = 0x4a4844;
-const _a = V(), _b = V(), _d = V(), _Z = V(0, 0, 1), _m4 = new THREE.Matrix4();
+const _a = V(), _b = V(), _d = V(), _Z = V(0, 0, 1), _X = V(1, 0, 0), _m4 = new THREE.Matrix4();
 
 const cylY = (r, h, segs = 12) => G.cyl(r, h, segs);
 
@@ -586,7 +586,7 @@ function loaderBucket(P, g, M, I, livery, s, radial, opts = {}) {
     };
     const aw = 0.16 * Math.max(0.6, s) + 0.02, Rb = 0.12 * s + 0.04;
     for (const sx of [-1, 1]) clevis(sx * I.pivot[0], aw + 0.01, 0.045 * s + 0.02, 0, 0, Rb, -dr + 0.06 * bh, Math.max(0.3 * bh, Rb * 1.4));
-    const vL = 0.62 * bh - dr * 0.2, uL = -0.1 * bh + o * 0.6;
+    const vL = 0.5 * bh - dr * 0.2, uL = -0.1 * bh + o * 0.6;
     clevis(0, 0.2 * s, 0.04 * s + 0.02, uL, vL, 0.1 * s + 0.03, vL - 0.24 * bh, Math.min(-dr + bh * 0.95, vL + 0.18 * bh));
     linkPin = V(0, vL, -uL);
   }
@@ -738,14 +738,26 @@ function buildLoader(spec, livery, lo, M) {
   if (radial) {
     tiltRams = [-1, 1].map(() => new Ram(front, liftR * 0.85, L * 0.15, L * 0.15, livery.paint, M));
   } else {
-    // bellcrank on the cross tube, link to the bucket, tilt cylinder from the tower
+    // bellcrank on the cross tube, link to the bucket, tilt cylinder from the tower. The link's length
+    // and the bellcrank's lower arm come from the whole range of lift and tilt, so that at every pose
+    // the bellcrank can reach round to the bucket's link pin and the linkage closes
     const bc = new THREE.Group();
     front.add(bc);
-    const bL = 0.95 * s;
-    const plate = [[0, -bL * 0.42], [0.1 * s, -bL * 0.4], [0.14 * s, 0], [0.12 * s, bL * 0.58], [-0.12 * s, bL * 0.58], [-0.14 * s, 0], [-0.1 * s, -bL * 0.4]];
-    for (const sx of [-1, 1]) P.add(bc, M.paint, G.xf(G.extrudeSide(G.filletShape(plate, 0.06 * s), 0.07 * s, 0.015 * s), sx * 0.11 * s, 0, 0, Math.PI / 2, 0, 0), livery.paint);
+    const lp0 = toolInfo.linkPin || V(0, I.bh * 0.5, 0.1);
+    let dmin = Infinity, dmax = 0;
+    for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) {
+      const a = I.a[0] + ((I.a[1] - I.a[0]) * i) / 24, tl = I.tilt[0] + ((I.tilt[1] - I.tilt[0]) * j) / 24;
+      _a.set(0, 0.34 * s, -L * 0.52).applyAxisAngle(_X, a);
+      _b.copy(lp0).applyAxisAngle(_X, tl);
+      const d = Math.hypot(-Math.cos(a) * L + _b.z - _a.z, Math.sin(a) * L + _b.y - _a.y);
+      dmin = Math.min(dmin, d); dmax = Math.max(dmax, d);
+    }
+    const rl = Math.max(0.4 * s, (dmax - dmin) / 2 + 0.08 * s), ru = 0.55 * s;
+    const plate = [[0, -rl - 0.06 * s], [0.1 * s, -rl * 0.95], [0.15 * s, 0], [0.12 * s, ru], [-0.12 * s, ru], [-0.15 * s, 0], [-0.1 * s, -rl * 0.95]];
+    for (const sx of [-1, 1]) P.add(bc, M.paint, G.xf(G.extrudeSide(G.filletShape(plate, 0.06 * s), 0.07 * s, 0.015 * s), sx * 0.11 * s, 0, 0), livery.paint);
     P.add(bc, M.paint, G.cylX(0.09 * s, 0.34 * s, 12), 0x3a3a3a);
-    bell = { g: bc, rl: bL * 0.42, ru: bL * 0.58, K: null, Ll: 0 };
+    for (const y of [-rl, ru]) P.add(bc, M.paint, G.xf(G.cylX(0.06 * s, 0.3 * s, 10), 0, y, 0), 0x3a3a3a);
+    bell = { g: bc, rl, ru, K: null, Ll: (dmax + dmin) / 2, side: 0 };
     link = new Link(front, 0.2 * s, 0.14 * s, 1, livery.paint, M);
     tiltRam = new Ram(front, 0.1 * s + 0.02, L * 0.3, L * 0.3, livery.paint, M);
   }
@@ -791,16 +803,20 @@ function buildLoader(spec, livery, lo, M) {
         const lp = toolInfo.linkPin || V(0, I.bh * 0.5, 0.1);
         _b.copy(lp).applyAxisAngle(V(1, 0, 0), q.tilt);
         const uz = pz + _b.z, uy = py + _b.y;
-        if (!bell.Ll) {
-          // the link's length: set with the bellcrank pointing down and a little forward at rest
+        if (!bell.side) {
+          // which of the two ways the linkage can close: the one with the bellcrank's lower arm
+          // nearer down-and-forward at the first pose, kept from then on
           const kz = bz - Math.sin(0.35) * bell.rl, ky = by - Math.cos(0.35) * bell.rl;
-          bell.Ll = Math.hypot(uz - kz, uy - ky);
+          const A1 = circleIntersect(bz, by, bell.rl, uz, uy, bell.Ll, 1), A2 = circleIntersect(bz, by, bell.rl, uz, uy, bell.Ll, -1);
+          bell.side = A1 && A2 && Math.hypot(A2.x - kz, A2.y - ky) < Math.hypot(A1.x - kz, A1.y - ky) ? -1 : 1;
           bell.K = [kz, ky];
         }
-        let K = circleIntersect(bz, by, bell.rl, uz, uy, bell.Ll, 1);
-        const K2 = circleIntersect(bz, by, bell.rl, uz, uy, bell.Ll, -1);
-        if (K && K2 && Math.hypot(K2.x - bell.K[0], K2.y - bell.K[1]) < Math.hypot(K.x - bell.K[0], K.y - bell.K[1])) K = K2;
-        if (!K) K = { x: bell.K[0], y: bell.K[1] };
+        let K = circleIntersect(bz, by, bell.rl, uz, uy, bell.Ll, bell.side);
+        if (!K) {
+          // (never past the sampled range; if it is, point the bellcrank at the pin)
+          const d = Math.hypot(uz - bz, uy - by) || 1;
+          K = { x: bz + ((uz - bz) / d) * bell.rl, y: by + ((uy - by) / d) * bell.rl };
+        }
         bell.K = [K.x, K.y];
         // bellcrank angle: its lower arm points at K
         const ang = Math.atan2(K.x - bz, -(K.y - by));
