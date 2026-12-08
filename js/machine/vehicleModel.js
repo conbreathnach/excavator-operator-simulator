@@ -1206,10 +1206,32 @@ function buildDump(spec, livery, lo, M) {
     for (const sx of [-1, 1]) P.add(root, M.paint, G.xf(G.roundBox(0.5, fr.y1 - fr.y0, 11.5, 0.1), sx * fr.w / 2, (fr.y0 + fr.y1) / 2, 0.3), DARK);
     engineHood(P, root, M, { ...spec.hood, z0: spec.hood.z1, z1: spec.hood.z0 }, livery, s, { noRail: true });
     P.add(root, M.paint, G.xf(G.roundBox(7.2, 0.25, 3.0, 0.06), 0, 4.4, -4.55), livery.paint);
-    rail(P, root, M, [[-3.55, 4.55, -6.0], [-3.55, 5.5, -6.0], [3.55, 5.5, -6.0], [3.55, 4.55, -6.0]], 0.05, 0xf0c000);
-    rail(P, root, M, [[3.55, 5.5, -6.0], [3.55, 5.5, -3.1]], 0.05, 0xf0c000);
-    for (let i = 0; i < 9; i++) P.add(root, M.tread, G.xf(G.box(0.9, 0.05, 0.3), 2.3 - i * 0.28, 0.6 + i * 0.42, -6.15 + i * 0.05), 0xb0b0ac);
-    rail(P, root, M, [[2.8, 1.0, -6.25], [0.2, 4.6, -6.0]], 0.045, 0xf0c000);
+    // deck railings: straight rails on posts across the front (open at the head of the stair) and
+    // down both sides of the deck
+    const yD = 4.52, xL = -3.5, xR = 3.5, zF = -5.98, zB = -3.2, yel = 0xf0c000;
+    for (const y of [yD + 1.0, yD + 0.52]) {
+      rail(P, root, M, [[xL, y, zF], [-0.45, y, zF]], 0.045, yel);
+      rail(P, root, M, [[0.6, y, zF], [xR, y, zF]], 0.045, yel);
+      rail(P, root, M, [[xR, y, zF], [xR, y, zB]], 0.045, yel);
+      rail(P, root, M, [[xL, y, zF], [xL, y, -5.1]], 0.045, yel);
+    }
+    for (const [x, z] of [[xL, zF], [-1.9, zF], [-0.45, zF], [0.6, zF], [2.05, zF], [xR, zF], [xR, -4.6], [xR, zB], [xL, -5.1]]) rail(P, root, M, [[x, yD, z], [x, yD + 1.0, z]], 0.04, yel);
+    // the stair across the front of the grille, with a handrail each side
+    for (let i = 0; i < 9; i++) P.add(root, M.tread, G.xf(G.box(0.95, 0.05, 0.32), 2.3 - i * 0.28, 0.6 + i * 0.42, -6.15 + i * 0.05), 0xb0b0ac);
+    for (const dz of [-0.2, 0.22]) rail(P, root, M, [[2.8, 1.5, -6.25 + dz], [0.4, 5.1, -6.0 + dz]], 0.04, yel);
+    for (const dz of [-0.2, 0.22]) P.add(root, M.paint, G.cylBetween(V(2.75, 0.45, -6.25 + dz), V(0.1, 4.45, -5.95 + dz), 0.05, 6), DARK);
+    // radiator: a big framed grille of vertical bars filling the front of the hood
+    const gy0 = 2.15, gy1 = 4.2, gw = 2.3, gz = -5.74;
+    P.add(root, M.paint, G.xf(G.roundBox(gw + 0.2, gy1 - gy0 + 0.2, 0.08, 0.05), 0, (gy0 + gy1) / 2, gz), 0x8d8c88);
+    P.add(root, M.paint, G.xf(G.box(gw, gy1 - gy0, 0.06), 0, (gy0 + gy1) / 2, gz - 0.02), 0x111213);
+    for (let i = 0; i < 15; i++) P.add(root, M.paint, G.xf(G.box(0.05, gy1 - gy0, 0.08), -gw / 2 + ((i + 0.5) * gw) / 15, (gy0 + gy1) / 2, gz - 0.05), 0x2c2d2e);
+    P.add(root, M.paint, G.xf(G.box(gw, 0.06, 0.1), 0, (gy0 + gy1) / 2, gz - 0.07), 0x2c2d2e);
+    // twin air cleaners standing on the right of the deck
+    for (const x of [1.75, 2.85]) {
+      P.add(root, M.paint, G.xf(G.cyl(0.36, 0.95, 16), x, yD + 0.5, -5.35), 0x2a2b2c);
+      P.add(root, M.paint, G.xf(G.cyl(0.38, 0.08, 16), x, yD + 0.99, -5.35), 0x3a3b3c);
+      P.add(root, M.paint, G.xf(G.cylZ(0.16, 0.5, 10), x, yD + 0.35, -4.95), 0x2a2b2c);
+    }
     P.add(root, M.paint, G.xf(G.roundBox(6.4, 1.0, 0.7, 0.1), 0, 1.4, -5.9), DARK);
     for (const sx of [-1, 1]) for (const k of [0, 1]) lamp(P, root, M, sx * (1.6 + k * 0.4), 4.25, -6.02, 2);
     P.add(root, M.paint, G.xf(G.cylX(0.55, 4.6, 16), 0, 1.8, 2.95), 0x2e2e2e);
@@ -1433,14 +1455,19 @@ function buildCrane(spec, livery, lo, M) {
     const bm = new G.PartBuilder();
     bm.add(G.xf(G.roundBox(2.2, 0.3, 0.34, 0.04), sx * 0.55, 0, 0), livery.paint);
     bm.add(G.xf(G.roundBox(0.34, 0.5, 0.4, 0.05), sx * 1.6, 0.05, 0), livery.paint);
+    // the jack's barrel stands through the beam's end; its rod and foot slide down out of it
+    bm.add(G.xf(G.cyl(0.17, 1.02, 16), sx * 1.6, 0.11, 0), livery.paint);
+    bm.add(G.xf(G.cyl(0.2, 0.08, 16), sx * 1.6, 0.64, 0), DARK);
+    bm.add(G.xf(G.cyl(0.19, 0.05, 16), sx * 1.6, -0.39, 0), DARK);
     beam.add(mesh(bm.build(), M.paint));
     const jack = new THREE.Group();
     jack.position.set(sx * 1.6, -0.15, 0);
     beam.add(jack);
     const jb = new G.PartBuilder();
-    jb.add(G.xf(G.cyl(0.1, 1.7, 12), 0, 0.1, 0), 0xdfe2e4);
+    jb.add(G.xf(G.cyl(0.1, 1.05, 12), 0, -0.255, 0), 0xa3a8ad);
     jb.add(G.xf(G.cyl(0.32, 0.08, 18), 0, -0.78, 0), 0x2a2a2a);
-    jack.add(mesh(jb.build(), M.chrome));
+    jb.add(G.xf(G.cyl(0.14, 0.1, 12), 0, -0.7, 0), 0x2a2a2a);
+    jack.add(mesh(jb.build(), M.pin));
     outs.push({ beam, jack, sx, z });
   }
   // ---- superstructure
