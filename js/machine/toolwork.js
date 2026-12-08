@@ -20,6 +20,9 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
 const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardness 1
 export const TRACK_SINK = 0.015; // m: how far the tracks settle into firm ground (Excavator kn1)
+// ground wear (0..255 in terrain.dist) each contact adds as it rolls over a spot: a track has a
+// roller every half metre, a wheeled machine one contact per tyre
+export const WEAR = { track: 6, tyre: 16 };
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
 const _e = V(), _f = V(), _g = V();
 const _s1 = V(), _s2 = V(), _s3 = V(); // effects only: _scoopFx runs in the middle of _cut

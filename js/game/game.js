@@ -89,7 +89,8 @@ export class Game {
     // stone yard, green moss and dry pale needles on a forest floor
     const patch = surf === 'grass' ? [[0.86, 0.95, 0.8], [1.22, 1.16, 0.84], 0.8] : surf === 'gravel' ? [[0.8, 0.79, 0.77], [1.16, 1.14, 1.09], 0.75]
       : surf === 'forest' ? [[0.78, 1.0, 0.62], [1.32, 1.2, 1.02], 0.9] : null;
-    this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ, patch, gravelSurf: !!(this.mapDef.palette || {}).yard });
+    const flat = { grass: [1.22, 1.16, 0.8], forest: [0.84, 0.8, 0.76], snow: [0.84, 0.88, 0.95], sand: [0.86, 0.84, 0.82], laterite: [0.86, 0.83, 0.82], gravel: [0.9, 0.9, 0.9] }[surf];
+    this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ, patch, flat, gravelSurf: !!(this.mapDef.palette || {}).yard });
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
     this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;
     progress(0.55, 'Building the ground…');

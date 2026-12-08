@@ -12,7 +12,7 @@ import { buildVehicleModel } from './vehicleModel.js';
 import { vehicleById } from './vehicleSpecs.js';
 import { LIVERIES } from './specs.js';
 import { clamp, damp } from '../core/util.js';
-import { ToolWork, TRACK_SINK, Cutter } from './toolwork.js';
+import { ToolWork, TRACK_SINK, Cutter, WEAR } from './toolwork.js';
 import { Lamps } from './lamps.js';
 import { CabRain } from './cabRain.js';
 import { DENSITY } from '../world/truck.js';
@@ -1084,6 +1084,9 @@ export class Vehicle {
     const N = t.N, W = N + 1;
     const rt = _tmp.set(1, 0, 0).applyQuaternion(this.R);
     const heavy = this.mass / 20000;
+    // wear builds up pass by pass (see the excavator); tracks and spinning or skidding tyres tear more
+    const spin = this.belts ? Math.min(2, Math.abs(this.w.y) * 6) : Math.min(1.5, Math.abs(this.w.y) * 2);
+    const inc = (this.belts ? WEAR.track : WEAR.tyre * Math.min(2, Math.max(0.6, heavy))) * (1 + spin);
     for (const c of this.contacts) {
       if (!c.on || c.fn < 1 || c.pad) continue;
       const k0 = Math.round(t.gz(c.wz)) * W + Math.round(t.gx(c.wx));
@@ -1097,7 +1100,7 @@ export class Vehicle {
         if (i < 1 || j < 1 || i >= N || j >= N) continue;
         const k = j * W + i;
         let changed = false;
-        if (t.dist[k] < 170) { t.dist[k] = 170 + ((Math.random() * 40) | 0); t.h[k] -= 0.01; changed = true; }
+        if (t.dist[k] < 250) { const d0 = t.dist[k]; t.dist[k] = Math.min(255, d0 + inc * (0.7 + Math.random() * 0.6)); if (d0 < 200) t.h[k] -= 0.0025 * heavy; changed = true; }
         const lo = t.loose[k];
         if (lo > 0.03) { const dc = lo * Math.min(0.25, 0.08 * heavy + 0.04); t.loose[k] = lo - dc; t.h[k] -= dc * 0.25; changed = true; }
         if (changed) {

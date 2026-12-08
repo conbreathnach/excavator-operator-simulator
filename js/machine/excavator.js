@@ -8,7 +8,7 @@ import { disposeTree } from '../gfx/dispose.js';
 import { ExcavatorRig } from './rig.js';
 import { excavatorById, LIVERIES, defaultLoadout, configureSpec } from './specs.js';
 import { clamp, damp } from '../core/util.js';
-import { ToolWork, TRACK_SINK } from './toolwork.js';
+import { ToolWork, TRACK_SINK, WEAR } from './toolwork.js';
 import { Lamps } from './lamps.js';
 import { CabRain } from './cabRain.js';
 
@@ -1065,6 +1065,9 @@ export class Excavator {
     if (!moving) return;
     const T = this.spec.track, N = t.N, W = N + 1;
     const rt = _tmp.set(1, 0, 0).applyQuaternion(this.R);
+    // each roller over a spot wears it a little more: one pass flattens the turf, a few tear it to
+    // mud, and a skid turn grinds it up at once
+    const inc = WEAR.track * (1 + Math.min(2, Math.abs(this.w.y) * 6));
     for (const c of this.contacts) {
       if (!c.on || c.fn < 1) continue;
       const k0 = Math.round(t.gz(c.wz)) * W + Math.round(t.gx(c.wx));
@@ -1078,7 +1081,7 @@ export class Excavator {
         if (i < 1 || j < 1 || i >= N || j >= N) continue;
         const k = j * W + i;
         let changed = false;
-        if (t.dist[k] < 170) { t.dist[k] = 170 + ((Math.random() * 40) | 0); t.h[k] -= 0.012; changed = true; }
+        if (t.dist[k] < 250) { const d0 = t.dist[k]; t.dist[k] = Math.min(255, d0 + inc * (0.7 + Math.random() * 0.6)); if (d0 < 200) t.h[k] -= 0.003; changed = true; }
         const lo = t.loose[k];
         if (lo > 0.03) { const dc = lo * 0.12; t.loose[k] = lo - dc; t.h[k] -= dc * 0.25; changed = true; }
         if (changed) {

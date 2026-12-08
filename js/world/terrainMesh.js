@@ -53,6 +53,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uPatchA: { value: new THREE.Vector3(...(opts.patch?.[0] || [1, 1, 1])) },
     uPatchB: { value: new THREE.Vector3(...(opts.patch?.[1] || [1, 1, 1])) },
     uPatchK: { value: opts.patch ? opts.patch[2] : 0 },
+    // a pass or two of wheels or tracks flattens the surface before it tears up: paler bent grass,
+    // darker packed sand or snow
+    uFlat: { value: new THREE.Vector3(...(opts.flat || [1, 1, 1])) },
     // 1 where the natural surface is itself crushed stone: spread or tipped gravel looks like it
     uGravelSurf: { value: opts.gravelSurf ? 1 : 0 },
     // a pegged-out job sprayed on the ground: centre and axis (x, z, cos, sin), half sizes, level, on
@@ -103,6 +106,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform vec3 uPatchA;
         uniform vec3 uPatchB;
         uniform float uPatchK;
+        uniform vec3 uFlat;
         uniform float uGravelSurf;
         uniform vec4 uJobA;
         uniform vec4 uJobB;
@@ -197,6 +201,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         gcol *= mix(0.84, 1.14, mac.r) * mix(vec3(1.04, 0.98, 0.94), vec3(0.95, 1.0, 1.05), mac.g);
         // big patches, metres across, so a field reads as a field and a yard as a worn yard
         gcol = mix(gcol, gcol * mix(uPatchA, uPatchB, smoothstep(0.25, 0.75, mac.b)), (surfW + hardW) * uPatchK);
+        gcol = mix(gcol, gcol * uFlat, smoothstep(0.02, 0.13, dist) * surfW);
         // the engineer's spray line just outside a pegged-out job, gone where the ground is dug away
         if (uJobB.w > 0.5) {
           vec2 dj = vWPos.xz - uJobA.xy;
