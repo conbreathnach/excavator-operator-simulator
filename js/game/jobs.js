@@ -80,7 +80,7 @@ export class Jobs {
     if (!this.enabled || !j) return null;
     if (j.k === 'grade') {
       const r = this._readout(j);
-      return { title: j.title, got: Math.round(j.got * 100) + ' % on grade', f: Math.min(1, j.got / ON_GRADE), pay: euro(j.pay), bank: euro(this.bank), grade: r[0], gradeK: r[1] };
+      return { title: j.title, got: Math.round(j.got * 100) + (j.shape === 'backfill' ? ' % filled' : ' % on grade'), f: Math.min(1, j.got / ON_GRADE), pay: euro(j.pay), bank: euro(this.bank), grade: r[0], gradeK: r[1] };
     }
     const got = j.k === 'demo' ? Math.round(j.got * 100) + ' %' : `${fmt(j.got, j.unit)} / ${j.n}${j.unit}`;
     return { title: j.title, got, f: Math.min(1, j.k === 'demo' ? j.got : j.got / j.n), pay: euro(j.pay), bank: euro(this.bank) };
@@ -92,9 +92,9 @@ export class Jobs {
     const dx = tip.x - j.x, dz = tip.z - j.z, c = Math.cos(j.ry), s = Math.sin(j.ry);
     const lx = dx * c - dz * s, lz = dx * s + dz * c;
     if (Math.abs(lx) < j.hx + 1.5 && Math.abs(lz) < j.hz + 1.5) {
-      const d = Math.round((tip.y - j.lvl) / 0.02) * 0.02;
+      const d = Math.round((tip.y - (j.shape === 'backfill' ? j.top : j.lvl)) / 0.02) * 0.02;
       if (Math.abs(d) <= j.tol) return ['● on grade', 'ok'];
-      return d > 0 ? [`▼ ${d.toFixed(2)} m to grade`, 'hi'] : [`▲ ${(-d).toFixed(2)} m too deep`, 'lo'];
+      return d > 0 ? [`▼ ${d.toFixed(2)} m to grade`, 'hi'] : [`▲ ${(-d).toFixed(2)} m ${j.shape === 'backfill' ? 'below ground' : 'too deep'}`, 'lo'];
     }
     const m = Math.hypot(j.x - ex.p.x, j.z - ex.p.z);
     return [`📍 pegged out ${Math.round(m)} m away`, ''];
@@ -138,6 +138,14 @@ export class Jobs {
 
   _offer() {
     const g = this.g, ks = Object.keys(KINDS).filter((k) => KINDS[k].can(g));
+    const fw = this.follow;
+    this.follow = null;
+    if (fw && ks.includes(fw.k)) {
+      this.job = fw;
+      this.last = null;
+      if (g.hud) g.hud.toast(`📋 Drain's laid. ${fw.title} · pays ${euro(fw.pay)}`, 4200);
+      return;
+    }
     if (!ks.length) { this.wait = 10; return; }
     // knocking a building down is the job on a demolition site, sorting its waste the other one
     const k = ks.includes('demo') && Math.random() < 0.6 ? 'demo' : pick(ks.filter((x) => x !== this._prev) .length ? ks.filter((x) => x !== this._prev) : ks);
@@ -166,6 +174,10 @@ export class Jobs {
     this.done++;
     this.job = null;
     this.wait = 7;
+    // the drain's in: a dug trench is backfilled next, with its own spoil
+    if (j.k === 'grade' && j.shape === 'trench' && j.top !== undefined) {
+      this.follow = { ...j, shape: 'backfill', floor: j.lvl, tol: 0.1, got: 0, title: 'Backfill the trench to ground level', pay: Math.round((j.pay * 0.5) / 10) * 10 };
+    }
     if (g.hud) g.hud.toast(`✅ Job done: ${j.title} · +${euro(j.pay)} · account ${euro(this.bank)}`, 4500);
     this.audio.events.push('jobdone');
   }
@@ -189,13 +201,14 @@ export class Jobs {
     const tries = veh ? [0, 0.35, -0.35, 0.7, -0.7, 1.57, -1.57, Math.PI] : [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI];
     for (const da of tries) {
       const ry = yaw0 + da, x = ex.p.x + Math.sin(ry) * dist, z = ex.p.z + Math.cos(ry) * dist;
-      const lvl = this._fits(x, z, ry, hx, hz, depth, range, veh);
-      if (lvl === null) continue;
+      const fit = this._fits(x, z, ry, hx, hz, depth, range, veh);
+      if (!fit) continue;
+      const { lvl, top } = fit;
       const L = Math.round(hz * 2 * 10) / 10, W = Math.round(hx * 2 * 10) / 10, D = Math.round(depth * 100) / 100;
       const area = hx * hz * 4, vol = area * depth;
       const pay = Math.round(((veh ? 40 : 70) * vol + (veh ? 12 : 25) * area + 200) / 10) * 10;
       const title = shape === 'trench' ? `Trench ${L} m long, ${D} m deep` : `Cut a ${W} × ${L} m pad, ${D} m down`;
-      return { k: 'grade', shape, x, z, ry, hx, hz, lvl, d: depth, tol, n: 1, got: 0, unit: '', title, pay };
+      return { k: 'grade', shape, x, z, ry, hx, hz, lvl, top, d: depth, tol, n: 1, got: 0, unit: '', title, pay };
     }
     return null;
   }
@@ -221,7 +234,7 @@ export class Jobs {
       }
     }
     if (!n || hi - lo > range) return null;
-    const lvl = Math.min(sum / n - depth, lo - 0.1);
+    const top = sum / n, lvl = Math.min(top - depth, lo - 0.1);
     // rock under the floor: not for a bucket
     for (let a = -hx; a <= hx + 1e-6; a += Math.max(0.3, hx / 3)) for (let b = -hz; b <= hz + 1e-6; b += Math.max(0.3, hz / 6)) {
       const k = Math.round(t.gz(z - a * s + b * c)) * W + Math.round(t.gx(x + a * c + b * s));
@@ -232,7 +245,7 @@ export class Jobs {
       const R = Math.hypot(hx, hz) + 1;
       for (const b of g.decor.solids) if (Math.hypot(b.x - x, b.z - z) < R + b.R) return null;
     }
-    return lvl;
+    return { lvl, top };
   }
 
   // share of the floor at the level, kept in a little from the sides (where the walls batter, and so
@@ -242,11 +255,13 @@ export class Jobs {
     const bat = 0.12 + (j.d || 0) * 0.15; // the walls settle to their angle of rest over the floor's edge
     const ix = Math.max(0.05, j.hx - bat), iz = Math.max(0.05, j.hz - bat);
     const sx = Math.max(t.cell * 0.9, (2 * ix) / 5), sz = Math.max(t.cell * 0.9, (2 * iz) / 40);
+    const fill = j.shape === 'backfill';
     let n = 0, ok = 0;
     for (let a = -ix; a <= ix + 1e-6; a += sx) {
       for (let b = -iz; b <= iz + 1e-6; b += sz) {
         n++;
-        if (Math.abs(t.heightAt(j.x + a * c + b * s, j.z - a * s + b * c) - j.lvl) <= j.tol) ok++;
+        const h = t.heightAt(j.x + a * c + b * s, j.z - a * s + b * c);
+        if (fill ? h >= j.top - j.tol && h <= j.top + 0.35 : Math.abs(h - j.lvl) <= j.tol) ok++;
       }
     }
     return n ? ok / n : 0;
@@ -257,7 +272,7 @@ export class Jobs {
     const g = this.g, U = g.terrainMat && g.terrainMat.userData.uniforms;
     const on = !!(j && j.k === 'grade');
     if (U && U.uJobB) {
-      if (on) { U.uJobA.value.set(j.x, j.z, Math.cos(j.ry), Math.sin(j.ry)); U.uJobB.value.set(j.hx, j.hz, j.lvl, 1); }
+      if (on) { U.uJobA.value.set(j.x, j.z, Math.cos(j.ry), Math.sin(j.ry)); U.uJobB.value.set(j.hx, j.hz, j.floor ?? j.lvl, 1); }
       else U.uJobB.value.w = 0;
     }
     if (!on) {
@@ -289,7 +304,7 @@ export class Jobs {
   dispose() { this._marks(null); }
 
   serialize() {
-    return { bank: this.bank, done: this.done, job: this.job ? { ...this.job } : null };
+    return { bank: this.bank, done: this.done, job: this.job ? { ...this.job } : this.follow ? { ...this.follow } : null };
   }
 }
 
