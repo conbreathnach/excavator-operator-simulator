@@ -118,8 +118,11 @@ function drumGeometry(R, W) {
 // ------------------------------------------------------------------------------------- cylinders
 // A hydraulic ram between two pins: the barrel hangs off one, the chrome rod off the other
 export class Ram {
-  constructor(parent, rB, Lb, Lr, col, M) {
+  // fit: the barrel and rod shorten to the span between the pins (a telescopic hoist closing down),
+  // so neither pokes out past a pin when the ram is shut
+  constructor(parent, rB, Lb, Lr, col, M, fit = false) {
     const rR = rB * 0.56;
+    this.fit = fit; this.Lb = Lb + rB * 0.6; this.Lr = Lr + rB * 0.5;
     const bb = new G.PartBuilder();
     bb.add(G.xf(G.cylZ(rB, Lb, 16), 0, 0, Lb / 2 + rB * 0.5), col, { noise: 0.04 });
     bb.add(G.xf(G.cylZ(rB * 1.14, rB * 0.55, 16), 0, 0, Lb + rB * 0.3), col);
@@ -139,6 +142,11 @@ export class Ram {
     parent.add(this.barrel, this.rod, this.eye);
   }
   set(a, b) {
+    if (this.fit) {
+      const D = a.distanceTo(b) * 0.97;
+      this.barrel.scale.z = Math.min(1, D / this.Lb);
+      this.rod.scale.z = Math.min(1, D / this.Lr);
+    }
     _d.subVectors(b, a).normalize();
     this.barrel.position.copy(a);
     this.barrel.quaternion.setFromUnitVectors(_Z, _d);
@@ -1181,20 +1189,32 @@ function dumpBody(P, g, M, I, livery, s, variant) {
     sideProf.length = 0;
     sideProf.push([-I.z0, f + 0.05], [-I.z0 - 0.05, f + sd * 0.55], [-(I.z0 + L * 0.35), f + sd], [-I.z1, f + hd], [-I.z1, f], [-(I.z0 + L * 0.2), f - 0.15]);
   }
-  for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(G.extrudeSide(G.filletShape(sideProf, 0.08 * s), t * 1.5, 0.008), sx * (w / 2 - t), 0, 0), livery.paint, { dirt: 0.35, dirtY: f + sd * 0.3, dirtRange: sd * 0.5 });
+  // a hauler's sides lean out from the floor, the way the real bodies flare (the load slides out
+  // clean and the body takes a bucket's width more at the top); the site skip's are straight
+  const flare = variant === 'site' ? 0 : 0.14, fs = Math.sin(flare), fc = Math.cos(flare);
+  const out = (h) => h * fs; // how far a side has leant out at height h above the floor
+  for (const sx of [-1, 1]) {
+    const sg = G.extrudeSide(G.filletShape(sideProf, 0.08 * s), t * 1.5, 0.008);
+    sg.translate(0, -f, 0);
+    P.add(g, M.paint, G.xf(sg, sx * (w / 2 - t), f, 0, 0, 0, -sx * flare), livery.paint, { dirt: 0.35, dirtY: f + sd * 0.3, dirtRange: sd * 0.5 });
+  }
   // floor and headboard plates
   P.add(g, M.paint, G.xf(G.box(w - t * 2, t * 1.5, L * 0.78), 0, f, I.z0 + L * 0.39), livery.paint);
   P.add(g, M.paint, G.xf(G.box(w - t * 2, t * 1.5, L * 0.27), 0, f + tail * 0.5, I.z1 - L * 0.13, variant === 'site' ? 0 : -Math.atan2(tail, L * 0.25), 0, 0), livery.paint);
-  if (variant !== 'site') P.add(g, M.paint, G.xf(G.box(w - t * 2, hd, t * 1.5), 0, f + hd / 2, I.z0), livery.paint);
-  else {
+  if (variant !== 'site') {
+    // the headboard spans the flare: a plate narrow at the floor and wide at the top
+    const hw0 = w / 2 - t, hw1 = hw0 + out(hd) / fc;
+    const hb = G.extrudeFront(G.shape([[-hw0, 0], [hw0, 0], [hw1, hd], [-hw1, hd]]), t * 1.5, 0.006);
+    P.add(g, M.paint, G.xf(hb, 0, f, I.z0), livery.paint);
+  } else {
     P.add(g, M.paint, G.xf(G.box(w - t * 2, hd, t * 1.5), 0, f + hd / 2, I.z1), livery.paint);
     P.add(g, M.paint, G.xf(G.box(w - t * 2, sd * 0.6, t * 1.5), 0, f + sd * 0.25, I.z0 + 0.25, -0.75, 0, 0), livery.paint);
   }
   // stiffening ribs down the outside, top rails
   const nr = Math.max(3, Math.round(L / (0.9 * Math.max(0.7, s))));
   for (const sx of [-1, 1]) {
-    for (let i = 1; i < nr; i++) P.add(g, M.paint, G.xf(G.box(0.05 * s + 0.02, sd * 0.9, 0.09 * s + 0.03), sx * (w / 2 + 0.01), f + sd * 0.45, I.z0 + (i * L) / nr), livery.paint);
-    P.add(g, M.paint, G.xf(G.roundBox(0.1 * s + 0.04, 0.1 * s + 0.04, L * 0.92, 0.03), sx * (w / 2 - 0.02), f + sd * 0.94, I.z0 + L * 0.48), livery.paint);
+    for (let i = 1; i < nr; i++) P.add(g, M.paint, G.xf(G.box(0.05 * s + 0.02, sd * 0.9, 0.09 * s + 0.03), sx * (w / 2 + 0.01 + out(sd * 0.45)), f + sd * 0.45 * fc, I.z0 + (i * L) / nr, 0, 0, -sx * flare), livery.paint);
+    P.add(g, M.paint, G.xf(G.roundBox(0.1 * s + 0.04, 0.1 * s + 0.04, L * 0.92, 0.03), sx * (w / 2 - 0.02 + out(sd * 0.94)), f + sd * 0.94 * fc, I.z0 + L * 0.48), livery.paint);
   }
   // under-body longitudinals and the hinge brackets
   for (const sx of [-1, 1]) {
@@ -1204,7 +1224,7 @@ function dumpBody(P, g, M, I, livery, s, variant) {
   if (I.canopy) {
     // the haul truck's canopy reaches forward over the cab and deck
     const cl = typeof I.canopy === 'number' ? I.canopy : 2.0;
-    P.add(g, M.paint, G.xf(G.roundBox(w, 0.12 * s, cl, 0.05), 0, f + hd + 0.05, I.z0 - cl / 2 + 0.1), livery.paint);
+    P.add(g, M.paint, G.xf(G.roundBox(w + 2 * out(hd), 0.12 * s, cl, 0.05), 0, f + hd + 0.05, I.z0 - cl / 2 + 0.1), livery.paint);
     for (let i = 0; i < 4; i++) P.add(g, M.paint, G.xf(G.box(0.08 * s, 0.4 * s, cl), -w * 0.36 + (i * w * 0.72) / 3, f + hd - 0.15 * s, I.z0 - cl / 2 + 0.1), livery.paint);
     // gussets down the headboard carry the canopy
     for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(G.box(0.1 * s, hd * 0.6, cl * 0.5), sx * w * 0.3, f + hd * 0.7, I.z0 - cl * 0.25, 0.5, 0, 0), livery.paint);
@@ -1290,8 +1310,17 @@ function buildDump(spec, livery, lo, M) {
   body.add(bodyIn);
   dumpBody(P, bodyIn, M, I, livery, s, v);
   const nH = v === 'rigid' ? 2 : v === 'adt' ? 2 : 1;
+  // the hoists run from low on the front of the frame back to the body's underside, so one stage
+  // spans the gap with the body down and still reaches at full tip
+  const Lz = I.z1 - I.z0, hX = nH > 1 ? I.w * (v === 'adt' ? 0.12 : 0.2) : 0;
+  const aY = v === 'site' ? (fr.y0 + fr.y1) / 2 : fr.y0 + 0.1 * s, aZ = I.dir > 0 ? I.z0 + Lz * (v === 'adt' ? 0.05 : 0.02) : I.z1 - 0.1;
+  const bY = I.floor - 0.24 * s, bZ = I.dir > 0 ? I.z0 + Lz * (v === 'adt' ? 0.55 : 0.45) : I.z1 - 0.3;
+  const ta = I.tipMax * I.dir, hy = bY - I.hinge[0], hz = bZ - I.hinge[1];
+  const close = Math.hypot(bY - aY, bZ - aZ);
+  const ext = Math.hypot(I.hinge[0] + hy * Math.cos(ta) - hz * Math.sin(ta) - aY, I.hinge[1] + hy * Math.sin(ta) + hz * Math.cos(ta) - aZ);
+  const rH = 0.1 * s + 0.04, Lh = Math.max(0.2, Math.min(close * 0.95 - rH, ext * 0.54));
   const hoist = [];
-  for (let i = 0; i < nH; i++) hoist.push(new Ram(carrier, 0.1 * s + 0.04, 1.2 * s, 1.2 * s, livery.paint, M));
+  for (let i = 0; i < nH; i++) hoist.push(new Ram(carrier, rH, Lh, Lh, livery.paint, M, true));
   P.finish();
   const heap = new HeapMesh({ body: { w: I.w, z0: I.z0, z1: I.z1, floor: I.floor + 0.04 * s, side: I.side * 0.92, head: v === 'site' ? I.side : I.head } }, truckMaterials().soil);
   bodyIn.add(heap.mesh);
@@ -1301,12 +1330,11 @@ function buildDump(spec, livery, lo, M) {
     toolInfo: { cut: [], heel: [], lip: V(0, I.floor, I.dir > 0 ? I.z1 : I.z0) },
     pose(q) {
       body.rotation.x = q.tip * I.dir;
+      body.updateMatrix(); bodyIn.updateMatrix();
       for (let i = 0; i < nH; i++) {
-        const x = nH > 1 ? (i ? 1 : -1) * I.w * 0.2 : 0;
-        const zA = I.dir > 0 ? I.z0 + (I.z1 - I.z0) * 0.22 : I.z1 - 0.1;
-        A.set(x, (fr.y0 + fr.y1) / 2, zA);
-        body.updateMatrix(); bodyIn.updateMatrix();
-        _a.set(x, I.floor - 0.1 * s, I.dir > 0 ? I.z0 + (I.z1 - I.z0) * 0.3 : I.z1 - 0.3).applyMatrix4(bodyIn.matrix).applyMatrix4(body.matrix);
+        const x = (i ? 1 : -1) * hX;
+        A.set(x, aY, aZ);
+        _a.set(x, bY, bZ).applyMatrix4(bodyIn.matrix).applyMatrix4(body.matrix);
         hoist[i].set(A, B.copy(_a));
       }
     },
