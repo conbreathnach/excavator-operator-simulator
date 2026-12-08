@@ -132,8 +132,10 @@ export class Game {
     this.foam.setColor(0.8, 0.84, 0.84);
     const cols = soilColors(this.mapDef.palette);
     // the palette is in sRGB (the ground textures are painted from it); the clods and the
-    // falling soil are lit as they are, so they get the linear colour
-    this.particles.setColors(cols.map((c) => c.map((v) => Math.pow(v, 2.2))));
+    // falling soil are lit as they are, so they get the linear colour. A clod is one flat colour with
+    // half its faces in its own shade, where the ground's texture has pale grains lifting its average:
+    // lifted to match, they don't fall as black lumps out of a brown bucket
+    this.particles.setColors(cols.map((c) => c.map((v) => Math.min(1, Math.pow(v, 2.2) * 1.6))));
     this.stream = new SoilStream(scene, terrain, this.particles, this.dust);
     // spray, foam and mud where soil and steel go into the water
     this.waterFx = new WaterFx(scene, terrain, this.water, this.foam, this.mapDef.id);
