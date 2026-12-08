@@ -85,7 +85,10 @@ export class Game {
     const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : q === 'ultra' ? 1024 : 512, 7);
     const macro = buildMacroTexture(256, 5);
     const surf = (this.mapDef.palette || {}).surface;
-    const patch = surf === 'grass' ? [[0.86, 0.95, 0.8], [1.22, 1.16, 0.84], 0.8] : surf === 'gravel' ? [[0.8, 0.79, 0.77], [1.16, 1.14, 1.09], 0.75] : null;
+    // big patches across the natural ground: sunny and lush on turf, worn pale and damp dark on a
+    // stone yard, green moss and dry pale needles on a forest floor
+    const patch = surf === 'grass' ? [[0.86, 0.95, 0.8], [1.22, 1.16, 0.84], 0.8] : surf === 'gravel' ? [[0.8, 0.79, 0.77], [1.16, 1.14, 1.09], 0.75]
+      : surf === 'forest' ? [[0.78, 1.0, 0.62], [1.32, 1.2, 1.02], 0.9] : null;
     this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ, patch, gravelSurf: !!(this.mapDef.palette || {}).yard });
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
     this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;

@@ -403,18 +403,18 @@ const GEN = {
 
   forest(size, rng, pal) {
     const F = fields(size), p = new Pixmap(size, size);
-    const soil = [0.2, 0.14, 0.09];
+    const soil = [0.27, 0.19, 0.12];
     baseNoise(p, F, soil, 0.3, 0.15, 90);
     const s = size / 512;
     // moss patches
     p.shade((u, v, o, x, y) => {
       const m = smoothstep(0.15, 0.35, F.warp.at(x + 31, y + 17));
       if (m > 0) {
-        const c = [0.2 * (1 + F.high.at(x, y) * 0.3), 0.3, 0.1];
+        const c = [0.26 * (1 + F.high.at(x, y) * 0.3), 0.37, 0.13];
         o[0] += (c[0] - o[0]) * m; o[1] += (c[1] - o[1]) * m; o[2] += (c[2] - o[2]) * m; o[3] = 0.5;
       }
     });
-    for (let i = 0; i < 9000 * s * s; i++) {
+    for (let i = 0; i < 12000 * s * s; i++) {
       const x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3), len = rng.range(4, 9) * s;
       const col = jitter3(rng, rng.pick([[0.55, 0.36, 0.18], [0.42, 0.3, 0.18], [0.35, 0.3, 0.22], [0.6, 0.45, 0.25]]), 0.3);
       p.line(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len, 0.9 * s, col[0], col[1], col[2], 0.9, 0.7);
