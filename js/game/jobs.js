@@ -18,7 +18,8 @@ const step = (lo, hi, by) => lo + by * Math.floor(Math.random() * (Math.floor((h
 const isEx = (g) => !g.ex.isVehicle;
 const digs = (g) => isEx(g) || ['loader', 'tele', 'dozer', 'grader'].includes(g.ex.kind);
 const loads = (g) => isEx(g) || g.ex.kind === 'loader' || g.ex.kind === 'tele';
-const bucketish = (g) => isEx(g) ? !['breaker', 'grapple', 'magnet', 'auger', 'compactor', 'mulcher', 'drum', 'hook'].includes(g.ex.rig.tool.kind) : true;
+// a tool that moves soil: any bucket (digging, trenching, grading, rock, riddle, high-capacity), a blade
+const bucketish = (g) => ['bucket', 'blade', 'moldboard'].includes(g.ex.rig.tool.kind);
 
 const KINDS = {
   dig: {
@@ -45,7 +46,7 @@ const KINDS = {
     can: (g) => !!g.demo && isEx(g) && g.demo.plots.some((p) => !p.done && !p.retired && p.left > 0.5), rate: 0, unit: '',
   },
   grade: {
-    can: (g) => !g.demo && (isEx(g) ? bucketish(g) && g.ex.rig.tool.kind !== 'forks' : ['dozer', 'grader', 'loader'].includes(g.ex.kind)), rate: 0, unit: '',
+    can: (g) => !g.demo && bucketish(g) && (isEx(g) || ['dozer', 'grader', 'loader'].includes(g.ex.kind)), rate: 0, unit: '',
   },
 };
 const ON_GRADE = 0.85; // share of the floor within tolerance that signs the job off
