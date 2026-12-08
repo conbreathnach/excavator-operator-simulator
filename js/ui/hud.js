@@ -81,6 +81,12 @@ export class Hud {
     // tipper lorry status
     this.truck = el('div', 'hud-truck');
     this.root.appendChild(this.truck);
+    // the foreman's job: what it is, how far along, what it pays, and the site account
+    this.job = el('div', 'hud-job');
+    this.job.innerHTML = '<div class="jt"><span></span><span></span></div><div class="jb"><i></i></div><div class="js"><span></span><span></span></div>';
+    this.job.style.display = 'none';
+    this.root.appendChild(this.job);
+    this._jobK = '';
     this.hint = el('div', 'hud-hint');
     this.hint.style.display = 'none';
     this.root.appendChild(this.hint);
@@ -266,6 +272,18 @@ export class Hud {
     const wx = game.rainAmount > 0 ? (game.mapDef.snow ? '🌨' : game.rainAmount > 0.6 ? '🌧' : '🌦') : game.sky.night > 0.5 ? '🌙' : game.overcast > 0.6 ? '☁' : game.overcast > 0.25 ? '⛅' : '☀';
     const ct = `${wx} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
+    const jt = game.jobs ? game.jobs.text : null, jk = jt ? `${jt.title}|${jt.got}|${jt.pay}|${jt.bank}` : '';
+    if (jk !== this._jobK) {
+      this._jobK = jk;
+      this.job.style.display = jt ? '' : 'none';
+      document.body.classList.toggle('has-job', !!jt);
+      if (jt) {
+        const s = this.job.querySelectorAll('span');
+        s[0].textContent = '📋 ' + jt.title; s[1].textContent = jt.pay;
+        s[2].textContent = jt.got; s[3].textContent = 'account ' + jt.bank;
+        this.job.querySelector('.jb i').style.width = `${Math.round(jt.f * 100)}%`;
+      }
+    }
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
     const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (!ex.isVehicle && w.toolHint) || (ex.isVehicle && ex.msg) || (game.demo && game.demo.hint) || '';

@@ -560,6 +560,7 @@ export class TreeFelling {
 
   // ------------------------------------------------------------------ falling
   _fell(s, self) {
+    this.felled = (this.felled || 0) + 1; // for the site jobs
     const T = s.T, item = T.item;
     this.live.delete(item);
     let dx = s.dx, dz = s.dz, l = Math.hypot(dx, dz);

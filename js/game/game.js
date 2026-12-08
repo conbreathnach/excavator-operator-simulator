@@ -24,6 +24,7 @@ import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
 import { Demolition } from '../world/demolition.js';
+import { Jobs } from './jobs.js';
 import { interiorBounce } from '../machine/materials.js';
 import { preset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
@@ -160,6 +161,8 @@ export class Game {
     this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, map: this.mapDef.id, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
+    // a job at a time from the foreman, with pay (none required)
+    this.jobs = new Jobs(this, o.jobs || null);
     this.env.trees = this.trees;
     this.env.demo = this.demo;
     this.env.props = this.props;
@@ -362,6 +365,7 @@ export class Game {
     this.ex.update(dt, c);
     this.trees.step(dt);
     if (this.demo) this.demo.step(dt);
+    this.jobs.update(dt);
     this.yard.step(dt);
     this.trucks.step(dt);
     this.physics.step(dt);
@@ -698,6 +702,7 @@ export class Game {
     const gm = s.game || {};
     this.fuelScale = { off: 0, normal: 24, real: 1 }[gm.fuel] ?? 24;
     this.trucks.setMode(gm.lorries || 'auto');
+    if (this.jobs) this.jobs.enabled = gm.jobs !== false;
   }
 
   setTime(h) { this.sky.hours = ((h % 24) + 24) % 24; }
@@ -766,7 +771,7 @@ export class Game {
     return {
       v: 1, gen: GEN_VERSION, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, wet: [+this.wetness.toFixed(3), +this.puddles.toFixed(3)], timeFlow: this.timeFlow, playTime: this.playTime,
-      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(), demo: this.demo ? this.demo.serialize() : undefined,
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(), demo: this.demo ? this.demo.serialize() : undefined, jobs: this.jobs.serialize(),
       ice: (this.water && this.water.iceState && this.water.iceState()) || undefined,
     };
   }

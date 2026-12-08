@@ -1193,6 +1193,7 @@ export class TruckSystem {
     const tr = this.truck;
     if (!tr) return;
     const m = tr.heap.mass;
+    if (m > 500) this.loads = (this.loads || 0) + 1; // for the site jobs
     if (early) this._toast(m > 50 ? `Tipper sent off with ${(m / 1000).toFixed(1)} t.` : 'Empty tipper sent away.');
     this.audio.events.push('horn2');
     this._plan('out');

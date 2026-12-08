@@ -151,6 +151,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - push, pull, break, crush or tear it down. Skins strip off first (render, cladding, glass, plasterboard), then the structure breaks. Anything left without support falls, and the building collapses bit by bit, with dust, rubble and rebar;
   - the grapple tears pieces out and carries them, the crusher bites through concrete, and the breaker smashes it up;
   - sort the waste into the right skip (inert, timber, metal, gypsum, mixed). A full skip is swapped for an empty one, and once a plot is cleared a new building goes up there.
+- **Site jobs.** The foreman offers one job at a time, matched to the machine you're in and the site: dig out so many cubic metres, tip spoil, load a few tippers, fell some trees, knock down one of the yard's buildings, sort tonnes of waste into the skips. A card on the HUD shows the job, how far along it is and what it pays; it pays into the site account when it's done (with a chime), and the next job follows. They're never required: **Settings → Gameplay → Site jobs** turns them off.
 - Trees by region: Norway spruce, oak, birch, Scots pine and ghost gums, each with its own shape and bark, all of them can be pushed over.
 - Cars on the Swedish road and round the city block keep their distance, and stop for the machine and the lorries.
 

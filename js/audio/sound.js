@@ -654,6 +654,7 @@ export class Sound {
     this._coupler(dt, game);
     this._trees(game);
     this._demo(game);
+    this._jobs(game);
     // ambience
     if (this.amb) {
       const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
@@ -748,6 +749,24 @@ export class Sound {
 
   // the demolition yard: masonry cracking and bursting, glass going, tiles sliding off, timber
   // snapping, steel clanging down, the creak before a collapse and the rumble of it
+  // a site job done: a bright two-note chime on the cab speaker
+  _jobs(game) {
+    const a = game.jobs && game.jobs.audio, c = this.ctx;
+    if (!a || !a.events.length) return;
+    a.events.length = 0;
+    if (!c || !this.alarmBus) return;
+    const t0 = c.currentTime, v = 0.22 * (this.vol.alarms ?? 0.6);
+    for (const [f, d] of [[784, 0], [1175, 0.15], [1568, 0.3]]) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + d);
+      g.gain.linearRampToValueAtTime(v, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.7);
+      o.connect(g); g.connect(this.alarmBus);
+      o.start(t0 + d); o.stop(t0 + d + 0.75);
+    }
+  }
+
   _demo(game) {
     const a = game.demo && game.demo.audio;
     if (!a || !a.events.length) return;

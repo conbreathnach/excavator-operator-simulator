@@ -352,6 +352,16 @@ body.touch .g-icons .ic { padding: 5px 9px; font-size: 13px; }
 /* ---------------------------------------------------------------- HUD extras */
 .hud-clock { position: absolute; right: calc(12px + var(--safe-r)); top: calc(10px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 5px 10px; font-size: 12.5px; font-weight: 600; }
+.hud-job { position: absolute; right: calc(12px + var(--safe-r)); top: calc(78px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 5px 10px 6px; font-size: 12px; font-weight: 600; min-width: 190px; max-width: 280px; pointer-events: none; }
+.hud-job .jt, .hud-job .js { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+.hud-job .jt span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.hud-job .jt span:last-child { color: var(--accent); }
+.hud-job .jb { height: 4px; background: rgba(255, 255, 255, 0.14); border-radius: 2px; margin: 4px 0 3px; overflow: hidden; }
+.hud-job .jb i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.4s; }
+.hud-job .js { font-size: 10.5px; font-weight: 500; opacity: 0.72; }
+body.touch .hud-job { right: auto; left: 50%; transform: translateX(-50%); top: calc(48px + var(--safe-t)); }
+body.touch.has-job .hud-toasts { top: calc(104px + var(--safe-t)); }
 .hud-truck { position: absolute; right: calc(12px + var(--safe-r)); top: calc(44px + var(--safe-t)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .hud-stats { top: calc(78px + var(--safe-t)); }
@@ -402,6 +412,8 @@ body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
   body.touch .hud-clock { left: 50%; right: auto; top: calc(10px + var(--safe-t)); transform: translateX(-50%); }
   body.touch .hud-truck { left: auto; right: calc(12px + var(--safe-r)); top: calc(128px + var(--safe-t)); }
   body.touch .hud-toasts { top: calc(48px + var(--safe-t)); }
+  body.touch .hud-job { top: calc(44px + var(--safe-t)); padding: 3px 9px 4px; }
+  body.touch.has-job .hud-toasts { top: calc(96px + var(--safe-t)); }
   body.touch .hud-stats { top: calc(156px + var(--safe-t)); }
 }
 @media (max-width: 760px), (max-height: 480px) {
