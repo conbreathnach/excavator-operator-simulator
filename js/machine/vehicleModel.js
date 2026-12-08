@@ -671,7 +671,7 @@ function buildLoader(spec, livery, lo, M) {
     if (rise > 0.5 * s) {
       // a mining loader's cab stands on a raised deck: a pedestal and the hydraulic tank under it, a
       // tread-plate walkway with railings round the front and right, and a steep stair up the left
-      const H = spec.hood, hw = H.w / 2, yd = C.y0 - 0.02, dz0 = C.z0 - 0.45, dz1 = H.z0 + 0.15;
+      const H = spec.hood, hw = H.w / 2, yd = C.y0 - 0.02, dz0 = C.z0 - 0.95, dz1 = H.z0 + 0.15;
       P.add(rear, M.tread, G.xf(G.box(H.w, 0.08, dz1 - dz0), 0, yd - 0.04, (dz0 + dz1) / 2), 0xa8a8a2);
       P.add(rear, M.paint, G.xf(G.box(H.w + 0.03, 0.14, 0.05), 0, yd - 0.08, dz0), DARK);
       P.add(rear, M.paint, G.xf(G.roundBox((C.x1 - C.x0) * 0.8, rise - 0.1, C.z1 - C.z0 - 0.2, 0.08), (C.x0 + C.x1) / 2, fr.y1 + (rise - 0.1) / 2, (C.z0 + C.z1) / 2), DARK);
@@ -681,8 +681,12 @@ function buildLoader(spec, livery, lo, M) {
       P.add(rear, M.paint, G.xf(G.roundBox(0.03, 0.4, 0.09, 0.01), tx1 + 0.016, (ty0 + ty1) / 2 + 0.1, tz0 + 0.35), 0x1c2a30);
       stairs(P, rear, M, C.x0 - 0.4, 0.75, 0.4, yd, C.z1 - 0.15, 0.62, DARK);
       const yr = yd + 1.05, ym = yd + 0.55, xa = -hw + 0.05, xb = hw - 0.05, za = dz0 + 0.05, zb = dz1 - 0.1;
-      for (const y of [yr, ym]) { rail(P, rear, M, [[xa, y, za], [xb, y, za]], 0.025, 0xf0c000); rail(P, rear, M, [[xb, y, za], [xb, y, zb]], 0.025, 0xf0c000); }
-      for (const [x, z] of [[xa, za], [0, za], [xb, za], [xb, (za + zb) / 2], [xb, zb]]) rail(P, rear, M, [[x, yd, z], [x, yr, z]], 0.022, 0xf0c000);
+      // (the front's knee rail stops short of the cab: from the seat it would run across the bucket)
+      rail(P, rear, M, [[xa, yr, za], [xb, yr, za]], 0.025, 0xf0c000);
+      rail(P, rear, M, [[xa, ym, za], [C.x0 - 0.2, ym, za]], 0.025, 0xf0c000);
+      rail(P, rear, M, [[C.x1 + 0.2, ym, za], [xb, ym, za]], 0.025, 0xf0c000);
+      for (const y of [yr, ym]) rail(P, rear, M, [[xb, y, za], [xb, y, zb]], 0.025, 0xf0c000);
+      for (const [x, z] of [[xa, za], [C.x0 - 0.2, za], [C.x1 + 0.2, za], [xb, za], [xb, (za + zb) / 2], [xb, zb]]) rail(P, rear, M, [[x, yd, z], [x, yr, z]], 0.022, 0xf0c000);
     } else ladder(P, rear, M, spec.cab.x0 - 0.12 * s, spec.cab.z0 + 0.25 * s, spec.cab.y0, Math.max(3, Math.round(spec.cab.y0 / 0.38)), 0.42, DARK);
     rail(P, rear, M, [[spec.cab.x0 - 0.06, spec.cab.y0 + 0.1, spec.cab.z0 + 0.05], [spec.cab.x0 - 0.06, spec.cab.y0 + 0.9, spec.cab.z0 + 0.1]], 0.02, 0xf0c000);
     // headlights on the front of the cab roof are on the cab; road lights on the tower
