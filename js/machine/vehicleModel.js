@@ -1505,8 +1505,15 @@ function buildCrane(spec, livery, lo, M) {
   g.add(sup);
   P.add(sup, M.paint, G.lathe([[1.0, 0], [1.05, 0.05], [1.05, 0.2], [0.95, 0.25]], 32), 0x2e2e2e);
   P.add(sup, M.paint, G.xf(G.roundBox(2.4, 0.55, 3.6, 0.08), 0, 0.5, 0.9), livery.paint);
-  P.add(sup, M.paint, G.xf(G.roundBox(2.45, 1.1, 1.3, 0.12), 0, 1.0, 2.75), 0x3a3a3a);
-  for (let i = 0; i < 4; i++) P.add(sup, M.paint, G.xf(G.box(2.47, 0.02, 1.32), 0, 0.55 + i * 0.28, 2.75), 0x262626);
+  // counterweight: cast slabs stacked on the tail, the top one smaller, with lifting lugs
+  for (let i = 0; i < 4; i++) {
+    const top = i === 3;
+    P.add(sup, M.paint, G.xf(G.roundBox(top ? 2.05 : 2.45, 0.25, top ? 1.05 : 1.3, 0.05, 2), 0, 0.585 + i * 0.27, 2.75 + (top ? 0.08 : 0)), i % 2 ? 0x5d6062 : 0x575a5c);
+  }
+  for (const sx of [-1, 1]) {
+    P.add(sup, M.paint, G.xf(G.torus(0.075, 0.024, 6, 14), sx * 0.65, 1.58, 2.83), 0x3a3a3a);
+    P.add(sup, M.paint, G.xf(G.roundBox(0.1, 0.06, 0.2, 0.02), sx * 0.65, 1.52, 2.83), 0x3a3a3a);
+  }
   // hoist winch with rope wraps, and the A-frame for the luffing cylinder
   P.add(sup, M.paint, G.xf(G.cylX(0.38, 1.1, 18), 0, 1.25, 1.75), 0x2a2a2a);
   for (let i = 0; i < 9; i++) P.add(sup, M.paint, G.xf(G.torus(0.4, 0.025, 4, 18), -0.45 + i * 0.11, 1.25, 1.75, 0, Math.PI / 2, 0), 0x4a4a4a);
