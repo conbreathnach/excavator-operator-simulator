@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import * as G from '../gfx/geom.js';
 import { addPay } from './career.js';
+import { routeDist } from '../world/maps.js';
 
 const euro = (n) => '€' + Math.round(n).toLocaleString('en-IE');
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -21,6 +22,29 @@ const digs = (g) => isEx(g) || ['loader', 'tele', 'dozer', 'grader'].includes(g.
 const loads = (g) => isEx(g) || g.ex.kind === 'loader' || g.ex.kind === 'tele';
 // a tool that moves soil: any bucket (digging, trenching, grading, rock, riddle, high-capacity), a blade
 const bucketish = (g) => ['bucket', 'blade', 'moldboard'].includes(g.ex.rig.tool.kind);
+// what the tool fitted can pick up and carry: forks take palleted loads, a hook anything with a sling
+// point, a grapple logs, pipes and timber, a magnet steel, a vacuum lifter flat-topped things
+const CARRY = {
+  forks: ['pallet', 'bricks', 'blocks', 'bags', 'ibc'],
+  hook: ['pallet', 'bricks', 'blocks', 'bags', 'bulkbag', 'ibc', 'cpipe', 'ppipe', 'spipe', 'beam', 'plate', 'ring', 'lego', 'jersey', 'barrier', 'drum', 'log', 'sleeper'],
+  grapple: ['log', 'cpipe', 'ppipe', 'spipe', 'beam', 'sleeper', 'boulder', 'tyre', 'bale', 'ring', 'drum', 'lego', 'jersey'],
+  magnet: ['spipe', 'beam', 'plate', 'drum'],
+  vacuum: ['plate', 'cpipe', 'ppipe', 'spipe', 'lego', 'jersey', 'barrier', 'blocks'],
+};
+const carryTypes = (g) => {
+  const tl = g.ex.rig.tool;
+  if (!tl) return null;
+  if (tl.kind === 'magnet') return tl.variant === 'vacuum' ? CARRY.vacuum : CARRY.magnet;
+  if (tl.kind === 'grapple') return tl.variant === 'crusher' ? null : CARRY.grapple;
+  return CARRY[tl.kind] || null;
+};
+// what the machine will lift (kg), roughly: the rated fork load, the crane's chart, or a share of an
+// excavator's own weight
+const liftCap = (g) => {
+  const I = g.ex.spec.impl || {};
+  if (!isEx(g)) return I.forkCap || I.capMax || 3000;
+  return g.ex.spec.mass * 1000 * (g.ex.rig.tool.kind === 'hook' ? 0.15 : 0.1);
+};
 
 const KINDS = {
   dig: {
@@ -49,8 +73,13 @@ const KINDS = {
   grade: {
     can: (g) => !g.demo && bucketish(g) && (isEx(g) || ['dozer', 'grader', 'loader'].includes(g.ex.kind)), rate: 0, unit: '',
   },
+  // carry the site's loads to a bay sprayed out on the ground: forklifts, cranes, a digger on forks
+  move: { can: (g) => !g.demo && !!g.physics && !!carryTypes(g), rate: 0, unit: '' },
+  // the roller: two passes with the vibration on over every part of a pad sprayed out on the ground
+  roll: { can: (g) => !g.demo && g.ex.kind === 'roller', rate: 0, unit: '' },
 };
 const ON_GRADE = 0.85; // share of the floor within tolerance that signs the job off
+const ON_ROLL = 0.9; // share of a pad rolled twice with the vibration on
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
 function treesNear(g) {
   let n = 0;
@@ -80,6 +109,15 @@ export class Jobs {
   get text() {
     const j = this.job;
     if (!this.enabled || !j) return null;
+    if (j.k === 'roll') {
+      const ex = this.g.ex, m = Math.hypot(j.x - ex.p.x, j.z - ex.p.z);
+      const vib = ex.vibeOn ? null : '〰 vibration off: A to start it';
+      return { title: j.title, got: Math.round(j.got * 100) + ' % rolled twice', f: Math.min(1, j.got / ON_ROLL), pay: euro(j.pay), bank: euro(this.bank), grade: m > Math.max(j.hx, j.hz) + 8 ? `📍 pad ${Math.round(m)} m away` : vib, gradeK: '' };
+    }
+    if (j.k === 'move') {
+      const ex = this.g.ex, m = Math.hypot(j.x - ex.p.x, j.z - ex.p.z);
+      return { title: j.title, got: `${j.got} / ${j.n} in the bay`, f: Math.min(1, j.got / j.n), pay: euro(j.pay), bank: euro(this.bank), grade: m > 22 ? `📍 bay ${Math.round(m)} m away` : null, gradeK: '' };
+    }
     if (j.k === 'grade') {
       const r = this._readout(j);
       return { title: j.title, got: Math.round(j.got * 100) + (j.shape === 'backfill' ? ' % filled' : ' % on grade'), f: Math.min(1, j.got / ON_GRADE), pay: euro(j.pay), bank: euro(this.bank), grade: r[0], gradeK: r[1] };
@@ -105,6 +143,7 @@ export class Jobs {
   update(dt) {
     if (this._mk !== (this.enabled ? this.job : null)) { this._mk = this.enabled ? this.job : null; this._marks(this._mk); }
     if (!this.enabled) return;
+    if (this.job && this.job.k === 'roll') this._rolled(this.job, dt);
     this.t += dt;
     if (this.t < 0.5) return;
     const g = this.g;
@@ -121,6 +160,15 @@ export class Jobs {
       j.got = this._onGrade(j);
       this._marks(j);
       if (j.got >= ON_GRADE) this._complete();
+      return;
+    }
+    if (j.k === 'move') {
+      j.got = this._inBay(j);
+      if (j.got >= j.n) this._complete();
+      return;
+    }
+    if (j.k === 'roll') {
+      if (j.got >= ON_ROLL) this._complete();
       return;
     }
     if (j.k === 'demo') {
@@ -153,8 +201,8 @@ export class Jobs {
     const k = ks.includes('demo') && Math.random() < 0.6 ? 'demo' : pick(ks.filter((x) => x !== this._prev) .length ? ks.filter((x) => x !== this._prev) : ks);
     const K = KINDS[k];
     let job;
-    if (k === 'grade') {
-      job = this._pegOut();
+    if (k === 'grade' || k === 'move' || k === 'roll') {
+      job = k === 'grade' ? this._pegOut() : k === 'move' ? this._bay() : this._rollPad();
       if (!job) { this._prev = k; this.wait = 3; return; } // nowhere fit to peg out here: offer something else
     } else if (k === 'demo') {
       const ex = g.ex.p, cand = g.demo.plots.filter((p) => !p.done && !p.retired && p.left > 0.5).sort((a, b) => Math.hypot(a.d.x - ex.x, a.d.z - ex.z) - Math.hypot(b.d.x - ex.x, b.d.z - ex.z));
@@ -221,6 +269,101 @@ export class Jobs {
     return null;
   }
 
+  // a delivery: two to four of the site's loads the tool can take, and a bay for them sprayed out on
+  // open, even ground a good few metres from the machine and from where they lie now
+  _bay() {
+    const g = this.g, ex = g.ex, ph = g.physics, ok = carryTypes(g);
+    if (!ph || !ok) return null;
+    const cap = liftCap(g), I = ex.spec.impl || {}, P = ex.p;
+    const tower = ex.kind === 'tower', crane = tower || ex.kind === 'crane';
+    // a crane works from where it stands: loads and bay within its radius
+    const reach = tower ? (I.jib || 40) * 0.92 : crane ? ((I.base || 10) + (I.ext || 20)) * 0.72 : 70;
+    const at = (pr) => pr.body.translation();
+    const cands = ph.props.filter((pr) => { const b = at(pr); return !pr.held && !pr.sunk && ok.includes(pr.def.type) && (pr.mass || 0) <= cap && Math.hypot(b.x - P.x, b.z - P.z) < reach; });
+    if (cands.length < 2) return null;
+    const hx = 2.2, hz = Math.min(4, Math.max(2.2, Math.max(...cands.map((p) => p.radius)) * 0.75));
+    for (let i = 0; i < 30; i++) {
+      const a = Math.random() * Math.PI * 2, d = crane ? 9 + Math.random() * Math.min(14, reach * 0.45) : 12 + Math.random() * 12;
+      const x = P.x + Math.sin(a) * d, z = P.z + Math.cos(a) * d, ry = Math.random() * Math.PI;
+      if (ph.props.some((pr) => { const b = at(pr); return Math.hypot(b.x - x, b.z - z) < Math.hypot(hx, hz) + pr.radius + 1; })) continue;
+      const fit = this._fits(x, z, ry, hx, hz, 0, 0.9, true);
+      if (!fit) continue;
+      const far = cands.filter((pr) => { const b = at(pr); return Math.hypot(b.x - x, b.z - z) > 8; });
+      if (far.length < 2) continue;
+      const n = Math.min(far.length, 2 + Math.floor(Math.random() * 3));
+      const avg = far.reduce((sum, pr) => { const b = at(pr); return sum + Math.hypot(b.x - x, b.z - z); }, 0) / far.length;
+      const forks = ex.rig.tool.kind === 'forks';
+      return {
+        k: 'move', x, z, ry, hx, hz, lvl: fit.top - 1, n, got: 0, unit: '', types: ok.slice(), forks,
+        title: `Move ${n} ${forks ? 'pallets' : 'loads'} to the marked bay`, pay: Math.round((n * (90 + 4 * Math.min(avg, 50))) / 10) * 10,
+      };
+    }
+    return null;
+  }
+
+  // a pad for the roller: open, even ground ahead, a drum width or three across and a good length
+  _rollPad() {
+    const g = this.g, ex = g.ex;
+    const f = _v.set(0, 0, -1).applyQuaternion(ex.R), yaw0 = Math.atan2(f.x, f.z);
+    for (const da of [0, 0.4, -0.4, 0.8, -0.8, 1.57, -1.57, Math.PI]) {
+      const hx = 2.6 + Math.floor(Math.random() * 3) * 0.9, hz = 6 + Math.floor(Math.random() * 4);
+      const ry = yaw0 + da, d = hz + 6, x = ex.p.x + Math.sin(ry) * d, z = ex.p.z + Math.cos(ry) * d;
+      const fit = this._fits(x, z, ry, hx, hz, 0, 0.8, true);
+      if (!fit) continue;
+      const W = Math.round(hx * 2 * 10) / 10, L = Math.round(hz * 2);
+      return { k: 'roll', x, z, ry, hx, hz, lvl: fit.top - 1, n: 1, got: 0, unit: '', title: `Roll the marked pad, ${W} × ${L} m`, pay: Math.round((hx * hz * 4 * 3.2 + 150) / 10) * 10 };
+    }
+    return null;
+  }
+
+  // the drum over the pad: a cell counts a pass each time the drum comes back onto it, vibrating
+  _rolled(j, dt) {
+    const g = this.g, ex = g.ex, cs = 0.5;
+    const nx = Math.ceil((2 * j.hx) / cs), nz = Math.ceil((2 * j.hz) / cs);
+    // (a pad half rolled when the site was saved carries on from its share; the cells start afresh)
+    if (!this._roll || this._roll.j !== j) this._roll = { j, pass: new Uint8Array(nx * nz), last: new Float32Array(nx * nz).fill(-10), t: 0, base: j.got || 0 };
+    const R = this._roll;
+    R.t += dt;
+    if (!ex.vibeOn || !ex.contacts || ex.speed < 0.15) return;
+    const c = Math.cos(j.ry), s = Math.sin(j.ry);
+    const rt = _v.set(1, 0, 0).applyQuaternion(ex.R);
+    let changed = false;
+    for (const ct of ex.contacts) {
+      if (!ct.drum || !ct.on) continue;
+      for (let a = -0.5; a <= 0.5 + 1e-6; a += 0.125) {
+        const px = ct.wx + rt.x * a * ct.W, pz = ct.wz + rt.z * a * ct.W;
+        const dx = px - j.x, dz = pz - j.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+        const i = Math.floor((lx + j.hx) / cs), k = Math.floor((lz + j.hz) / cs);
+        if (i < 0 || k < 0 || i >= nx || k >= nz) continue;
+        const o = k * nx + i;
+        if (R.t - R.last[o] > 1.2 && R.pass[o] < 9) { R.pass[o]++; changed = true; }
+        R.last[o] = R.t;
+      }
+    }
+    if (changed) { let n2 = 0; for (let o = 0; o < R.pass.length; o++) if (R.pass[o] >= 2) n2++; j.got = R.base + (1 - R.base) * (n2 / R.pass.length); }
+  }
+
+  // loads set down in the bay: let go of, at rest, on the ground (or on another load), and for forks
+  // with the forks drawn out from under them
+  _inBay(j) {
+    const g = this.g, ph = g.physics, t = g.terrain, c = Math.cos(j.ry), s = Math.sin(j.ry);
+    if (!ph) return 0;
+    const tip = j.forks ? g.ex.rig.toolTipWorld(_v) : null;
+    let n = 0;
+    for (const pr of ph.props) {
+      if (pr.held || pr.sunk || !j.types.includes(pr.def.type)) continue;
+      const b = pr.body.translation(), dx = b.x - j.x, dz = b.z - j.z;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) > j.hx + 0.3 || Math.abs(lz) > j.hz + 0.3) continue;
+      const v = pr.body.linvel();
+      if (v.x * v.x + v.y * v.y + v.z * v.z > 0.05) continue;
+      if (b.y - t.heightAt(b.x, b.z) > 2.2) continue;
+      if (tip && Math.hypot(tip.x - b.x, tip.z - b.z) < pr.radius * 0.6 + 0.4 && Math.abs(tip.y - b.y) < 1.2) continue;
+      n++;
+    }
+    return n;
+  }
+
   // the target level if this patch will take a job: open (no water, slab, road, rock or anything
   // standing on it), not too steep, and clear of the machine itself
   _fits(x, z, ry, hx, hz, depth, range, veh) {
@@ -243,8 +386,8 @@ export class Jobs {
     }
     if (!n || hi - lo > range) return null;
     const top = sum / n, lvl = Math.min(top - depth, lo - 0.1);
-    // rock under the floor: not for a bucket
-    for (let a = -hx; a <= hx + 1e-6; a += Math.max(0.3, hx / 3)) for (let b = -hz; b <= hz + 1e-6; b += Math.max(0.3, hz / 6)) {
+    // rock under the floor: not for a bucket (a delivery bay or a pad to roll only sits on top)
+    if (depth > 0) for (let a = -hx; a <= hx + 1e-6; a += Math.max(0.3, hx / 3)) for (let b = -hz; b <= hz + 1e-6; b += Math.max(0.3, hz / 6)) {
       const k = Math.round(t.gz(z - a * s + b * c)) * W + Math.round(t.gx(x + a * c + b * s));
       if (t.rock[k] > lvl - 0.2) return null;
     }
@@ -252,6 +395,32 @@ export class Jobs {
     if (g.decor) {
       const R = Math.hypot(hx, hz) + 1;
       for (const b of g.decor.solids) if (Math.hypot(b.x - x, b.z - z) < R + b.R) return null;
+    }
+    // nothing loose lying on it either (a pallet in the middle of a pad, a pipe across a trench)
+    if (g.physics) for (const pr of g.physics.props) {
+      if (pr.sunk) continue;
+      const b = pr.body.translation(), dx = b.x - x, dz = b.z - z, m = (pr.radius || 0.5) + 0.3;
+      if (Math.abs(dx * c - dz * s) < hx + m && Math.abs(dx * s + dz * c) < hz + m) return null;
+    }
+    // or built or parked on it, a metre round: cabins, fuel tanks, tool racks, fences, trunks
+    const S = g.statics;
+    if (S) {
+      const ex2 = hx + 1, ez2 = hz + 1, nx = Math.ceil(ex2 / 0.8), nz = Math.ceil(ez2 / 0.8);
+      for (let a = -nx; a <= nx; a++) for (let b = -nz; b <= nz; b++) {
+        const la = (a / nx) * ex2, lb = (b / nz) * ez2, px = x + la * c + lb * s, pz = z - la * s + lb * c;
+        if (S.inside(px, t.heightAt(px, pz) + 0.8, pz, 0.3, false)) return null;
+      }
+    }
+    // and off the haul road the lorries use (and the town's main road)
+    const info = g.info || {};
+    for (const [route, hw] of [[info.truckEntry, { quarry: 4.2, mine: 6.3 }[g.mapDef && g.mapDef.id] ?? 2.8], [info.road, (info.roadW || 0) / 2]]) {
+      if (!route || route.length < 2) continue;
+      const rw = hw + 1;
+      if (routeDist(x, z, route) > rw + Math.hypot(hx, hz) + 0.6) continue;
+      for (let a = -2; a <= 2; a++) for (let b = -4; b <= 4; b++) {
+        const la = (a / 2) * (hx + 0.6), lb = (b / 4) * (hz + 0.6);
+        if (routeDist(x + la * c + lb * s, z - la * s + lb * c, route) < rw) return null;
+      }
     }
     return { lvl, top };
   }
@@ -278,7 +447,7 @@ export class Jobs {
   // the sprayed outline (terrain shader) and the corner pegs
   _marks(j) {
     const g = this.g, U = g.terrainMat && g.terrainMat.userData.uniforms;
-    const on = !!(j && j.k === 'grade');
+    const on = !!(j && (j.k === 'grade' || j.k === 'move' || j.k === 'roll'));
     if (U && U.uJobB) {
       if (on) { U.uJobA.value.set(j.x, j.z, Math.cos(j.ry), Math.sin(j.ry)); U.uJobB.value.set(j.hx, j.hz, j.floor ?? j.lvl, 1); }
       else U.uJobB.value.w = 0;

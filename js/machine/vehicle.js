@@ -1100,7 +1100,9 @@ export class Vehicle {
         if (i < 1 || j < 1 || i >= N || j >= N) continue;
         const k = j * W + i;
         let changed = false;
-        if (t.dist[k] < 250) { const d0 = t.dist[k]; t.dist[k] = Math.min(255, d0 + inc * (0.7 + Math.random() * 0.6)); if (d0 < 200) t.h[k] -= 0.0025 * heavy; changed = true; }
+        // a smooth drum flattens turf and never tears it
+        const top = c.drum ? 60 : 250;
+        if (t.dist[k] < top) { const d0 = t.dist[k]; t.dist[k] = Math.min(top + 5, d0 + inc * (0.7 + Math.random() * 0.6)); if (d0 < 200) t.h[k] -= 0.0025 * heavy; changed = true; }
         const lo = t.loose[k];
         if (lo > 0.03) { const dc = lo * Math.min(0.25, 0.08 * heavy + 0.04); t.loose[k] = lo - dc; t.h[k] -= dc * 0.25; changed = true; }
         if (changed) {

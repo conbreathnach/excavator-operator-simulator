@@ -45,7 +45,7 @@ export class Terrain {
     this.waterLevel = -1000;
     this.listeners = [];
     this.subs = []; // extra dirty-chunk sets for other consumers (water, decor, physics props)
-    this.stats = { dug: 0, dumped: 0 };
+    this.stats = { dug: 0, dumped: 0, compacted: 0 };
   }
 
   get P() { return (this.N + 1) * (this.N + 1); }
@@ -308,9 +308,11 @@ export class Terrain {
           const c = lo * factor;
           this.loose[k] = lo - c;
           this.h[k] -= c * 0.2;
+          this.stats.compacted = (this.stats.compacted || 0) + c * this.cell * this.cell;
           any = true;
         }
-        if (flatten > 0) this.dist[k] = 255;
+        // rolled fill reads as worked ground; turf under a roller is only flattened (see the wear marks)
+        if (flatten > 0 && lo > 0.002) this.dist[k] = 255;
       }
     if (any) this.markDirty(i0, j0, i1, j1);
     return any;

@@ -342,7 +342,7 @@ function pileSpot(rng, route, minD, maxD, r) {
   return null;
 }
 
-function routeDist(px, pz, pts) {
+export function routeDist(px, pz, pts) {
   let best = 1e9;
   for (let i = 0; i < pts.length - 1; i++) {
     const [ax, az] = pts[i], [bx, bz] = pts[i + 1], dx = bx - ax, dz = bz - az;
