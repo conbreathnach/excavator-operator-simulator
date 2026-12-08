@@ -311,7 +311,6 @@ function buildCabin(c, livery, M, s, opts = {}) {
   } else if (!opts.bare) {
     P.add(grp, M.paint, G.xf(G.roundBox(w + ov * 2, 0.08, d + ov * 2 + tf, 0.035, 2), cx, roofY, (z0 + z1 - tf) / 2), opts.roofCol ?? livery.paint);
     P.add(grp, M.paint, G.xf(G.roundBox(w * 0.84, 0.05, d * 0.8, 0.025, 2), cx, roofY + 0.06, (z0 + z1 - tf) / 2), opts.roofCol ?? livery.paint);
-    P.add(grp, M.paint, G.xf(G.roundBox(w + ov * 2 + 0.01, 0.018, d + ov * 2 + tf + 0.01, 0.008, 1), cx, roofY - 0.045, (z0 + z1 - tf) / 2), 0x1a1a1a);
   }
   // work lights front and back on the roof, beacon at the back left
   const lightsB = new G.PartBuilder();
@@ -342,6 +341,9 @@ function buildCabin(c, livery, M, s, opts = {}) {
   grp.add(mesh(mirrors.build(), M.chrome, false));
   // interior: seat, column and wheel (or joysticks), dash with a display, pedals
   const I = new G.PartBuilder();
+  // headliner: grey trim lit by the daylight through the glass (a plain paint underside reads as a black
+  // hole across the top of the view); a canopy shows its paint
+  if (panes.length && !opts.bare && !opts.glassRoof) I.add(G.xf(G.roundBox(w - 0.02, 0.018, d + tf - 0.02, 0.008, 1), cx, roofY - 0.045, (z0 + z1 - tf) / 2), 0x7a7770);
   const seatX = cx + (opts.seatX || 0), zs = z0 + d * (opts.seatZ ?? 0.6), ys = y0 + Math.min(0.46, h * 0.33);
   I.add(G.xf(G.roundBox(0.44, 0.24, 0.4, 0.05, 2), seatX, ys - 0.2, zs), 0x2a2a2a);
   I.add(G.xf(G.roundBox(0.5, 0.12, 0.48, 0.05, 2), seatX, ys, zs), 0x262626);
@@ -378,15 +380,23 @@ function buildCabin(c, livery, M, s, opts = {}) {
   // pedals and floor mat
   for (const sx of [-0.12, 0.12]) I.add(G.xf(G.roundBox(0.09, 0.02, 0.2, 0.008), seatX + sx, y0 + 0.1, z0 + 0.22, 0.6, 0, 0), 0x333333);
   I.add(G.xf(G.box(w * 0.86, 0.01, d * 0.8), cx, y0 + 0.006, (z0 + z1) / 2), 0x1a1a1a);
-  // display on the right front pillar
-  const monPos = V(Math.min(x1 - 0.13, seatX + 0.36), y0 + Math.min(1.0, h * 0.64), z0 + 0.2);
-  I.add(G.xf(G.roundBox(0.24, 0.17, 0.05, 0.015), monPos.x, monPos.y, monPos.z, -0.2, -0.45, 0), 0x18191a);
+  // display where the operator glances down and right, ~23 deg under the line of sight: on the right
+  // front pillar in a deep cab, on a post from the floor in a short one (a roller, a site dumper)
+  const eye = V(seatX, ys + 0.8, zs - 0.06);
+  const dzm = Math.min(0.62, Math.max(0.3, eye.z - (z0 + 0.16)));
+  const km = Math.min(1, Math.max(0.62, dzm / 0.55)); // a display that close is a smaller one
+  const monPos = V(seatX + Math.min(0.36, dzm * 0.6, x1 - 0.13 - seatX), eye.y - dzm * 0.42, eye.z - dzm);
+  I.add(G.xf(G.roundBox(0.24 * km, 0.17 * km, 0.05, 0.015), monPos.x, monPos.y, monPos.z, -0.2, -0.45, 0), 0x18191a);
+  if (monPos.z - z0 > 0.3) {
+    I.add(G.cylBetween(V(monPos.x, y0 + 0.02, monPos.z + 0.05), V(monPos.x, monPos.y - 0.05, monPos.z + 0.03), 0.018, 8), 0x1c1c1c);
+    I.add(G.xf(G.roundBox(0.1, 0.02, 0.1, 0.008), monPos.x, y0 + 0.01, monPos.z + 0.05), 0x222222);
+  } else I.add(G.cylBetween(V(monPos.x + 0.06, monPos.y, monPos.z + 0.02), V(x1 - pr, monPos.y + 0.02, z0 + 0.04), 0.016, 6), 0x1c1c1c);
   grp.add(mesh(I.build(), M.interior, true, true));
   const screenCanvas = document.createElement('canvas');
   screenCanvas.width = 256; screenCanvas.height = 176;
   const screenTex = new THREE.CanvasTexture(screenCanvas);
   screenTex.colorSpace = THREE.SRGBColorSpace;
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.205, 0.14), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.205 * km, 0.14 * km), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
   screen.position.copy(monPos);
   screen.rotation.set(-0.2, -0.45, 0, 'XYZ');
   screen.translateZ(0.026);
@@ -429,7 +439,6 @@ function buildCabin(c, livery, M, s, opts = {}) {
     arm.rotation.z = wiper.a0;
   }
   P.finish();
-  const eye = V(seatX, ys + 0.8, zs - 0.06);
   return { group: grp, joys, travel: [], screen, screenCanvas, screenTex, beacon, eye, lights: lightLens, box: { x0, x1, yf: y0, yr: y1, zf: z0 - tf, zr: z1 }, panes, wiper };
 }
 
