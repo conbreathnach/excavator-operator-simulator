@@ -48,8 +48,13 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uStrata: { value: new THREE.Vector4(0.35, -1000, 0, 0) },
     // 1: the natural surface turns to silt under water (turf, leaf litter); 0: it doesn't (a sandy beach)
     uSilt: { value: 1 },
-    // 1 where the natural surface is turf: sunnier and lusher patches across the fields
-    uMeadow: { value: opts.meadow ? 1 : 0 },
+    // large patches across the natural surface, tints mixed by a macro noise: on turf sunnier, yellower
+    // fields and lusher hollows; on a hardcore yard dusty pale stretches and darker, damp, oily ones
+    uPatchA: { value: new THREE.Vector3(...(opts.patch?.[0] || [1, 1, 1])) },
+    uPatchB: { value: new THREE.Vector3(...(opts.patch?.[1] || [1, 1, 1])) },
+    uPatchK: { value: opts.patch ? opts.patch[2] : 0 },
+    // 1 where the natural surface is itself crushed stone: spread or tipped gravel looks like it
+    uGravelSurf: { value: opts.gravelSurf ? 1 : 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
     // wet weather: x rain falling (0..1), y time; the sky and sun the wet ground and puddles reflect
     uWet: { value: new THREE.Vector2(0, 0) },
@@ -92,7 +97,10 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform float uTexScale;
         uniform vec4 uStrata;
         uniform float uSilt;
-        uniform float uMeadow;
+        uniform vec3 uPatchA;
+        uniform vec3 uPatchB;
+        uniform float uPatchK;
+        uniform float uGravelSurf;
         uniform vec3 uTint;
         uniform vec2 uWet;
         uniform vec3 uSkyHor;
@@ -122,6 +130,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         vec2 sd = normalize(vec2(-tn.z, tn.x) + vec2(1e-4, 0.0));
         vec2 uvT = vWPos.xz * uTexScale;
         vec2 uvS = vec2(dot(vWPos.xz, sd), -vWPos.y * 1.3) * uTexScale;
+        // the open ground is the bulk of the screen: a second, rotated and larger tiling of its texture,
+        // faded in and out in patches, so it never repeats in rows
+        vec2 uvT2 = mat2(0.8, 0.6, -0.6, 0.8) * uvT * 0.57 + vec2(0.31, 0.67);
         vec4 mac = texture2D(uMacro, vWPos.xz * 0.012);
         vec4 mac2 = texture2D(uMacro, vWPos.xz * 0.09 + vec2(0.37, 0.11));
         float nz = mac2.b - 0.5;
@@ -145,11 +156,13 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         float baseW = max(soilW - surfW - mudW, 0.0);
         float wSub = smoothstep(-0.06, 0.06, depth - uStrata.x + nz * 0.3);
         float w[6];
-        w[0] = surfW;
+        // hardcore spread over a yard of the same stone shows the yard's own texture, not rubble
+        float hardW = wl * uGravelSurf * step(2.5, ltype);
+        w[0] = surfW + hardW;
         w[1] = baseW * (1.0 - wSub) + wl * (1.0 - step(0.5, ltype));
         w[2] = baseW * wSub + wl * step(0.5, ltype) * (1.0 - step(1.5, ltype));
         w[3] = wRock;
-        w[4] = wl * step(1.5, ltype);
+        w[4] = wl * step(1.5, ltype) - hardW;
         w[5] = mudW;
         float hb[6];
         vec3 cols[6];
@@ -159,6 +172,9 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
           cols[i] = vec3(0.0);
           if (w[i] > 0.003) {
             vec4 c = layerSample(float(i), uvT, uvS, steep);
+            #ifndef TERRAIN_LQ
+            if (i == 0) c = mix(c, texture(uGround, vec3(uvT2, 0.0)), smoothstep(0.32, 0.68, mac2.r) * (1.0 - steep));
+            #endif
             cols[i] = c.rgb;
             hb[i] = c.a * 0.6 + w[i];
             maxH = max(maxH, hb[i]);
@@ -174,8 +190,8 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         vec3 gcol = acc / max(wsum, 1e-4);
         // break up tiling with large-scale tone variation
         gcol *= mix(0.84, 1.14, mac.r) * mix(vec3(1.04, 0.98, 0.94), vec3(0.95, 1.0, 1.05), mac.g);
-        // meadows: sunnier, yellower patches and lusher hollows, metres across, so a field reads as a field
-        gcol = mix(gcol, gcol * mix(vec3(0.86, 0.95, 0.8), vec3(1.22, 1.16, 0.84), smoothstep(0.25, 0.75, mac.b)), surfW * 0.8 * uMeadow);
+        // big patches, metres across, so a field reads as a field and a yard as a worn yard
+        gcol = mix(gcol, gcol * mix(uPatchA, uPatchB, smoothstep(0.25, 0.75, mac.b)), (surfW + hardW) * uPatchK);
         // wet ground below the water table and in rain (uStrata.z); puddles on flat, worked ground (uStrata.w)
         float wet = max(smoothstep(uStrata.y + 0.15, uStrata.y - 0.05, vWPos.y), uStrata.z * (1.0 - steep * 0.5));
         float puddle = 0.0;
