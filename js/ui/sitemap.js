@@ -295,6 +295,44 @@ export class SiteMap {
       ctx.fillStyle = '#fff';
       ctx.fillText('⛽', x, y + 1);
     }
+    // demolition: each building's footprint, filled by how much of it still stands, and the skips
+    // filled by how much is in them
+    const D = g.demo;
+    if (D) {
+      ctx.font = '11px system-ui, sans-serif';
+      for (const pl of D.plots) {
+        if (pl.retired) continue;
+        const d = pl.d, [x, y] = this._m(d.x, d.z), hx = pl.P.hx * s, hz = pl.P.hz * s, f = Math.max(0, Math.min(1, pl.left));
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-(d.ry || 0));
+        ctx.fillStyle = 'rgba(58, 60, 64, 0.6)';
+        ctx.fillRect(-hx, -hz, hx * 2, hz * 2);
+        ctx.fillStyle = pl.done ? 'rgba(80, 160, 90, 0.85)' : 'rgba(178, 94, 62, 0.9)';
+        ctx.fillRect(-hx, hz - hz * 2 * (pl.done ? 1 : f), hx * 2, hz * 2 * (pl.done ? 1 : f));
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-hx, -hz, hx * 2, hz * 2);
+        ctx.restore();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(pl.done ? '✓' : `${Math.round(f * 100)}%`, x, y);
+      }
+      for (const sk of D.skips) {
+        const [x, y] = this._m(sk.x, sk.z), hw = Math.max(2.5, (sk.W / 2) * s), hl = Math.max(4, (sk.L / 2) * s), f = Math.min(1, sk.kg / sk.cap);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-(sk.d.ry || 0));
+        ctx.fillStyle = 'rgba(20, 20, 20, 0.7)';
+        ctx.fillRect(-hw, -hl, hw * 2, hl * 2);
+        ctx.fillStyle = '#' + sk.col.toString(16).padStart(6, '0');
+        ctx.fillRect(-hw, hl - hl * 2 * f, hw * 2, hl * 2 * f);
+        ctx.strokeStyle = '#' + sk.col.toString(16).padStart(6, '0');
+        ctx.strokeRect(-hw, -hl, hw * 2, hl * 2);
+        ctx.restore();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(sk.cat[0].toUpperCase(), x, y - hl - 7);
+      }
+    }
     const ex = g.ex, P = ex.p, yaw = ex.yaw, sw = ex.q.swing;
     const [mx, my] = this._m(P.x, P.z);
     const spec = ex.spec, Tr = spec.track;
@@ -346,13 +384,14 @@ export class SiteMap {
     ctx.fillText('20 m', 20 + bar, RES - 17);
     // info line
     const st = T.stats, gh = T.heightAt(P.x, P.z);
-    const txt = `Machine at ${P.x.toFixed(0)}, ${P.z.toFixed(0)} · ground ${gh.toFixed(1)} m · dug ${st.dug.toFixed(1)} m³ · placed ${st.dumped.toFixed(1)} m³`;
+    let txt = `Machine at ${P.x.toFixed(0)}, ${P.z.toFixed(0)} · ground ${gh.toFixed(1)} m · dug ${st.dug.toFixed(1)} m³ · placed ${st.dumped.toFixed(1)} m³`;
+    if (D) { const tot = Object.values(D.stats.kg).reduce((a, b) => a + b, 0); txt += ` · skipped ${(tot / 1000).toFixed(1)} t (${D.stats.sorted} sorted, ${D.stats.wrong} wrong) · ${D.stats.cleared} cleared`; }
     if (this.info.textContent !== txt) this.info.textContent = txt;
   }
 
   _legendHtml() {
     if (this.mode === 'cutfill') return '<span class="lg-cf"><i></i></span><small>cut 2.5 m</small><small>0</small><small>fill 2.5 m</small>';
-    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#f08a24"></i>spare tools</span><span><i style="background:#288c46"></i>fuel</span><span><i style="background:#3a3c40"></i>buildings</span><span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
+    return '<span><i style="background:#f2b705"></i>machine</span><span><i style="background:#d8dde2"></i>tipper</span><span><i style="background:#e8d27a"></i>objects</span><span><i style="background:#f08a24"></i>spare tools</span><span><i style="background:#288c46"></i>fuel</span><span><i style="background:#3a3c40"></i>buildings</span>' + (this.game.demo ? '<span><i style="background:#b25e3e"></i>to demolish</span><span><i style="background:#c9a227"></i>skips</span>' : '') + '<span><i style="background:#2d4a28"></i>trees</span><span><i class="dash"></i>reach</span>';
   }
 
   dispose() {

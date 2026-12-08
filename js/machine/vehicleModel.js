@@ -796,7 +796,7 @@ function buildTele(spec, livery, lo, M) {
   for (let i = 0; i < 3; i++) {
     w -= 0.07; h -= 0.08;
     const sg = new THREE.Group();
-    sg.position.z = i === 0 ? -Ls + 0.4 : -(Ls * 0.95) + 0.4;
+    sg.position.z = i === 0 ? -(Ls * 0.05 + 0.18) : -0.18;
     parent.add(sg);
     sect(sg, w, h, Ls * 0.95, i % 2 ? livery.paint : livery.paint);
     secs.push(sg);
@@ -832,7 +832,8 @@ function buildTele(spec, livery, lo, M) {
     pose(q) {
       boom.rotation.x = q.lift;
       const e = q.ext / 3;
-      for (const sg of secs) sg.position.z = (sg === secs[0] ? -Ls + 0.4 : -(Ls * 0.95) + 0.4) - e;
+      // retracted, each stage sits inside the one behind it with its nose just showing
+      for (const sg of secs) sg.position.z = (sg === secs[0] ? -(Ls * 0.05 + 0.18) : -0.18) - e;
       toolG.rotation.x = q.tilt - q.lift;
       A.set(I.pivot[0], 0.7, -0.15);
       _a.set(0, -0.3, -Ls * 0.42).applyAxisAngle(V(1, 0, 0), q.lift);
@@ -1387,7 +1388,7 @@ function buildCrane(spec, livery, lo, M) {
   for (let i = 1; i < n; i++) {
     w *= 0.86; h *= 0.86;
     const sg = new THREE.Group();
-    sg.position.z = -(Lb - 0.6);
+    sg.position.z = i === 1 ? -0.45 : -0.15;
     parent.add(sg);
     secGeo(sg, w, h, Lb - 0.3, false);
     secs.push(sg);
@@ -1411,7 +1412,7 @@ function buildCrane(spec, livery, lo, M) {
         sup.rotation.y = q.slew;
         boom.rotation.x = q.luff;
         const e = q.tele / (n - 1);
-        for (const sg of secs) sg.position.z = -(Lb - 0.6) - e;
+        for (const sg of secs) sg.position.z = (sg === secs[0] ? -0.45 : -0.15) - e;
         for (const o of outs) {
           o.beam.position.x = o.sx * q.outX * 0.95;
           o.jack.position.y = 0.32 - q.jack;

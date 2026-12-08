@@ -667,9 +667,17 @@ export class Demolition {
       if (e.st !== 0 || e.ground) return;
       let h = 1e9;
       if (e.sup.length) {
-        let ok = 0;
-        for (const s of e.sup) if (s.st === 0 && hang[s.id] <= s.span) ok++;
-        if (ok >= e.need) h = 0;
+        // masonry on masonry hangs as far out as the course it rests on; anything else on a
+        // standing support is carried
+        const mas = e.run && e.crumble;
+        let ok = 0, a = 1e9, b = 1e9;
+        for (const s of e.sup) {
+          if (s.st !== 0 || !(hang[s.id] <= s.span)) continue;
+          ok++;
+          const v = mas && s.run && s.crumble ? hang[s.id] : 0;
+          if (v < a) { b = a; a = v; } else if (v < b) b = v;
+        }
+        if (ok >= e.need) h = e.need >= 2 ? b : a;
       }
       if (h > 0) for (const t of e.tie) if (t.st === 0 && !t.weak && hang[t.id] <= t.span && hang[t.id] + 1 < h) h = hang[t.id] + 1;
       if (h < hang[e.id]) { hang[e.id] = h; Q.push(e); }
@@ -826,7 +834,7 @@ export class Demolition {
       box(0, 0.06, 0, W / 2 - 0.1, 0.07, L / 2);
       for (const s of [-1, 1]) { box(s * (W / 2 - 0.03), H / 2 + 0.06, 0, 0.04, H / 2, L / 2); box(0, H / 2 + 0.06, s * (L / 2 - 0.03), W / 2, H / 2, 0.04); }
       const sv = saved && saved[i];
-      this.skips.push({ d, cat: d.cat, mesh, items, x: d.x, y, z: d.z, c, s: sn, L, W, H, kg: sv ? sv[0] : 0, n: sv ? sv[1] : 0, cap: 7000, fullT: 0 });
+      this.skips.push({ d, cat: d.cat, col, mesh, items, x: d.x, y, z: d.z, c, s: sn, L, W, H, kg: sv ? sv[0] : 0, n: sv ? sv[1] : 0, cap: 7000, fullT: 0 });
     });
   }
 

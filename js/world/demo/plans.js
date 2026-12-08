@@ -3,7 +3,8 @@
 // a bath... Each element has a frame (in the building's space), a collision box, the parts it is
 // made of (its core and the skins on either face, stripped outermost first), how strong it is, and
 // what holds it up: `sup` (what it rests on or hangs from; `need` of them must stand) and `tie`
-// (neighbours it is bonded to, which can carry it across a gap of up to `span` elements).
+// (neighbours it is bonded to, which can carry it across a gap of up to `span` elements). Masonry
+// resting on masonry that is itself hanging hangs as far out as what it rests on.
 // Everything is laid out from the seed, so a save only has to say which elements are gone.
 import * as THREE from 'three';
 import { RNG } from '../../core/rng.js';
@@ -98,7 +99,7 @@ function run(P, o) {
       const pr = o.cell(c);
       if (!pr) continue;
       const w = c.u1 - c.u0, h = c.y1 - c.y0;
-      const e = P.add({ m: sideFrame(o.ry, (c.u0 + c.u1) / 2, (c.y0 + c.y1) / 2, o.n), h: [w / 2, h / 2, o.t / 2], span: o.span ?? 2, ...pr });
+      const e = P.add({ m: sideFrame(o.ry, (c.u0 + c.u1) / 2, (c.y0 + c.y1) / 2, o.n), h: [w / 2, h / 2, o.t / 2], span: o.span ?? (pr.crumble ? 1 : 2), ...pr });
       Object.assign(e, { u0: c.u0, u1: c.u1, y0: c.y0, y1: c.y1, tri: c.tri, run: R });
       if (c.tri) e.mass *= 0.5;
       if (c.y0 < (o.groundY ?? 0) + 0.01) { if (o.base) e.sup.push(...o.base(e)); else e.ground = true; }
@@ -804,7 +805,7 @@ function garage(P, rng) {
   for (const sk of ['front', 'back', 'left', 'right']) {
     const ry = SIDE[sk], hf = half[sk], long = sk === 'front' || sk === 'back', A = long ? -hw : -hd;
     const R = run(P, {
-      ry, n: hf - 0.1075, t: 0.215, a: long ? -hw : -hd + 0.215, b: long ? hw : hd - 0.215, A, g, rows, holes: H[sk], span: 2,
+      ry, n: hf - 0.1075, t: 0.215, a: long ? -hw : -hd + 0.215, b: long ? hw : hd - 0.215, A, g, rows, holes: H[sk], span: 1,
       cell: (c) => {
         const w = c.u1 - c.u0, h = c.y1 - c.y0;
         return {

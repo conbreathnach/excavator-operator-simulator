@@ -375,7 +375,8 @@ body.touch .g-icons .ic { padding: 5px 9px; font-size: 13px; }
 /* ---------------------------------------------------------------- touch layout extras */
 .touch-layer { --tscale: 1; z-index: 4; }
 .touch-top { position: absolute; right: calc(12px + var(--safe-r)); top: calc(10px + var(--safe-t)); display: flex; gap: 8px; }
-.tbtn.dis { opacity: 0.28; pointer-events: none; }
+.tbtn.dis { visibility: hidden; pointer-events: none; }
+.pedal.dis { visibility: hidden; pointer-events: none; }
 .tbtn { white-space: pre-line; }
 .stick.left { transform-origin: left bottom; transform: scale(var(--tscale)); }
 .stick.right { transform-origin: right bottom; transform: scale(var(--tscale)); }
@@ -395,6 +396,14 @@ body.touch .hud-toasts { top: calc(58px + var(--safe-t)); width: clamp(220px, ca
 body.touch .hud-toasts .toast { max-width: 100%; font-size: 12.5px; padding: 6px 11px; }
 body.touch .hud-hint { bottom: calc(150px + var(--safe-b)); }
 body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
+/* short phone screens: the sticks take the lower half, so the clock moves into the top row and the
+   tipper under the payload panel on the right, clear of both pads */
+@media (max-height: 480px) {
+  body.touch .hud-clock { left: 50%; right: auto; top: calc(10px + var(--safe-t)); transform: translateX(-50%); }
+  body.touch .hud-truck { left: auto; right: calc(12px + var(--safe-r)); top: calc(128px + var(--safe-t)); }
+  body.touch .hud-toasts { top: calc(48px + var(--safe-t)); }
+  body.touch .hud-stats { top: calc(156px + var(--safe-t)); }
+}
 @media (max-width: 760px), (max-height: 480px) {
   .tbtns.lefty { left: calc(24px + 126px * var(--tscale) + var(--safe-l)); }
   .tbtns.righty { right: calc(24px + 126px * var(--tscale) + var(--safe-r)); }

@@ -1,6 +1,8 @@
 // On-screen controls for phones and tablets: two joysticks (the levers), two spring-loaded
 // travel pedals between them, buttons for blade / aux / tiltrotator, and drag-to-look on the
-// open screen. Multi-touch through pointer events; each control captures its own pointer.
+// open screen. Multi-touch through pointer events; each control captures its own pointer. Every
+// label and button follows the machine in the seat: an excavator's levers, a loader's drive
+// stick and Reverse / Drive pedals, a crane's slew and hoist once its outriggers are down.
 import { h } from './menu.js';
 
 const LABELS = {
@@ -173,13 +175,37 @@ export class TouchControls {
   }
 
   setPattern(p) {
+    this.pattern = p;
+    if (this.ex && this.ex.isVehicle) return;
     const L = LABELS[p] || LABELS.ISO;
-    this.sticks.L.labs.forEach((l, i) => { l.textContent = L.L[i]; });
-    this.sticks.R.labs.forEach((l, i) => { l.textContent = L.R[i]; });
+    this._labels(L.L, L.R);
+  }
+
+  _labels(L, R) {
+    this.sticks.L.labs.forEach((l, i) => { l.textContent = L[i] || ''; });
+    this.sticks.R.labs.forEach((l, i) => { l.textContent = R[i] || ''; });
+  }
+
+  _pedals(mode) {
+    // mode: 'track' (each pedal drives its side), 'drive' (left reverses, right drives on), 'off'
+    const [a, b] = this.pedalEls;
+    const T = { track: ['L track', 'R track'], drive: ['Reverse', 'Drive'], off: ['', ''] }[mode];
+    a.querySelector('.lab').textContent = T[0];
+    b.querySelector('.lab').textContent = T[1];
+    for (const el of this.pedalEls) { el.dataset.mode = mode; el.classList.toggle('dis', mode === 'off'); }
+  }
+
+  // a crane's sticks change job once its outriggers are down: keep the labels with it
+  sync(ex) {
+    if (ex && ex.isVehicle && ex.kind === 'crane' && !!ex.craneMode !== this._crane) this.configure(ex);
   }
 
   // which buttons make sense for the fitted tools
   configure(ex) {
+    this.ex = ex;
+    if (ex.isVehicle) { this._vehicle(ex); return; }
+    this.setPattern(this.pattern || 'ISO');
+    this._pedals('track');
     const kind = ex.rig.tool.kind, thumb = !!ex.rig.thumb;
     const hasTilt = !!ex.rig.tilt || !!ex.spec.boom.swing;
     const rot = !!ex.rig.tilt || kind === 'grapple';
@@ -204,6 +230,52 @@ export class TouchControls {
       else if (k === 'aux') { const n = names[ia++]; dis = !n; b.textContent = n || '—'; }
       else if (k === 'blade') dis = !ex.spec.blade;
       b.classList.toggle('dis', dis);
+    }
+  }
+
+  // wheeled and tracked machines: what each stick, pedal and button does on this one
+  _vehicle(ex) {
+    const k = ex.kind, crane = !!ex.craneMode, tool = ex.rig && ex.rig.tool ? ex.rig.tool.kind : '';
+    this._crane = k === 'crane' ? crane : undefined;
+    const drive = ex.belts ? ['forward', 'back', 'turn', 'turn'] : ['drive', 'reverse', 'steer', 'steer'];
+    let L = drive, R = ['', '', '', ''];
+    // buttons by their slot: blade ▲ / ▼, tilt ◀ / ▶, aux 1 / 2, rotate ⟲ / ⟳
+    let B = { blade: null, tilt: null, aux: null, rot: null };
+    if (k === 'loader' || k === 'tele') {
+      R = tool === 'forks' ? ['forks ↓', 'forks ↑', 'tilt back', 'tilt fwd'] : ['boom ↓', 'boom ↑', 'curl', 'dump'];
+      if (k === 'tele') B.blade = ['Boom\nout', 'Boom\nin'];
+      if (tool === 'bucket') B.aux = ['Shake', null];
+    } else if (k === 'forklift') {
+      R = ['forks ↓', 'forks ↑', 'tilt back', 'tilt fwd'];
+      B.tilt = ['Shift ◀', 'Shift ▶'];
+    } else if (k === 'dozer') {
+      R = ['blade ↓', 'blade ↑', 'tilt', 'tilt'];
+      B.blade = ['Ripper\nup', 'Ripper\ndown'];
+    } else if (k === 'grader') {
+      R = ['blade ↓', 'blade ↑', 'shift', 'shift'];
+      B.tilt = ['Lean ◀', 'Lean ▶'];
+      B.rot = ['Circle ⟲', 'Circle ⟳'];
+    } else if (k === 'dump') {
+      R = ['body ↓', 'body ↑', '', ''];
+      B.aux = ['Fill', 'Stop\nfill'];
+    } else if (k === 'roller') {
+      B.aux = ['Vibe\non/off', 'Vibe\noff'];
+    } else if (k === 'crane') {
+      B.blade = ['Outriggers\nin', 'Outriggers\nout'];
+      B.aux = ['Hook\non/off', 'Let go'];
+      if (crane) { L = ['tele out', 'tele in', 'slew', 'slew']; R = ['hook ↓', 'hook ↑', 'boom ↑', 'boom ↓']; }
+    } else if (k === 'tower') {
+      L = ['trolley out', 'trolley in', 'slew', 'slew'];
+      R = ['hook ↓', 'hook ↑', '', ''];
+      B.aux = ['Hook\non/off', 'Let go'];
+    }
+    this._labels(L, R);
+    this._pedals(ex.static || crane ? 'off' : ex.belts ? 'track' : 'drive');
+    const n = { blade: 0, tilt: 0, aux: 0, rot: 0 };
+    for (const b of this.layer.querySelectorAll('.tbtn')) {
+      const slot = b.dataset.kind, names = B[slot], name = names ? names[n[slot]++ % 2] : null;
+      if (name) b.textContent = name;
+      b.classList.toggle('dis', !name);
     }
   }
 
