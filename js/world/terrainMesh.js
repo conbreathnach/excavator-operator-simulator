@@ -48,6 +48,8 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
     uStrata: { value: new THREE.Vector4(0.35, -1000, 0, 0) },
     // 1: the natural surface turns to silt under water (turf, leaf litter); 0: it doesn't (a sandy beach)
     uSilt: { value: 1 },
+    // 1 where the natural surface is turf: sunnier and lusher patches across the fields
+    uMeadow: { value: opts.meadow ? 1 : 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
     // wet weather: x rain falling (0..1), y time; the sky and sun the wet ground and puddles reflect
     uWet: { value: new THREE.Vector2(0, 0) },
@@ -90,6 +92,7 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         uniform float uTexScale;
         uniform vec4 uStrata;
         uniform float uSilt;
+        uniform float uMeadow;
         uniform vec3 uTint;
         uniform vec2 uWet;
         uniform vec3 uSkyHor;
@@ -171,6 +174,8 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         vec3 gcol = acc / max(wsum, 1e-4);
         // break up tiling with large-scale tone variation
         gcol *= mix(0.84, 1.14, mac.r) * mix(vec3(1.04, 0.98, 0.94), vec3(0.95, 1.0, 1.05), mac.g);
+        // meadows: sunnier, yellower patches and lusher hollows, metres across, so a field reads as a field
+        gcol = mix(gcol, gcol * mix(vec3(0.86, 0.95, 0.8), vec3(1.22, 1.16, 0.84), smoothstep(0.25, 0.75, mac.b)), surfW * 0.8 * uMeadow);
         // wet ground below the water table and in rain (uStrata.z); puddles on flat, worked ground (uStrata.w)
         float wet = max(smoothstep(uStrata.y + 0.15, uStrata.y - 0.05, vWPos.y), uStrata.z * (1.0 - steep * 0.5));
         float puddle = 0.0;

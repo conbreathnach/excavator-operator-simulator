@@ -47,9 +47,9 @@ const GEN = {
   grass(size, rng, pal) {
     const F = fields(size), p = new Pixmap(size, size);
     const soil = pal.soil || [0.22, 0.17, 0.11];
-    const dark = pal.grassDark || [0.14, 0.25, 0.07];
-    const light = pal.grassLight || [0.42, 0.56, 0.17];
-    const dry = pal.grassDry || [0.58, 0.54, 0.27];
+    const dark = pal.grassDark || [0.17, 0.3, 0.08];
+    const light = pal.grassLight || [0.5, 0.64, 0.21];
+    const dry = pal.grassDry || [0.66, 0.61, 0.31];
     p.shade((u, v, o, x, y) => {
       const n = F.low.at(x, y), h = F.high.at(x, y);
       const c = mix3(soil, dark, clamp(0.75 + n * 0.6, 0, 1));

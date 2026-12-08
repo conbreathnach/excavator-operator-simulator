@@ -485,7 +485,7 @@ function loaderBucket(P, g, M, I, livery, s, radial) {
   const bd = I.bdepth, bh = I.bh, dr = I.drop, bw = I.bw;
   const t = 0.025 * Math.max(0.6, s) + 0.008;
   // wrapper (u forward, v up): edge, floor, heel, back, top lip
-  const curve = [[bd, -dr], [bd * 0.6, -dr - 0.012 * bh], [bd * 0.28, -dr + 0.01 * bh], [bd * 0.08, -dr + 0.14 * bh], [-bd * 0.02, -dr + 0.42 * bh], [0, -dr + 0.75 * bh], [bd * 0.1, -dr + 0.95 * bh], [bd * 0.3, -dr + bh]];
+  const curve = [[bd, -dr], [bd * 0.6, -dr - 0.012 * bh], [bd * 0.28, -dr + 0.01 * bh], [bd * 0.08, -dr + 0.14 * bh], [-bd * 0.02, -dr + 0.42 * bh], [0, -dr + 0.75 * bh], [bd * 0.14, -dr + 0.96 * bh], [bd * 0.46, -dr + bh]];
   const smooth = [];
   for (let i = 0; i < curve.length - 1; i++) for (let k = 0; k < 4; k++) {
     const a = curve[Math.max(0, i - 1)], b = curve[i], c = curve[i + 1], d = curve[Math.min(curve.length - 1, i + 2)], tt = k / 4;
@@ -505,7 +505,7 @@ function loaderBucket(P, g, M, I, livery, s, radial) {
   const nb = Math.max(4, Math.round(bw / 0.3));
   for (let i = 0; i < nb; i++) P.add(g, M.steel, G.xf(cylY(0.014 * s + 0.008, t * 2, 6), -bw / 2 + ((i + 0.5) * bw) / nb, -dr + t * 1.4, -(bd - bd * 0.1)), 0x2a2a2a);
   for (const x of [-0.3, 0, 0.3]) P.add(g, M.steel, G.xf(G.box(0.06 * s + 0.03, t, bd * 0.45), x * bw, -dr - t * 0.6, -bd * 0.45), EDGE);
-  P.add(g, M.paint, G.xf(G.roundBox(bw * 0.98, t * 1.4, bd * 0.12, t * 0.5), 0, -dr + bh + t * 0.2, -bd * 0.3), livery.paint);
+  P.add(g, M.paint, G.xf(G.roundBox(bw * 0.98, t * 1.4, bd * 0.12, t * 0.5), 0, -dr + bh + t * 0.2, -bd * 0.42), livery.paint);
   // corner bits and the side cutters
   for (const sx of [-1, 1]) P.add(g, M.steel, G.xf(G.roundBox(t * 2.2, bh * 0.32, bd * 0.2, t * 0.6), sx * (bw / 2 - t), -dr + bh * 0.12, -bd * 0.9, 0.35, 0, 0), EDGE);
   // mounts on the back: pin bosses (radial loaders hang it on a quick-attach plate instead)

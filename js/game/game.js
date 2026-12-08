@@ -83,7 +83,7 @@ export class Game {
     await tick();
     const ground = buildGroundTextures(this.mapDef.palette, q === 'low' ? 256 : q === 'ultra' ? 1024 : 512, 7);
     const macro = buildMacroTexture(256, 5);
-    this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ });
+    this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ, meadow: (this.mapDef.palette || {}).surface === 'grass' });
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
     this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;
     progress(0.55, 'Building the ground…');
