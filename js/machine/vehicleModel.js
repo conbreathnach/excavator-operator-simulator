@@ -186,6 +186,21 @@ function ladder(P, g, M, x, z, yTop, n, w, col) {
   for (let i = 0; i < n; i++) P.add(g, M.tread, G.xf(G.box(w, 0.025, 0.16), x, dy * (i + 0.6), z - 0.04), 0xb8b8b4);
 }
 
+// a steep stair (a ship's ladder): tread-plate steps between stringers, handrails on posts, from
+// (x, y0, z0) up to (x, y1, z1)
+function stairs(P, g, M, x, y0, z0, y1, z1, w, col) {
+  const n = Math.max(4, Math.round((y1 - y0) / 0.26));
+  for (const sx of [-0.5, 0.5]) {
+    P.add(g, M.paint, G.cylBetween(V(x + sx * w, y0 - 0.12, z0 - 0.02), V(x + sx * w, y1, z1), 0.04, 6), col);
+    rail(P, g, M, [[x + sx * w, y0 + 0.95, z0], [x + sx * w, y1 + 1.0, z1]], 0.022, 0xf0c000);
+    for (const f of [0, 0.5, 1]) {
+      const y = y0 + (y1 - y0) * f, z = z0 + (z1 - z0) * f;
+      P.add(g, M.paint, G.cylBetween(V(x + sx * w, y, z), V(x + sx * w, y + 0.96 + 0.04 * f, z), 0.018, 6), 0xf0c000);
+    }
+  }
+  for (let i = 0; i < n; i++) { const f = (i + 0.5) / n; P.add(g, M.tread, G.xf(G.box(w, 0.03, 0.24), x, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f), 0xb0b0ac); }
+}
+
 function fender(P, g, M, x, y, z, R, W, col, a0 = 0.2, a1 = Math.PI - 0.2) {
   const pts = [], R0 = R + 0.05 + 0.04 * R, R1 = R0 + 0.03 + 0.012 * R;
   for (let i = 0; i <= 14; i++) { const a = a0 + ((a1 - a0) * i) / 14; pts.push([Math.cos(a) * R1, Math.sin(a) * R1]); }
@@ -483,12 +498,15 @@ function articJoint(P, F, M, spec, s, y0, y1) {
 }
 
 // ------------------------------------------------------------------------------------- buckets & forks
-// Loader bucket in the tool frame: pin at the origin, floor level, cutting edge forward (-z).
-function loaderBucket(P, g, M, I, livery, s, radial) {
+// Loader bucket in the tool frame: pin at the origin, floor level, cutting edge forward (-z). A Z-bar
+// bucket's bowl sits ahead of its hinge pins, which run in clevis brackets welded to the back plate;
+// a mining bucket (opts.teeth) carries cast adapters and tips with wear segments between them.
+function loaderBucket(P, g, M, I, livery, s, radial, opts = {}) {
   const bd = I.bdepth, bh = I.bh, dr = I.drop, bw = I.bw;
   const t = 0.025 * Math.max(0.6, s) + 0.008;
+  const o = radial ? 0 : 0.1 * bh;
   // wrapper (u forward, v up): edge, floor, heel, back, top lip
-  const curve = [[bd, -dr], [bd * 0.6, -dr - 0.012 * bh], [bd * 0.28, -dr + 0.01 * bh], [bd * 0.08, -dr + 0.14 * bh], [-bd * 0.02, -dr + 0.42 * bh], [0, -dr + 0.75 * bh], [bd * 0.14, -dr + 0.96 * bh], [bd * 0.46, -dr + bh]];
+  const curve = [[bd, -dr], [bd * 0.6, -dr - 0.012 * bh], [bd * 0.28, -dr + 0.01 * bh], [bd * 0.08, -dr + 0.14 * bh], [-bd * 0.02, -dr + 0.42 * bh], [0, -dr + 0.75 * bh], [bd * 0.14, -dr + 0.96 * bh], [bd * 0.46, -dr + bh]].map(([u, v]) => [u + o, v]);
   const smooth = [];
   for (let i = 0; i < curve.length - 1; i++) for (let k = 0; k < 4; k++) {
     const a = curve[Math.max(0, i - 1)], b = curve[i], c = curve[i + 1], d = curve[Math.min(curve.length - 1, i + 2)], tt = k / 4;
@@ -497,34 +515,83 @@ function loaderBucket(P, g, M, I, livery, s, radial) {
       0.5 * (2 * b[1] + (-a[1] + c[1]) * tt + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (-a[1] + 3 * b[1] - 3 * c[1] + d[1]) * t3)]);
   }
   smooth.push(curve[curve.length - 1]);
-  const inner = offsetPath(smooth, -t);
+  const inner = offsetPath(smooth, -t); // (the shell's outside face)
   const wrap = [...smooth, ...inner.slice().reverse()];
   P.add(g, M.paint, G.extrudeSide(G.shape(wrap), bw - 0.04, 0.004, 1, 2), livery.paint, { dirt: 0.55, dirtY: -dr + bh * 0.3, dirtRange: bh * 0.6 });
   // side plates follow the wrapper and slope from the top lip down to the edge
-  const side = [...smooth];
-  for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(G.extrudeSide(G.shape(side), t * 1.4, 0.005, 1, 2), sx * (bw / 2 - t * 0.7), 0, 0), livery.paint, { dirt: 0.5, dirtY: -dr + bh * 0.3, dirtRange: bh });
-  // bolt-on cutting edge and segments, wear strips under the floor, spill guard
-  P.add(g, M.steel, G.xf(G.box(bw - 0.02, t * 1.5, bd * 0.16), 0, -dr + t * 0.4, -(bd - bd * 0.07)), EDGE);
-  const nb = Math.max(4, Math.round(bw / 0.3));
-  for (let i = 0; i < nb; i++) P.add(g, M.steel, G.xf(cylY(0.014 * s + 0.008, t * 2, 6), -bw / 2 + ((i + 0.5) * bw) / nb, -dr + t * 1.4, -(bd - bd * 0.1)), 0x2a2a2a);
-  for (const x of [-0.3, 0, 0.3]) P.add(g, M.steel, G.xf(G.box(0.06 * s + 0.03, t, bd * 0.45), x * bw, -dr - t * 0.6, -bd * 0.45), EDGE);
-  P.add(g, M.paint, G.xf(G.roundBox(bw * 0.98, t * 1.4, bd * 0.12, t * 0.5), 0, -dr + bh + t * 0.2, -bd * 0.42), livery.paint);
-  // corner bits and the side cutters
-  for (const sx of [-1, 1]) P.add(g, M.steel, G.xf(G.roundBox(t * 2.2, bh * 0.32, bd * 0.2, t * 0.6), sx * (bw / 2 - t), -dr + bh * 0.12, -bd * 0.9, 0.35, 0, 0), EDGE);
-  // mounts on the back: pin bosses (radial loaders hang it on a quick-attach plate instead)
+  for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(G.extrudeSide(G.shape(smooth), t * 1.4, 0.005, 1, 2), sx * (bw / 2 - t * 0.7), 0, 0), livery.paint, { dirt: 0.5, dirtY: -dr + bh * 0.3, dirtRange: bh });
+  const uE = bd + o;
+  // the outside of the back at height v: the mounts are welded on to it
+  const backU = (v) => {
+    let u = Infinity;
+    for (let i = 0; i < inner.length - 1; i++) {
+      const a = inner[i], b = inner[i + 1];
+      if ((a[1] - v) * (b[1] - v) <= 0 && a[1] !== b[1]) u = Math.min(u, a[0] + ((b[0] - a[0]) * (v - a[1])) / (b[1] - a[1]));
+    }
+    return u === Infinity ? o : u;
+  };
+  let reach = 0;
+  if (opts.teeth) {
+    // cast adapters welded over the edge, hammerless tips on them, and bolted segments in between
+    const eT = t * 1.7, n = Math.max(5, Math.round(bw / (0.42 * Math.sqrt(s)))), m = 0.08 * bw / n + t * 2;
+    const sp = (bw - 2 * m) / (n - 1), tw = Math.min(0.12 * s, sp * 0.52), Lt = 0.15 * bd;
+    reach = Lt * 0.92;
+    const adapter = G.loft([{ z: -0.55 * Lt, w: tw * 0.9, h: eT * 0.6, dy: eT * 0.7 }, { z: -0.25 * Lt, w: tw, h: eT * 1.8, dy: eT * 0.3 }, { z: 0.1 * Lt, w: tw * 1.02, h: eT * 2.1 }, { z: 0.5 * Lt, w: tw * 0.86, h: eT * 1.6 }], 0.3);
+    const tip = G.loft([{ z: 0.42 * Lt, w: tw * 0.96, h: eT * 1.9 }, { z: 0.7 * Lt, w: tw * 0.88, h: eT * 1.35, dy: -eT * 0.12 }, { z: Lt, w: tw * 0.7, h: eT * 0.35, dy: -eT * 0.35 }], 0.3);
+    for (let i = 0; i < n; i++) {
+      const x = -bw / 2 + m + i * sp;
+      P.add(g, M.steel, G.xf(adapter.clone(), x, -dr + eT * 0.35, -uE), 0x4a4843, { noise: 0.1 });
+      P.add(g, M.steel, G.xf(tip.clone(), x, -dr + eT * 0.35, -uE), 0x76736c, { noise: 0.14 });
+      P.add(g, M.steel, G.xf(G.cylX(0.016 * s + 0.01, tw * 1.04, 6), x, -dr + eT * 0.5, -(uE + Lt * 0.46)), 0x222222);
+      if (i < n - 1) P.add(g, M.steel, G.xf(G.box(sp - tw * 1.06, eT * 1.1, bd * 0.1), x + sp / 2, -dr + eT * 0.25, -(uE + bd * 0.01)), 0x5e5b55, { noise: 0.12 });
+    }
+    // a heavy base edge under it all, and wear bars along the floor
+    P.add(g, M.steel, G.xf(G.box(bw - 0.02, t * 1.6, bd * 0.2), 0, -dr + t * 0.3, -(uE - bd * 0.09)), 0x56534e);
+    for (let i = 0; i < 6; i++) P.add(g, M.steel, G.xf(G.box(0.06 * s, t * 0.9, bd * 0.4), (-0.42 + i * 0.168) * bw, -dr - t * 1.2, -(o + bd * 0.5)), 0x4e4b46);
+  } else {
+    // bolt-on cutting edge (worn bright along its front) with its plough bolts
+    P.add(g, M.steel, G.xf(G.box(bw - 0.02, t * 1.5, bd * 0.16), 0, -dr + t * 0.4, -(uE - bd * 0.07)), 0x6e6b65, { noise: 0.1 });
+    P.add(g, M.steel, G.xf(G.box(bw - 0.03, t * 1.2, bd * 0.025), 0, -dr + t * 0.35, -(uE + bd * 0.002)), 0x9a978f);
+    const nb = Math.max(4, Math.round(bw / 0.3));
+    for (let i = 0; i < nb; i++) P.add(g, M.steel, G.xf(cylY(0.014 * s + 0.008, t * 2, 6), -bw / 2 + ((i + 0.5) * bw) / nb, -dr + t * 1.2, -(uE - bd * 0.1)), 0x2a2a2a);
+    for (const x of [-0.3, 0, 0.3]) P.add(g, M.steel, G.xf(G.box(0.06 * s + 0.03, t, bd * 0.45), x * bw, -dr - t * 1.4, -(o + bd * 0.45)), 0x57544f);
+  }
+  // spill guard along the top
+  P.add(g, M.paint, G.xf(G.roundBox(bw * 0.98, t * 1.4, bd * 0.12, t * 0.5), 0, -dr + bh + t * 0.2, -(o + bd * 0.42)), livery.paint);
+  // side cutters: wear plates bolted flush along the leading edge of each side plate
+  {
+    const du = -0.54 * bd, dv = bh, dl = Math.hypot(du, dv), L = dl * 0.42, wc = Math.min(bd * 0.14, 0.12 * s + 0.05);
+    const th = Math.atan2(0.54 * bd, bh), cu = uE + (du / dl) * L * 0.5 - (dv / dl) * wc * 0.45, cv = -dr + (dv / dl) * L * 0.5 + (du / dl) * wc * 0.45;
+    for (const sx of [-1, 1]) {
+      P.add(g, M.steel, G.xf(G.box(t * 1.6, L, wc), sx * (bw / 2 + t * 0.25), cv, -cu, th, 0, 0), 0x5b5852, { noise: 0.1 });
+      for (const f of [-0.28, 0.12]) P.add(g, M.steel, G.xf(G.cylX(0.012 * s + 0.008, t * 2.4, 6), sx * (bw / 2 + t * 0.25), cv + (dv / dl) * L * f, -(cu + (du / dl) * L * f)), 0x262626);
+    }
+  }
+  let linkPin;
   if (radial) {
+    // a skid steer's bucket hangs on a quick-attach plate instead
     P.add(g, M.paint, G.xf(G.roundBox(bw * 0.72, bh * 0.85, 0.05, 0.02), 0, -dr + bh * 0.48, 0.03), DARK);
     for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(G.box(0.05, bh * 0.75, 0.14), sx * bw * 0.3, -dr + bh * 0.48, 0.07), DARK);
+    linkPin = V(0, 0.62 * bh - dr * 0.2, 0.1 * bh);
   } else {
-    for (const sx of [-1, 1]) {
-      const px = sx * I.pivot[0];
-      P.add(g, M.paint, G.xf(G.extrudeSide(G.filletShape([[0.1 * bh, -dr + 0.05], [-0.18 * bh, -0.1 * bh], [-0.18 * bh, 0.16 * bh], [0.08 * bh, 0.3 * bh]], 0.03), 0.06 * s + 0.03, 0.006), px, 0, 0), DARK);
-      P.add(g, M.paint, G.xf(G.cylX(0.07 * s + 0.02, 0.14 * s + 0.06, 12), px, 0, 0), 0x3a3a3a);
-    }
-    // link bracket in the middle, higher up
-    P.add(g, M.paint, G.xf(G.extrudeSide(G.filletShape([[0.12 * bh, 0.2 * bh], [-0.22 * bh, 0.5 * bh], [-0.18 * bh, 0.78 * bh], [0.1 * bh, 0.7 * bh]], 0.03), 0.3 * s + 0.08, 0.008), 0, 0, 0), DARK);
+    // a clevis bracket: two gusset plates from the back of the shell round to a boss on the pin
+    const clevis = (x, gap, pt, uP, vP, Rb, v0, v1) => {
+      const pts = [];
+      for (let i = 0; i <= 5; i++) { const v = v0 + ((v1 - v0) * i) / 5; pts.push([backU(v) + t * 0.3, v]); }
+      pts.push([uP - Rb * 0.35, vP + Rb * 0.95], [uP - Rb, vP + Rb * 0.3], [uP - Rb, vP - Rb * 0.3], [uP - Rb * 0.35, vP - Rb * 0.95]);
+      const plate = G.extrudeSide(G.filletShape(pts, Rb * 0.3), pt, 0.008 * s);
+      for (const sx of [-1, 1]) P.add(g, M.paint, G.xf(plate.clone(), x + sx * (gap / 2 + pt / 2), 0, 0), livery.paint, { dirt: 0.5, dirtY: -dr, dirtRange: bh * 0.5 });
+      P.add(g, M.steel, G.xf(G.cylX(Rb * 0.55, gap + pt * 2 + 0.02 * s, 12), x, vP, -uP), 0x3a3a3a);
+      P.add(g, M.steel, G.xf(G.cylX(Rb * 0.3, gap + pt * 2 + 0.06 * s, 8), x, vP, -uP), 0x8a8780);
+    };
+    const aw = 0.16 * Math.max(0.6, s) + 0.02, Rb = 0.12 * s + 0.04;
+    for (const sx of [-1, 1]) clevis(sx * I.pivot[0], aw + 0.01, 0.045 * s + 0.02, 0, 0, Rb, -dr + 0.06 * bh, Math.max(0.3 * bh, Rb * 1.4));
+    const vL = 0.62 * bh - dr * 0.2, uL = -0.1 * bh + o * 0.6;
+    clevis(0, 0.2 * s, 0.04 * s + 0.02, uL, vL, 0.1 * s + 0.03, vL - 0.24 * bh, Math.min(-dr + bh * 0.95, vL + 0.18 * bh));
+    linkPin = V(0, vL, -uL);
   }
-  return { path: smooth, inner, t, cut: [-0.46, -0.23, 0, 0.23, 0.46].map((f) => V(f * bw, -dr + 0.01, -bd)), heel: [-0.4, 0, 0.4].map((f) => V(f * bw, -dr + 0.01, -bd * 0.25)), lip: V(0, -dr + 0.02, -bd), linkPin: V(0, 0.62 * bh - dr * 0.2, 0.1 * bh) };
+  const zc = -(uE + reach);
+  return { path: smooth, inner, t, o, cut: [-0.46, -0.23, 0, 0.23, 0.46].map((f) => V(f * bw, -dr + 0.01, zc)), heel: [-0.4, 0, 0.4].map((f) => V(f * bw, -dr + 0.01, -(o + bd * 0.25))), lip: V(0, -dr + 0.02, -uE), linkPin };
 }
 
 // Pallet forks on a carriage with a load backrest, in the tool frame (heel of the tines at the origin)
@@ -600,7 +667,23 @@ function buildLoader(spec, livery, lo, M) {
     P.add(front, M.paint, G.xf(G.roundBox(0.5 * s, 0.25 * s, 0.35 * s, 0.05 * s), 0, py + 0.45 * s, pz + 0.3 * s), livery.paint);
     // front and rear fenders, steps and handrails
     for (const w of spec.wheels) fender(P, w.part === 'front' ? front : rear, M, w.x, w.R, w.z, w.R, w.W * 1.08, livery.paint);
-    ladder(P, rear, M, spec.cab.x0 - 0.12 * s, spec.cab.z0 + 0.25 * s, spec.cab.y0, Math.max(3, Math.round(spec.cab.y0 / 0.38)), 0.42, DARK);
+    const C = spec.cab, rise = C.y0 - fr.y1;
+    if (rise > 0.5 * s) {
+      // a mining loader's cab stands on a raised deck: a pedestal and the hydraulic tank under it, a
+      // tread-plate walkway with railings round the front and right, and a steep stair up the left
+      const H = spec.hood, hw = H.w / 2, yd = C.y0 - 0.02, dz0 = C.z0 - 0.45, dz1 = H.z0 + 0.15;
+      P.add(rear, M.tread, G.xf(G.box(H.w, 0.08, dz1 - dz0), 0, yd - 0.04, (dz0 + dz1) / 2), 0xa8a8a2);
+      P.add(rear, M.paint, G.xf(G.box(H.w + 0.03, 0.14, 0.05), 0, yd - 0.08, dz0), DARK);
+      P.add(rear, M.paint, G.xf(G.roundBox((C.x1 - C.x0) * 0.8, rise - 0.1, C.z1 - C.z0 - 0.2, 0.08), (C.x0 + C.x1) / 2, fr.y1 + (rise - 0.1) / 2, (C.z0 + C.z1) / 2), DARK);
+      const tx0 = C.x1 - 0.05, tx1 = hw - 0.12, tz0 = C.z0 - 0.2, tz1 = C.z1 + 0.05, ty0 = fr.y1 + 0.06, ty1 = yd - 0.12;
+      P.add(rear, M.paint, G.xf(G.roundBox(tx1 - tx0, ty1 - ty0, tz1 - tz0, 0.1), (tx0 + tx1) / 2, (ty0 + ty1) / 2, (tz0 + tz1) / 2), livery.paint, { dirt: 0.35, dirtY: ty0, dirtRange: 0.8 });
+      for (const f of [0.3, 0.62]) P.add(rear, M.paint, G.xf(G.box(0.03, 0.06, tz1 - tz0 - 0.16), tx1 + 0.012, ty0 + (ty1 - ty0) * f, (tz0 + tz1) / 2), livery.paint);
+      P.add(rear, M.paint, G.xf(G.roundBox(0.03, 0.4, 0.09, 0.01), tx1 + 0.016, (ty0 + ty1) / 2 + 0.1, tz0 + 0.35), 0x1c2a30);
+      stairs(P, rear, M, C.x0 - 0.4, 0.75, 0.4, yd, C.z1 - 0.15, 0.62, DARK);
+      const yr = yd + 1.05, ym = yd + 0.55, xa = -hw + 0.05, xb = hw - 0.05, za = dz0 + 0.05, zb = dz1 - 0.1;
+      for (const y of [yr, ym]) { rail(P, rear, M, [[xa, y, za], [xb, y, za]], 0.025, 0xf0c000); rail(P, rear, M, [[xb, y, za], [xb, y, zb]], 0.025, 0xf0c000); }
+      for (const [x, z] of [[xa, za], [0, za], [xb, za], [xb, (za + zb) / 2], [xb, zb]]) rail(P, rear, M, [[x, yd, z], [x, yr, z]], 0.022, 0xf0c000);
+    } else ladder(P, rear, M, spec.cab.x0 - 0.12 * s, spec.cab.z0 + 0.25 * s, spec.cab.y0, Math.max(3, Math.round(spec.cab.y0 / 0.38)), 0.42, DARK);
     rail(P, rear, M, [[spec.cab.x0 - 0.06, spec.cab.y0 + 0.1, spec.cab.z0 + 0.05], [spec.cab.x0 - 0.06, spec.cab.y0 + 0.9, spec.cab.z0 + 0.1]], 0.02, 0xf0c000);
     // headlights on the front of the cab roof are on the cab; road lights on the tower
     for (const sx of [-1, 1]) lamp(P, front, M, sx * (I.pivot[0] - 0.3 * s), py + 0.35 * s, pz - 0.1 * s, s);
@@ -640,7 +723,7 @@ function buildLoader(spec, livery, lo, M) {
     toolInfo = { cut: [], heel: [V(ti.tines[0], 0.02, -I.forkLen * 0.95), V(ti.tines[1], 0.02, -I.forkLen * 0.95), V(0, 0.02, 0.02)], lip: V(0, 0.05, -I.forkLen), tines: ti };
   } else {
     kind = 'bucket';
-    toolInfo = loaderBucket(P, toolIn, M, I, livery, s, radial);
+    toolInfo = loaderBucket(P, toolIn, M, I, livery, s, radial, { teeth: spec.klass === 'mass' });
   }
   if (radial) {
     // quick-attach plate with its two tilt cylinders
@@ -669,7 +752,7 @@ function buildLoader(spec, livery, lo, M) {
   // boom light for the lamps
   const boomLight = { group: arms, lightPos: V(0, 0.3 * s, -L * 0.45) };
   P.finish();
-  const loadMound = buildMound(toolIn, I, s, kind === 'bucket');
+  const loadMound = buildMound(toolIn, I, s, kind === 'bucket', toolInfo.o || 0);
   const st = { a: 0, tilt: 0 };
   const tw = V(), A = V(), Bp = V(), Up = V();
   const impl = {
@@ -734,7 +817,7 @@ function buildLoader(spec, livery, lo, M) {
 }
 
 // load in a loader bucket or on a dumper: a mound that swells with the volume
-function buildMound(parent, I, s, on) {
+function buildMound(parent, I, s, on, dz = 0) {
   if (!on) return null;
   const M = truckMaterials();
   const g = G.sphere(1, 16, 8);
@@ -752,7 +835,7 @@ function buildMound(parent, I, s, on) {
   m.castShadow = true;
   m.visible = false;
   m.userData.dims = [I.bw * 0.46, I.bh * 0.55, I.bdepth * 0.42];
-  m.position.set(0, -I.drop + 0.02, -I.bdepth * 0.48);
+  m.position.set(0, -I.drop + 0.02, -I.bdepth * 0.48 - dz);
   parent.add(m);
   return m;
 }

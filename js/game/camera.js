@@ -150,6 +150,8 @@ export class CameraRig {
     o.pitch = clamp(o.pitch + look.y * 1.2, -0.1, 1.45);
     if (wheel) o.dist = clamp(o.dist * (1 + wheel * 0.1), 3, 90);
     const target = _b.copy(ex.root.position).add(_c.set(0, 1.8 * s, 0));
+    // a new machine is framed whole: a mining loader needs twice the room of a mini digger
+    if (o.for !== ex) { o.for = ex; o.dist = clamp(7 + 9 * s, 9, 48); }
     if (!o.init) { o.target.copy(target); o.init = true; }
     o.target.lerp(target, 1 - Math.exp(-dt * 6));
     const cp = Math.cos(o.pitch);

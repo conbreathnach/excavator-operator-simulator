@@ -63,21 +63,34 @@ export class TouchControls {
     truck.addEventListener('pointerdown', (e) => { e.preventDefault(); this.used = true; input.events.push('truck'); });
     top.append(coupler, truck, horn, map, cam, pause);
     this.layer.appendChild(top);
-    // drag to look on the open screen
+    // drag to look on the open screen; two fingers pinch the outside views in and out
     this._lookId = null;
+    const pins = new Map();
+    const spread = () => { const [a, b] = [...pins.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch' || !this.active || this._lookId !== null) return;
+      if (e.pointerType !== 'touch' || !this.active) return;
+      pins.set(e.pointerId, [e.clientX, e.clientY]);
+      this.used = true;
+      if (pins.size === 2) { this._pd = spread(); this._lookId = null; return; }
+      if (this._lookId !== null || pins.size > 1) return;
       this._lookId = e.pointerId;
       this._lx = e.clientX; this._ly = e.clientY;
-      this.used = true;
     });
     addEventListener('pointermove', (e) => {
+      const p = pins.get(e.pointerId);
+      if (p) { p[0] = e.clientX; p[1] = e.clientY; }
+      if (p && pins.size === 2) {
+        const d = spread();
+        input.mouse.wheel += (this._pd - d) / 45;
+        this._pd = d;
+        return;
+      }
       if (e.pointerId !== this._lookId) return;
       this.look.x += (e.clientX - this._lx) * 0.005;
       this.look.y += (e.clientY - this._ly) * 0.005;
       this._lx = e.clientX; this._ly = e.clientY;
     });
-    const endLook = (e) => { if (e.pointerId === this._lookId) this._lookId = null; };
+    const endLook = (e) => { pins.delete(e.pointerId); if (e.pointerId === this._lookId) this._lookId = null; };
     addEventListener('pointerup', endLook);
     addEventListener('pointercancel', endLook);
     this.setPattern('ISO');
@@ -192,7 +205,8 @@ export class TouchControls {
     const T = { track: ['L track', 'R track'], drive: ['Reverse', 'Drive'], off: ['', ''] }[mode];
     a.querySelector('.lab').textContent = T[0];
     b.querySelector('.lab').textContent = T[1];
-    for (const el of this.pedalEls) { el.dataset.mode = mode; el.classList.toggle('dis', mode === 'off'); }
+    // a wheeled machine drives on its left pad: the pedals would only hide the middle of the view
+    for (const el of this.pedalEls) { el.dataset.mode = mode; el.classList.toggle('dis', mode !== 'track'); }
   }
 
   // a crane's sticks change job once its outriggers are down: keep the labels with it
