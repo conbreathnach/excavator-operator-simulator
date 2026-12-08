@@ -215,7 +215,14 @@ export class Input {
     // ---- touch
     const T = this.touch;
     if (T && T.active) {
-      lx += T.leverL.x; ly += T.leverL.y; rx += T.leverR.x; ry += T.leverR.y;
+      // a thumb is never quite square on the pad: each axis has a small dead band, so pushing the
+      // boom up doesn't creep the swing, and the same soft centre as the gamepad for fine work
+      const ts = (v) => {
+        v = deadzone(v, 0.1);
+        const e = set.expo;
+        return clamp((v * (1 - e) + v * v * v * e) * set.sensitivity, -1, 1);
+      };
+      lx += ts(T.leverL.x); ly += ts(T.leverL.y); rx += ts(T.leverR.x); ry += ts(T.leverR.y);
       pl += T.pedalL; pr += T.pedalR;
       blade += T.blade; side += T.side; rotate += T.rotate;
       aux1 = Math.max(aux1, T.aux1); aux2 = Math.max(aux2, T.aux2);
