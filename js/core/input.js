@@ -103,6 +103,12 @@ export class Input {
     const act = gp && gp.vibrationActuator;
     if (act && act.playEffect) {
       try { act.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }); } catch (e) { /* ignore */ }
+    } else if (this.lastDevice === 'touch' && strong > 0.25 && navigator.vibrate) {
+      // a phone can only buzz: a short tap for a knock, longer for a heavy one, never a constant drone
+      const now = performance.now();
+      if (now - (this._buzzT || 0) < 140) return;
+      this._buzzT = now;
+      try { navigator.vibrate(Math.round(12 + clamp(strong, 0, 1) * Math.min(ms, 60) * 0.6)); } catch (e) { /* ignore */ }
     }
   }
 

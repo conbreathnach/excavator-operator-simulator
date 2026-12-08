@@ -530,7 +530,7 @@ export class MenuUI {
         h('div', { class: 'tog-list' },
           toggle('Swap pedals', s.controls.swapPedals, (v) => { s.controls.swapPedals = v; set(); }, 'LT drives the right track, RT the left'),
           toggle('Invert look', s.controls.invertLook, (v) => { s.controls.invertLook = v; set(); }),
-          toggle('Controller rumble', s.controls.rumble, (v) => { s.controls.rumble = v; set(); }, 'Feel the bucket hit rock and the breaker hammer'))),
+          toggle('Rumble', s.controls.rumble, (v) => { s.controls.rumble = v; set(); }, 'Feel the bucket hit rock and the breaker hammer, through the gamepad or a phone that can buzz'))),
       () => h('div', null,
         field('Graphics preset', seg(PRESET_IDS.map((id) => [PRESETS[id].label, id]), s.graphics.quality, (v) => {
           s.graphics.quality = v;
