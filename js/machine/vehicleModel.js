@@ -316,12 +316,15 @@ function buildCabin(c, livery, M, s, opts = {}) {
   dome.position.y = 0.025;
   beacon.add(dome);
   grp.add(beacon);
-  // mirrors on arms off the front pillars
+  // mirrors on arms off the front pillars, the glass turned in to the driver
+  const mirrors = new G.PartBuilder();
   for (const sx of [-1, 1]) {
-    const px = sx < 0 ? x0 : x1, py = y0 + h * 0.62;
+    const px = sx < 0 ? x0 : x1, py = y0 + h * 0.62, mx = px + sx * 0.27 * Math.max(1, s), a = -sx * 0.35;
     rail(P, grp, M, [[px, py, z0 + 0.05], [px + sx * 0.16 * Math.max(1, s), py + 0.05, z0], [px + sx * 0.24 * Math.max(1, s), py + 0.04, z0 - 0.02]], 0.011, 0x1c1c1c);
-    P.add(grp, M.paint, G.xf(G.roundBox(0.12, 0.2, 0.035, 0.015, 1), px + sx * 0.27 * Math.max(1, s), py, z0 - 0.02, 0, sx * 0.4, 0), 0x1b1b1b);
+    P.add(grp, M.paint, G.xf(G.roundBox(0.12, 0.2, 0.035, 0.015, 1), mx, py, z0 - 0.02, 0, a, 0), 0x1b1b1b);
+    mirrors.add(G.xf(G.roundBox(0.1, 0.175, 0.006, 0.01, 1), mx + Math.sin(a) * 0.017, py, z0 - 0.02 + Math.cos(a) * 0.017, 0, a, 0), 0xffffff);
   }
+  grp.add(mesh(mirrors.build(), M.chrome, false));
   // interior: seat, column and wheel (or joysticks), dash with a display, pedals
   const I = new G.PartBuilder();
   const seatX = cx + (opts.seatX || 0), zs = z0 + d * (opts.seatZ ?? 0.6), ys = y0 + Math.min(0.46, h * 0.33);

@@ -70,7 +70,7 @@ const DUMP_ADT = {
   cab: { x0: -0.8, x1: 0.8, y0: 2.0, y1: 3.62, z0: -3.6, z1: -2.05 },
   hood: { z0: -4.7, z1: -3.6, y0: 1.2, y1: 2.85, w: 1.95 },
   frame: { y0: 0.75, y1: 1.6, w: 1.0, front: -4.6 },
-  exhaust: [0.82, 3.7, -3.7],
+  exhaust: [0.78, 3.3, -4.45],
   impl: { z0: -0.95, z1: 4.75, w: 3.25, floor: 2.0, side: 1.7, head: 2.0, hinge: [1.75, 4.35], tipMax: 70 * D, tipT: 9, dir: 1, cap: 18 },
   tools: ['body'], com: [1.55, -0.6],
 };

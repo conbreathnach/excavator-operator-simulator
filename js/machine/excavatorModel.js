@@ -488,6 +488,12 @@ function buildHouse(spec, livery, M, arm) {
   }
   const houseMesh = mesh(G.merge([pb.build(), rails.empty ? null : rails.build()].filter(Boolean)), M.paint, true, true);
   grp.add(houseMesh);
+  if (!H.zeroTail) {
+    // the mirror's glass, turned to the cab
+    const ry = rcTop + 0.55 * s;
+    const mg = G.paint(G.xf(G.roundBox(0.006, 0.29 * s, 0.19 * s, 0.012 * s, 1), Wh / 2 + 0.11 * s - Math.cos(0.5) * 0.017 * s, ry + 0.55 * s, zFront + Math.sin(0.5) * 0.017 * s, 0, 0.5, 0), 0xffffff);
+    grp.add(mesh(mg, M.chrome, false));
+  }
   if (!tb.empty) grp.add(mesh(tb.build(), M.tread, false, true));
   const lightMesh = mesh(lights.build(), M.lensRed, false);
   grp.add(lightMesh);
@@ -608,6 +614,7 @@ function buildCab(spec, livery, M, house) {
     // mirror arm on left pillar
     fr.add(G.tube([[x0, yr - 0.25, zf + 0.12], [x0 - 0.18, yr - 0.15, zf + 0.06], [x0 - 0.25, yr - 0.12, zf + 0.02]], 0.01, 8, 5), DARK);
     fr.add(G.xf(G.roundBox(0.03, 0.2, 0.15, 0.015), x0 - 0.27, yr - 0.12, zf + 0.02, 0, -0.35, 0), BLACK);
+    grp.add(mesh(G.paint(G.xf(G.roundBox(0.006, 0.175, 0.13, 0.01, 1), x0 - 0.27 + Math.cos(0.35) * 0.017, yr - 0.12, zf + 0.02 + Math.sin(0.35) * 0.017, 0, -0.35, 0), 0xffffff), M.chrome, false));
     // interior trim: headliner round the roof window, rear trim
     const hl = G.roundedRectShape(cw - 0.06, cl - 0.15, 0.04, C.x, -(zfTop + zr) / 2);
     hl.holes.push(G.roundedRectShape(rw1 - rw0 + 0.03, rz1 - rz0 + 0.03, 0.05, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
