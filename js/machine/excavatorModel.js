@@ -538,7 +538,7 @@ function buildCab(spec, livery, M, house) {
     const yWin = yf + ch * 0.46; // waist line for lower front glass
     const zfTop = zf + 0.1 * cl / 1.68 + 0.04;
     for (const x of [x0 + pr, x1 - pr]) {
-      fp(x, [zf + 0.02, yf + 0.04], [zfTop, yr - 0.07]); // A pillar
+      fp(x, [zf + 0.02, yf + 0.04], [zfTop, yr - 0.05]); // A pillar
       fp(x, [zr - pr, yf + 0.04], [zr - pr, yr - 0.07]); // rear pillar
     }
     // door pillar (left) and right side waist rail
@@ -546,27 +546,29 @@ function buildCab(spec, livery, M, house) {
     fr.add(G.tube([[x1 - pr, yf + ch * 0.33, zf + 0.04], [x1 - pr, yf + ch * 0.33, zr - pr]], pr * 0.8, 2, 6), frameCol);
     // horizontal bar between upper and lower windscreen
     fr.add(G.tube([[x0 + pr, yWin, zf + 0.06], [x1 - pr, yWin, zf + 0.06]], pr * 0.8, 2, 6), frameCol);
-    // roof frame ring
-    fr.add(G.tube([[x0 + pr, yr - 0.07, zfTop], [x1 - pr, yr - 0.07, zfTop]], pr, 2, 6), frameCol);
+    // roof frame ring; the front header sits up in the roof line so it hides as little as it can of a
+    // bucket held high (the band between the windscreen and the roof window is only this member)
+    fr.add(G.tube([[x0 + pr, yr - 0.05, zfTop], [x1 - pr, yr - 0.05, zfTop]], pr, 2, 6), frameCol);
     fr.add(G.tube([[x0 + pr, yr - 0.07, zr - pr], [x1 - pr, yr - 0.07, zr - pr]], pr, 2, 6), frameCol);
     for (const x of [x0 + pr, x1 - pr]) fr.add(G.tube([[x, yr - 0.07, zfTop], [x, yr - 0.07, zr - pr]], pr, 2, 6), frameCol);
     // floor frame
     fr.add(G.tube([[x0 + pr, yf + 0.04, zf + 0.02], [x1 - pr, yf + 0.04, zf + 0.02]], pr, 2, 6), frameCol);
-    // roof with rounded edges and front visor, framing a tinted roof window over the front half:
-    // the operator watches the bucket through it when it is up high, loading a lorry. Two guard
-    // bars run over it
-    const rw0 = x0 + 0.13, rw1 = x1 - 0.13, rz0 = zfTop + 0.1, rz1 = Math.min(zr - 0.35, zfTop + 0.1 + cl * 0.42);
-    const roofSh = G.roundedRectShape(cw + 0.05, cl - 0.05, 0.07, C.x, -((zfTop + zr) / 2 + 0.02));
+    // roof with rounded edges, framing a tinted roof window that starts right behind the front
+    // header: the operator watches the bucket through it when it is up high, loading a lorry. A short
+    // lip over the windscreen carries the rain visor; two guard bars run over the glass
+    const zRoofF = zfTop - 0.065, zRoofB = (zfTop + zr) / 2 + 0.02 + (cl - 0.05) / 2;
+    const rw0 = x0 + 0.13, rw1 = x1 - 0.13, rz0 = zfTop, rz1 = Math.min(zr - 0.35, zfTop + 0.1 + cl * 0.42);
+    const roofSh = G.roundedRectShape(cw + 0.05, zRoofB - zRoofF, 0.07, C.x, -(zRoofF + zRoofB) / 2);
     roofSh.holes.push(G.roundedRectShape(rw1 - rw0, rz1 - rz0, 0.04, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
     fr.add(G.extrudeUpShape(roofSh, 0.08, 0.03, yr - 0.05, 2, 6), livery.paint);
-    // rubber seal lining the opening
+    // black liner over the opening's walls
     const seal = G.roundedRectShape(rw1 - rw0 + 0.004, rz1 - rz0 + 0.004, 0.042, (rw0 + rw1) / 2, -(rz0 + rz1) / 2);
-    seal.holes.push(G.roundedRectShape(rw1 - rw0 - 0.05, rz1 - rz0 - 0.05, 0.03, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
-    fr.add(G.extrudeUpShape(seal, 0.084, 0.008, yr - 0.052, 1, 6), 0x161616);
-    fr.add(G.xf(G.roundBox(cw * 0.86, 0.03, 0.1, 0.012, 2), C.x, yr + 0.035, zfTop + 0.04), BLACK);
+    seal.holes.push(G.roundedRectShape(rw1 - rw0 - 0.006, rz1 - rz0 - 0.006, 0.037, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
+    fr.add(G.extrudeUpShape(seal, 0.082, 0.002, yr - 0.051, 1, 6), 0x161616);
+    fr.add(G.xf(G.roundBox(cw * 0.62, 0.03, 0.1, 0.012, 2), C.x, yr + 0.03, zfTop - 0.085), BLACK);
     for (const f of [-1, 1]) {
       const gx = (rw0 + rw1) / 2 + (f * (rw1 - rw0)) / 6;
-      fr.add(G.tube([[gx, yr + 0.02, rz0 - 0.08], [gx, yr + 0.055, rz0 - 0.03], [gx, yr + 0.055, rz1 + 0.03], [gx, yr + 0.02, rz1 + 0.08]], 0.013, 14, 6), frameCol);
+      fr.add(G.tube([[gx, yr + 0.02, rz0 - 0.05], [gx, yr + 0.055, rz0 - 0.01], [gx, yr + 0.055, rz1 + 0.03], [gx, yr + 0.02, rz1 + 0.08]], 0.013, 14, 6), frameCol);
     }
     // rear wall lower panel & right lower panel
     fr.add(G.xf(G.roundBox(cw - 0.04, ch * 0.45, 0.04, 0.015), C.x, yf + ch * 0.235, zr - 0.02), livery.paint);
@@ -577,7 +579,7 @@ function buildCab(spec, livery, M, house) {
     // glass panes: front upper, front lower, left door upper/lower, left rear, right, rear, roof hatch
     const gq = (pts) => glass.push(pts);
     const ins = 0.006;
-    gq([[x0 + pr, yWin + pr, zf + 0.06 + (zfTop - zf) * ((yWin - yf) / ch)], [x1 - pr, yWin + pr, zf + 0.06 + (zfTop - zf) * ((yWin - yf) / ch)], [x1 - pr, yr - 0.1, zfTop], [x0 + pr, yr - 0.1, zfTop]]);
+    gq([[x0 + pr, yWin + pr, zf + 0.06 + (zfTop - zf) * ((yWin - yf) / ch)], [x1 - pr, yWin + pr, zf + 0.06 + (zfTop - zf) * ((yWin - yf) / ch)], [x1 - pr, yr - 0.06, zfTop], [x0 + pr, yr - 0.06, zfTop]]);
     gq([[x0 + pr, yf + 0.08, zf + 0.03], [x1 - pr, yf + 0.08, zf + 0.03], [x1 - pr, yWin - pr, zf + 0.06], [x0 + pr, yWin - pr, zf + 0.06]]);
     gq([[x0 + ins, yf + 0.1, zf + 0.06], [x0 + ins, yf + 0.1, zf + cl * 0.55], [x0 + ins, yr - 0.1, zf + cl * 0.55], [x0 + ins, yr - 0.1, zfTop + 0.02]]);
     gq([[x0 + ins, yf + ch * 0.42, zf + cl * 0.55], [x0 + ins, yf + ch * 0.42, zr - 0.04], [x0 + ins, yr - 0.1, zr - 0.04], [x0 + ins, yr - 0.1, zf + cl * 0.55]]);
@@ -615,17 +617,20 @@ function buildCab(spec, livery, M, house) {
     fr.add(G.tube([[x0, yr - 0.25, zf + 0.12], [x0 - 0.18, yr - 0.15, zf + 0.06], [x0 - 0.25, yr - 0.12, zf + 0.02]], 0.01, 8, 5), DARK);
     fr.add(G.xf(G.roundBox(0.03, 0.2, 0.15, 0.015), x0 - 0.27, yr - 0.12, zf + 0.02, 0, -0.35, 0), BLACK);
     grp.add(mesh(G.paint(G.xf(G.roundBox(0.006, 0.175, 0.13, 0.01, 1), x0 - 0.27 + Math.cos(0.35) * 0.017, yr - 0.12, zf + 0.02 + Math.sin(0.35) * 0.017, 0, -0.35, 0), 0xffffff), M.chrome, false));
-    // interior trim: headliner round the roof window, rear trim
-    const hl = G.roundedRectShape(cw - 0.06, cl - 0.15, 0.04, C.x, -(zfTop + zr) / 2);
-    hl.holes.push(G.roundedRectShape(rw1 - rw0 + 0.03, rz1 - rz0 + 0.03, 0.05, (rw0 + rw1) / 2, -(rz0 + rz1) / 2));
-    interior.add(G.extrudeUpShape(hl, 0.02, 0.006, yr - 0.08, 1, 4), 0xaaa79f);
+    // interior trim: headliner beside and behind the roof window (lapping just inside the opening, so
+    // no bare roof shows round it), rear trim
+    const hy = yr - 0.07, hz0 = zfTop + 0.03, hz1 = zr - 0.075;
+    for (const sx of [-1, 1]) {
+      const xa = sx < 0 ? x0 + 0.03 : rw1 - 0.005, xb = sx < 0 ? rw0 + 0.005 : x1 - 0.03;
+      interior.add(G.xf(G.roundBox(xb - xa, 0.02, rz1 - hz0, 0.006, 1), (xa + xb) / 2, hy, (hz0 + rz1) / 2), 0x8c8a84);
+    }
+    interior.add(G.xf(G.roundBox(cw - 0.06, 0.02, hz1 - rz1 + 0.005, 0.006, 1), C.x, hy, (rz1 - 0.005 + hz1) / 2), 0x8c8a84);
     interior.add(G.xf(G.box(cw - 0.06, ch * 0.44, 0.02), C.x, yf + ch * 0.23, zr - 0.05), 0x45484b);
-    // roller sun blind across the top of the windscreen, its pull tab hanging down
-    interior.add(G.xf(G.cylX(0.024, cw - 0.12, 10), C.x, yr - 0.115, zfTop + 0.05), 0x2b2c2d);
-    for (const sx of [-1, 1]) interior.add(G.xf(G.roundBox(0.03, 0.06, 0.05, 0.01), C.x + sx * (cw / 2 - 0.06), yr - 0.11, zfTop + 0.05), 0x2b2c2d);
-    interior.add(G.xf(G.roundBox(0.07, 0.035, 0.012, 0.006), C.x, yr - 0.155, zfTop + 0.06), 0x3a3b3c);
+    // the roof window's roller blind, wound up in its housing at the back of the glass
+    interior.add(G.xf(G.cylX(0.024, rw1 - rw0 + 0.04, 10), (rw0 + rw1) / 2, yr - 0.085, rz1 + 0.035), 0x2b2c2d);
+    for (const sx of [-1, 1]) interior.add(G.xf(G.roundBox(0.03, 0.06, 0.05, 0.01), (rw0 + rw1) / 2 + sx * ((rw1 - rw0) / 2 + 0.035), yr - 0.085, rz1 + 0.035), 0x2b2c2d);
     // dome light over the seat, speaker grilles in the rear corners of the headliner
-    interior.add(G.xf(G.roundBox(0.15, 0.022, 0.075, 0.01, 2), C.x, yr - 0.09, rz1 + 0.12), 0xd9d5c9);
+    interior.add(G.xf(G.roundBox(0.15, 0.022, 0.075, 0.01, 2), C.x, yr - 0.09, rz1 + 0.14), 0xd9d5c9);
     for (const sx of [-1, 1]) interior.add(G.xf(G.cyl(0.05, 0.012, 14), C.x + sx * (cw / 2 - 0.13), yr - 0.088, zr - 0.2), 0x26272a);
     // grab handle just behind the door pillar
     const zd = zf + cl * 0.55 + 0.05;
@@ -637,9 +642,11 @@ function buildCab(spec, livery, M, house) {
   // roof work lights & beacon
   const lights = new G.PartBuilder();
   const lb = new G.PartBuilder();
-  for (const lx of [x0 + 0.15, x1 - 0.15]) {
-    lb.add(G.xf(G.roundBox(0.13, 0.09, 0.07, 0.02), lx, yr + 0.07, zf + 0.12), DARK);
-    lights.add(G.xf(G.roundBox(0.1, 0.065, 0.01, 0.01), lx, yr + 0.07, zf + 0.08), 0xffffff);
+  // (on the roof's front corners, beside the roof window rather than over it)
+  const lz = C.canopy ? zf + 0.12 : house.zFront + 0.1 * cl / 1.68 + 0.01;
+  for (const lx of C.canopy ? [x0 + 0.15, x1 - 0.15] : [x0 + 0.06, x1 - 0.06]) {
+    lb.add(G.xf(G.roundBox(0.11, 0.08, 0.07, 0.02), lx, yr + 0.07, lz), DARK);
+    lights.add(G.xf(G.roundBox(0.085, 0.058, 0.01, 0.01), lx, yr + 0.07, lz - 0.04), 0xffffff);
   }
   fr.addRaw(lb.build());
   const beacon = new THREE.Group();
@@ -768,7 +775,7 @@ function buildCab(spec, livery, M, house) {
     gm.renderOrder = 5;
     grp.add(gm);
   }
-  const eye = V(seatX, seatY + 0.79, zSeat - 0.1);
+  const eye = V(seatX, seatY + 0.75, zSeat - 0.1);
   return { group: grp, joys, travel, screen, screenCanvas, screenTex, beacon, beaconDome, eye, lights: lightLens, box: { x0, x1, yf, yr, zf, zr }, panes: glass, wiper };
 }
 

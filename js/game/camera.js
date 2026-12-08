@@ -81,7 +81,10 @@ export class CameraRig {
       }
       const dl = tgt.sub(eye).applyQuaternion(_q2.copy(qh).invert());
       const hd = Math.hypot(dl.x, dl.z);
-      const pitchT = clamp(Math.atan2(dl.y, Math.max(0.3, hd)) + 0.06, -1.05, 0.38);
+      // a bucket held up high (tipping, loading a lorry) is followed more slowly, so it rides in the
+      // top of the view with the heap or the body it's tipping into still below it
+      const el = Math.atan2(dl.y, Math.max(0.3, hd));
+      const pitchT = clamp(el <= 0.32 ? el + 0.06 : 0.38 + (el - 0.32) * 0.6, -1.05, 0.62);
       const yawT = clamp(Math.atan2(-dl.x, -dl.z) * 0.55, -0.5, 0.5);
       if (this.autoLook) {
         this.autoPitch = damp(this.autoPitch, pitchT, 3.2, dt);
