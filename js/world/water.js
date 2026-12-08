@@ -38,7 +38,8 @@ const FRAG = /* glsl */ `
   uniform sampler2D uHeight, uNormal;
   uniform vec3 uHMap; // half size, texel size (m), texels per side
   uniform float uTime, uIce, uNight, uLight, uChop, uRain;
-  uniform vec3 uZenith, uHorizon, uSunDir, uSunCol, uDeep, uShallow;
+  uniform vec3 uZenith, uHorizon, uSunDir, uSunCol, uDeep, uShallow, uShore;
+  uniform float uShoreK;
   varying vec3 vW;
   // raindrops: each cell of two offset grids has a ring spreading out from a random point
   vec2 rainRings(vec2 p, float t) {
@@ -79,6 +80,9 @@ const FRAG = /* glsl */ `
     vec3 R = reflect(-V, N);
     R.y = abs(R.y);
     vec3 sky = mix(uHorizon, uZenith, pow(clamp(R.y, 0.0, 1.0), 0.45));
+    // a low reflection meets the far shore, not the sky: trees or quarry walls darken the water there
+    // (without it a lake mirrors the pale horizon all over and reads as a sheet of ice)
+    sky = mix(sky, uShore * (0.35 + 0.65 * uLight), uShoreK * (1.0 - smoothstep(0.05, 0.2, R.y)));
     float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
     float sd = max(dot(R, uSunDir), 0.0);
     vec3 spec = uSunCol * (pow(sd, 600.0) * 5.0 + pow(sd, 60.0) * 0.12) * (1.0 - uNight) * (1.0 - ice * 0.7);
@@ -137,6 +141,9 @@ export class Water {
       uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() },
       uDeep: { value: new THREE.Color(coast ? 0x0d3a48 : { quarry: 0x1d4a4a, sweden: 0x14283a, ireland: 0x1a2622, mine: 0x4a2c1c }[mapDef.id] ?? 0x1c3326) },
       uShallow: { value: new THREE.Color(coast ? 0x4f8f86 : { quarry: 0x6a9a92, sweden: 0x4a6670, ireland: 0x4c5a40, mine: 0x9a6446 }[mapDef.id] ?? 0x5a6a48) },
+      // what stands round the water, seen in its low reflections; the open sea has nothing but sky
+      uShore: { value: new THREE.Color({ quarry: 0x4a4a48, mine: 0x6a3a22, winter: 0x5a6266, desert: 0x8a7458, city: 0x4a4c50 }[mapDef.id] ?? 0x1e2a1a) },
+      uShoreK: { value: coast ? 0 : 0.85 },
     }]);
     this.uniforms.uHeight.value = this.tex;
     this.uniforms.uNormal.value = nrm;
