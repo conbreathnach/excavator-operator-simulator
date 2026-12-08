@@ -24,6 +24,7 @@ const SPARES = {
   ireland: ['trench', 'grading', 'breaker', 'forks', 'sieve'],
   sweden: ['mulcher', 'breaker', 'grading', 'ripper', 'forks', 'saw'],
   mine: ['hcb', 'rock', 'breaker', 'ripper', 'grading'],
+  demolition: ['grapple', 'crusher', 'breaker', 'saw', 'forks', 'sieve'],
 };
 
 // a cloud of points over the attachment's surfaces, in its own (pin) frame

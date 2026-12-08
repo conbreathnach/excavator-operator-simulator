@@ -128,7 +128,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - trunks thicker than the saw can take are refused.
 
 **The sites**
-- Ten maps, each generated from a seed, so every site is different:
+- Eleven maps, each generated from a seed, so every site is different:
 
   | Map | What's there |
   |---|---|
@@ -142,7 +142,15 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   | Irish countryside | Drumlins, peat over boulder clay over limestone, a lough, drystone walls and hedgerows, a walled boreen, a farmyard with a hay shed and silage pit, a thatched cottage, cattle and sheep |
   | Swedish lakeside town | Granite whalebacks under thin till, a lake with a boathouse and jetty, falu-red houses along a main road with real traffic, a barn and roundpole fences, a church across the water |
   | Pilbara iron ore mine | An open pit of benches with a haul ramp, a blasted muckpile, laterite and banded iron, haul trucks parked on the go-line, lighting plants, termite mounds and spinifex |
+  | Demolition yard | Five buildings to knock down behind the hoarding, and a row of skips to sort the waste into |
 
+- **Demolition.** The demolition yard has five real buildings on it, built the way they are in life, so every layer comes off on its own:
+  - Irish cavity-wall houses in brick or render, a Swedish timber house, a block garage, a concrete-frame office with curtain walling, and a steel portal shed;
+  - inside the walls: studs, sole and head plates, insulation batts, plasterboard, cable runs, sockets, switches and pipes; outside them: render, brick, cladding, battens, membranes and windows;
+  - floors on joists or concrete slabs, staircases, fireplaces and chimneys, kitchens, boilers and radiators, ceilings with loft insulation, and roofs of rafters, felt, battens and tiles;
+  - push, pull, break, crush or tear it down. Skins strip off first (render, cladding, glass, plasterboard), then the structure breaks. Anything left without support falls, and the building collapses bit by bit, with dust, rubble and rebar;
+  - the grapple tears pieces out and carries them, the crusher bites through concrete, and the breaker smashes it up;
+  - sort the waste into the right skip (inert, timber, metal, gypsum, mixed). A full skip is swapped for an empty one, and once a plot is cleared a new building goes up there.
 - Trees by region: Norway spruce, oak, birch, Scots pine and ghost gums, each with its own shape and bark, all of them can be pushed over.
 - Cars on the Swedish road and round the city block keep their distance, and stop for the machine and the lorries.
 

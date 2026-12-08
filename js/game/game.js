@@ -23,6 +23,7 @@ import { Rain } from '../gfx/rain.js';
 import { TruckSystem } from '../world/truck.js';
 import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
+import { Demolition } from '../world/demolition.js';
 import { interiorBounce } from '../machine/materials.js';
 import { preset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
@@ -144,10 +145,14 @@ export class Game {
     // loose objects simulated with Rapier
     await loadRapier();
     this.physics = new Physics({ terrain, statics: this.statics });
+    // the demolition yard's buildings (before the props settle: they rest on what stands)
+    this.demo = this.mapDef.demo ? new Demolition(this, o.demo || null) : null;
+    this.physics.demo = this.demo;
     this.props = new Props(scene, this.physics, terrain, this.mapDef, this.seed, { scenery: this.scenery, statics: this.statics });
     this.props.settle(o.props ? 2 : 150);
     if (o.props) this.props.restore(o.props);
     this.decor.addSolids(this.props.footprints());
+    if (this.demo) this.decor.addSolids(this.demo.footprints());
     // tipper lorries coming and going to be loaded
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
@@ -156,6 +161,7 @@ export class Game {
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     this.env.trees = this.trees;
+    this.env.demo = this.demo;
     this.env.props = this.props;
     const ms = o.machineState;
     this.ex = createMachine(this.env, {
@@ -287,6 +293,7 @@ export class Game {
     this.scenery.update(dt, this.camera.position, o.list);
     this.props.update();
     this.trees.update();
+    if (this.demo) this.demo.update();
     this.trucks.frame(dt);
     this.water.setRain(this.mapDef.snow ? 0 : this.rainAmount);
     this.water.update(dt);
@@ -354,6 +361,7 @@ export class Game {
     this.ex.setLevers(this.input.state);
     this.ex.update(dt, c);
     this.trees.step(dt);
+    if (this.demo) this.demo.step(dt);
     this.yard.step(dt);
     this.trucks.step(dt);
     this.physics.step(dt);
@@ -758,7 +766,7 @@ export class Game {
     return {
       v: 1, gen: GEN_VERSION, map: this.mapDef.id, seed: this.seed, time: this.time, hours: this.sky.hours,
       overcast: this.overcast, rain: this.rainAmount, wet: [+this.wetness.toFixed(3), +this.puddles.toFixed(3)], timeFlow: this.timeFlow, playTime: this.playTime,
-      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(),
+      machine: this.ex.serialize(), terrain: this.terrain.exportChunks(), props: this.props.serialize(), trucks: this.trucks.serialize(), yard: this.yard.serialize(), trees: this.trees.serialize(), demo: this.demo ? this.demo.serialize() : undefined,
       ice: (this.water && this.water.iceState && this.water.iceState()) || undefined,
     };
   }
@@ -779,6 +787,7 @@ export class Game {
     this.trucks.dispose();
     this.yard.dispose();
     this.trees.dispose();
+    if (this.demo) this.demo.dispose();
     this.props.dispose();
     this.physics.dispose();
     this.rain.dispose();

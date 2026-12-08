@@ -653,6 +653,7 @@ export class Sound {
     this._truck(dt, game);
     this._coupler(dt, game);
     this._trees(game);
+    this._demo(game);
     // ambience
     if (this.amb) {
       const gust = 0.75 + 0.25 * Math.sin(t * 0.37) * Math.sin(t * 0.11 + 1);
@@ -740,6 +741,45 @@ export class Sound {
         this._play(B.thud[0], g * 0.7, 0.5, this.fxBus, 0.05);
         this._play(B.rustle, g * 0.75, 0.9 + Math.random() * 0.2);
         this._play(B.roots, g * 0.4, 1.5, this.fxBus, 0.08);
+      }
+    }
+    a.events.length = 0;
+  }
+
+  // the demolition yard: masonry cracking and bursting, glass going, tiles sliding off, timber
+  // snapping, steel clanging down, the creak before a collapse and the rumble of it
+  _demo(game) {
+    const a = game.demo && game.demo.audio;
+    if (!a || !a.events.length) return;
+    const B = this.bufs, cam = game.camera.position, fx = this.vol.effects, R = Math.random;
+    for (const e of a.events) {
+      const dist = Math.hypot(e.x - cam.x, e.y - cam.y, e.z - cam.z);
+      const g = (clamp(e.g, 0, 1) * fx) / (1 + dist / 30);
+      if (g < 0.01) continue;
+      if (e.type === 'crack') { this._play(B.crack, g * 0.6, 0.55 + R() * 0.5); this._play(B.knock[R() < 0.5 ? 0 : 1], g * 0.35, 0.8 + R() * 0.4); }
+      else if (e.type === 'crumble') {
+        this._play(B.roots, g * 0.7, 1.2 + R() * 0.4);
+        this._play(B.thud[Math.floor(R() * 3)], g * 0.75, 0.7 + R() * 0.3);
+        this._play(B.rustle, g * 0.45, 0.55 + R() * 0.2, this.fxBus, 0.03);
+      } else if (e.type === 'glass') {
+        for (let i = 0; i < 3; i++) this._play(B.ice[i & 1], g * (0.6 - i * 0.12), 1.6 + R() * 0.8, this.fxBus, i * 0.03 + R() * 0.02);
+        this._play(B.crack, g * 0.4, 2.2 + R() * 0.5);
+      } else if (e.type === 'tiles') {
+        for (let i = 0; i < 4; i++) this._play(B.knock[i & 1], g * 0.4, 1.3 + R() * 0.7, this.fxBus, i * 0.045 + R() * 0.03);
+        this._play(B.crack, g * 0.35, 1.4 + R() * 0.4, this.fxBus, 0.05);
+      } else if (e.type === 'snap' || e.type === 'wood') {
+        this._play(B.crack, g * (e.type === 'snap' ? 0.75 : 0.45), 0.4 + R() * 0.3);
+        this._play(B.knock[0], g * 0.55, 0.45 + R() * 0.25);
+      } else if (e.type === 'creak') this._play(B.creak[Math.floor(R() * 2)], g * 0.6, 0.6 + R() * 0.4);
+      else if (e.type === 'rip') { this._play(B.rustle, g * 0.6, 1.3 + R() * 0.3); this._play(B.crack, g * 0.3, 1.1 + R() * 0.4); }
+      else if (e.type === 'metal') { this._play(B.clang[Math.floor(R() * 3)], g * 0.6, 0.55 + R() * 0.35); this._play(B.clankLow[Math.floor(R() * 3)], g * 0.45, 0.8 + R() * 0.3); }
+      else if (e.type === 'thump') { this._play(B.thud[Math.floor(R() * 3)], g * 0.8, 0.6 + R() * 0.25); this._play(B.knock[0], g * 0.35, 0.5 + R() * 0.2); }
+      else if (e.type === 'rumble') { this._play(B.boom, g * 0.8, 0.7 + R() * 0.15); this._play(B.roots, g * 0.6, 0.8, this.fxBus, 0.1); }
+      else if (e.type === 'crash') {
+        this._play(B.boom, g, 0.85 + R() * 0.15);
+        this._play(B.thud[0], g * 0.8, 0.5, this.fxBus, 0.04);
+        this._play(B.roots, g * 0.7, 1.1, this.fxBus, 0.06);
+        this._play(B.rustle, g * 0.5, 0.6, this.fxBus, 0.1);
       }
     }
     a.events.length = 0;

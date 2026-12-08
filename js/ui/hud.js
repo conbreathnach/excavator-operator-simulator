@@ -268,7 +268,7 @@ export class Hud {
     if (this.clock.textContent !== ct) this.clock.textContent = ct;
     const tt = game.trucks ? game.trucks.status() : '';
     if (this.truck.textContent !== tt) { this.truck.textContent = tt; this.truck.style.display = tt ? '' : 'none'; }
-    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (!ex.isVehicle && w.toolHint) || (ex.isVehicle && ex.msg) || '';
+    const ht = (game.yard && game.yard.hint) || (game.refuelling ? `⛽ Refuelling… ${Math.floor(ex.engine.fuel * 100)} %` : '') || (tool.saw && w.sawHint) || (!ex.isVehicle && w.toolHint) || (ex.isVehicle && ex.msg) || (game.demo && game.demo.hint) || '';
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';

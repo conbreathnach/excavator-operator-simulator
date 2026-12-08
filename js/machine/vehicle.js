@@ -943,12 +943,15 @@ export class Vehicle {
     const rec = (pr, wall, mu) => {
       let c = pool[n];
       if (!c) c = pool[n] = { pr: null, nW: V(), rW: V(), vrW: V(), d: 0, mn: 0, jn: 0, jt: V(), mu: 0.6, wall: false, sink: 0 };
-      c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0); c.item = null; c.tree = null;
+      c.pr = pr; c.wall = wall; c.mu = mu; c.jn = 0; c.jt.set(0, 0, 0); c.item = null; c.tree = null; c.demo = null;
       list[n++] = c;
       return c;
     };
     const trees = this.env.trees, tb = this._treeBud || (this._treeBud = []);
     tb.length = 0;
+    // a building element only pushes back as hard as it is strong: past that it gives (demolition.js)
+    const demo = this.env.demo, db = this._demoBud || (this._demoBud = []);
+    db.length = 0;
     for (const pr of this.probes) {
       pr.on = false;
       const rw = _pw.copy(pr.pb).applyQuaternion(R).add(p);
@@ -974,6 +977,12 @@ export class Vehicle {
             if (!b) tb.push((b = { item: c.item, cap: trees.yieldMoment(c.item), sum: 0 }));
             c.tree = b;
             c.arm = Math.max(0.05, (rw.y - trees.groundOf(c.item)) * hn);
+          }
+          if (demo && c.item && c.item.tag === 'demo') {
+            let b = null;
+            for (const e of db) if (e.item === c.item) { b = e; break; }
+            if (!b) db.push((b = { item: c.item, cap: demo.resist(c.item), sum: 0 }));
+            c.demo = b;
           }
           c.d = Math.min(pen, 0.15);
         }
@@ -1009,6 +1018,11 @@ export class Vehicle {
             if (used + jNew * c.arm > lim) jNew = Math.max(0, (lim - used) / c.arm);
             B.sum = used + jNew * c.arm;
           }
+          if (c.demo) {
+            const B = c.demo, lim = B.cap * h, used = B.sum - c.jn;
+            if (used + jNew > lim) jNew = Math.max(0, lim - used);
+            B.sum = used + jNew;
+          }
           if (sumW - c.jn + jNew > capW) jNew = Math.max(0, capW - (sumW - c.jn));
           sumW += jNew - c.jn;
         } else {
@@ -1041,6 +1055,7 @@ export class Vehicle {
       if (c.wall) pr.wall = true;
       if (fn > pr.hit) pr.hit = fn;
       if (c.item && c.item.tag === 'tree' && this.env.trees && c.jn > 0) this.env.trees.push(c.item, c.jn, c.nW.x, c.nW.z, com.y + c.rW.y);
+      if (c.demo && c.jn > 0) this.env.demo.push(c.item, c.jn, c.nW.x, c.nW.y, c.nW.z, com.x + c.rW.x, com.y + c.rW.y, com.z + c.rW.z);
     }
   }
 

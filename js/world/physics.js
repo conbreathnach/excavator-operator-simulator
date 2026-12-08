@@ -80,6 +80,33 @@ export class Physics {
     }
   }
 
+  // demolition: the fixed boxes of a standing building element, turned any way
+  // (list: [{x, y, z, hx, hy, hz, q}]); tag goes in byCollider for the contact events
+  addFixedBoxes(list, tag) {
+    if (!this._staticBody) this._staticBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    return list.map((b) => {
+      const d = RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.x, b.y, b.z)
+        .setRotation({ x: b.q.x, y: b.q.y, z: b.q.z, w: b.q.w }).setCollisionGroups(GROUPS_WORLD).setFriction(0.7);
+      const c = this.world.createCollider(d, this._staticBody);
+      if (tag) this.byCollider.set(c.handle, tag);
+      return c;
+    });
+  }
+
+  removeFixed(c) {
+    this.byCollider.delete(c.handle);
+    this.world.removeCollider(c, false);
+  }
+
+  // report the forces on a prop's colliders over thr (N) as contact events (demolition pieces
+  // landing on what still stands)
+  forceEvents(prop, thr) {
+    for (const c of prop.colliders) {
+      c.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
+      c.setContactForceEventThreshold(thr);
+    }
+  }
+
   // wake whatever rests within r of a point (the machine was lifted away from it)
   wakeNear(x, z, r) {
     for (const pr of this.props) {
@@ -768,6 +795,12 @@ export class Physics {
       const h1 = e.collider1(), h2 = e.collider2();
       const a = this.byCollider.get(h1), b = this.byCollider.get(h2);
       if (!a || !b) return;
+      // a demolition piece knocking into a standing element
+      if (a.demo || b.demo) {
+        const pr = a.demo ? b.prop : a.prop;
+        if (pr && this.demo) this.demo.contact(a.demo || b.demo, pr, e.totalForceMagnitude());
+        return;
+      }
       const mp = a.part || b.part, prop = a.prop || b.prop;
       if (!mp || !prop) return;
       // nothing the machine is pushing on gets buried
@@ -924,7 +957,7 @@ function shapeDesc(sh) {
 }
 
 // what the vacuum lifter's pad can seal on: smooth pipes, plates, beams and concrete units
-const VACUUM = new Set(['cpipe', 'ppipe', 'spipe', 'plate', 'beam', 'ring', 'lego', 'drum', 'jersey']);
+const VACUUM = new Set(['cpipe', 'ppipe', 'spipe', 'plate', 'beam', 'ring', 'lego', 'drum', 'jersey', 'dinert', 'dmetal']);
 
 function attachmentDesc(c) {
   let d = null;

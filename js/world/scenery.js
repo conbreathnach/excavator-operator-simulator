@@ -930,6 +930,7 @@ const TREES = {
   ireland: { clearR: 50, backdrop: 1500, mix: [['broad', 0.5], ['birch', 0.18], ['conifer', 0.32]], mixDensity: 0.0045 },
   sweden: { clearR: 44, backdrop: 2600, mix: [['conifer', 0.42], ['pine', 0.3], ['birch', 0.28]], mixDensity: 0.016, keep: (x, z, info) => !info.lake || Math.hypot(x - info.lake.x, z - info.lake.z) > info.lake.r + 4 },
   mine: { clearR: 92, backdrop: 520, mix: [['euc', 1]], mixDensity: 0.0016, keep: (x, z) => Math.hypot(x, z) > 93 },
+  demolition: { clearR: 70, backdrop: 900, mix: [['broad', 0.6], ['birch', 0.4]], mixDensity: 0.003, keep: (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 70 },
 };
 
 export class Scenery {
@@ -1039,6 +1040,9 @@ export class Scenery {
     const B = new Batch(this.colliders), rng = this.rng, info = this.info, id = this.map.id;
     const sp = info.spawn || { x: 0, z: 0 };
     this._block(sp.x, sp.z, id === 'city' ? 14 : 18); // keep the starting work area open
+    // the demolition yard's buildings and skips (demolition.js builds them)
+    if (info.plots) for (const p of info.plots) this._block(p.x, p.z, Math.hypot(p.hx, p.hz) + 2);
+    if (info.skips) for (const k of info.skips) this._block(k.x, k.z, 4.5);
     const faceSpawn = (x, z) => Math.atan2(sp.x - x, sp.z - z);
     const compound = (x, z) => {
       const ry = faceSpawn(x, z);
@@ -1112,6 +1116,19 @@ export class Scenery {
       const c2 = this._findSpot(24, 40, 4);
       if (c2) { container(B, M4(c2[0], this._gh(c2[0], c2[1]), c2[1], rng.range(0, TAU)), 0x8b2a1d); this._block(c2[0], c2[1], 5); }
       cityExtras(this, B, SITE_HELPERS, { x: cx, z: cz });
+    } else if (id === 'demolition') {
+      // blue hoarding round the yard, the gate on the road, the warning signs on it
+      const lot = info.lot || 66, gate = [0, lot];
+      for (const [x0, z0, x1, z1] of [[-lot, -lot, lot, -lot], [lot, -lot, lot, lot], [lot, lot, -lot, lot], [-lot, lot, -lot, -lot]]) {
+        const segs = 18, L = Math.hypot(x1 - x0, z1 - z0), ry = -Math.atan2(z1 - z0, x1 - x0);
+        for (let s = 0; s < segs; s++) {
+          const mx = lerp(x0, x1, (s + 0.5) / segs), mz = lerp(z0, z1, (s + 0.5) / segs);
+          if (Math.hypot(mx - gate[0], mz - gate[1]) < 7) continue;
+          hoarding(B, M4(mx, 0.12, mz, ry), L / segs, 0x1c4f8f);
+        }
+      }
+      signBoard(B, M4(9, this._gh(9, lot - 1.5), lot - 1.5, Math.PI), 'DEMOLITION IN PROGRESS · KEEP OUT', this.mats, this.group);
+      signBoard(B, M4(-9, this._gh(-9, lot - 1.5), lot - 1.5, Math.PI), 'HARD HATS · HI-VIS · SORT YOUR WASTE', this.mats, this.group);
     } else if (id === 'ireland') irishSite(this, B, SITE_HELPERS);
     else if (id === 'sweden') swedishSite(this, B, SITE_HELPERS);
     else if (id === 'mine') mineSite(this, B, SITE_HELPERS);
@@ -1267,11 +1284,12 @@ export class Scenery {
     const base = {
       countryside: [0.3, 0.43, 0.17], city: [0.52, 0.52, 0.5], quarry: [0.36, 0.44, 0.22], forest: [0.2, 0.29, 0.13],
       desert: pal.sand || [0.84, 0.69, 0.48], winter: [0.9, 0.92, 0.95], coast: [0.55, 0.58, 0.32],
-      ireland: [0.07, 0.15, 0.03], sweden: [0.07, 0.11, 0.04], mine: [0.36, 0.1, 0.035],
+      ireland: [0.07, 0.15, 0.03], sweden: [0.07, 0.11, 0.04], mine: [0.36, 0.1, 0.035], demolition: [0.27, 0.33, 0.17],
     }[id] || [0.3, 0.42, 0.18];
     const rockC = pal.rock || [0.5, 0.5, 0.48];
     const hbAt = (x, z, r) => {
       if (id === 'city') return 0.15;
+      if (id === 'demolition') return 0.15 + smoothstep(140, 900, r) * 45 * (0.55 + 0.45 * nz.fbm2(x / 420 + 5, z / 420, 3));
       if (id === 'coast') return z < 30 ? 0.8 + Math.max(0, -z - 40) * 0.02 + nz.fbm2(x / 200, z / 200, 3) * 6 + smoothstep(-150, -700, z) * 50 + (z < -40 ? nz.ridged2(x / 40, z / 30, 3) * 4 : 0) : -4 - (z - 30) * 0.05;
       if (id === 'desert') return nz.ridged2(x / 160, z / 110, 4) * 24 + smoothstep(250, 1000, r) * 70 * (0.5 + 0.5 * nz.fbm2(x / 500, z / 500, 2));
       if (id === 'quarry') return 27 + nz.fbm2(x / 180, z / 180, 4) * 16 + smoothstep(300, 1100, r) * 70;

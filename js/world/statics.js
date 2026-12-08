@@ -68,8 +68,9 @@ export class Statics {
   // `skip` are ignored.
   sphere(x, y, z, r, out, skip = null) {
     const L = this.near(x, z), nL = L ? L.length : 0, D = this.dyn;
-    if (!nL && !D.length) return 0;
-    let best = 0;
+    // the standing elements of the demolition yard's buildings (turned any way: demolition.js)
+    let best = this.fine ? this.fine.sphere(x, y, z, r, out) : 0;
+    if (!nL && !D.length) return best;
     for (let n = 0; n < nL + D.length; n++) {
       const c = n < nL ? this.items[L[n]] : D[n - nL];
       if (y + r < c.y0 || y - r > c.y1 || (skip && c.tag === skip)) continue;
@@ -124,6 +125,7 @@ export class Statics {
 
   // Is a point inside any shape (with a margin)? Used for keeping things like the free camera out.
   inside(x, y, z, m = 0, dyn = true, thin = 0) {
+    if (this.fine && this.fine.inside(x, y, z, m, thin)) return true;
     const L = this.near(x, z), nL = L ? L.length : 0, D = dyn ? this.dyn : [];
     for (let n = 0; n < nL + D.length; n++) {
       const c = n < nL ? this.items[L[n]] : D[n - nL];

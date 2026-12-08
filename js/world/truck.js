@@ -1484,6 +1484,15 @@ export class TruckSystem {
         return _v.x > H.x0 - 0.2 && _v.x < H.x1 + 0.2 && _v.z > H.z0 - 0.2 && _v.z < H.z1 + 0.2 && _v.y > H.floor - 0.3 && _v.y < H.floor + 3;
       });
     }
+    // demolition pieces (timber, steel, sheets...) by their centre of mass
+    const demo = this.game.demo;
+    if (demo) {
+      const H = tr.heap;
+      items += demo.deliver((x, y, z) => {
+        _v.set(x, y, z).applyMatrix4(tr.inv);
+        return _v.x > H.x0 - 0.2 && _v.x < H.x1 + 0.2 && _v.z > H.z0 - 0.2 && _v.z < H.z1 + 0.2 && _v.y > H.floor - 0.3 && _v.y < H.floor + 3;
+      });
+    }
     if (m > 50 || items) {
       this.trips++;
       this.tonnes += m / 1000;

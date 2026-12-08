@@ -712,6 +712,7 @@ const RECIPES = {
   ireland: ['yard', 'pipes', 'bales', 'tyres', 'rocks', 'drums', 'cones', 'lego'],
   sweden: ['yard', 'pipes', 'logs', 'lego', 'cones', 'drums', 'rocks', 'plates'],
   mine: ['rocks', 'rocks', 'rocks', 'tyres', 'drums', 'drums', 'plates', 'cones', 'beams'],
+  demolition: ['jersey', 'barriers', 'cones', 'drums', 'lego', 'tyres', 'barriers'],
 };
 
 // separating-axis test of two ground footprints

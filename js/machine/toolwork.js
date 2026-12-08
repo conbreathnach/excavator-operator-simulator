@@ -548,7 +548,7 @@ export class ToolWork {
       q.grip = clamp(q.grip + cmd * dt, 0, 1);
       if (Math.abs(cmd) > 0.05) this._auxMoving = true;
       if (tool.variant === 'crusher') this._crush(dt, g0, cmd, fl);
-      else this._trunkStop(g0);
+      else { this._trunkStop(g0); this._demoGrip(dt, g0, cmd, fl); }
     }
     // a gripped load stops the jaws / thumb closing further (the cylinders stall against it)
     const gs = this.gripStop;
@@ -642,6 +642,40 @@ export class ToolWork {
     }
   }
 
+  // ---------------------------------------------------------------- grapple: taking a building apart
+  // Jaws closing on a standing element of a building stop on it; keep squeezing and it tears out and
+  // stays in the jaws (demolition.js). Too strong for the machine (a concrete column) and the jaws
+  // just stall: break it first.
+  _demoGrip(dt, g0, cmd, fl) {
+    const demo = this.env.demo, ex = this.ex, q = ex.q, tool = ex.rig.tool, m = tool.meta;
+    if (!demo || !tool.rot || !m || m.throatZ == null) return;
+    const gs = this.gripStop;
+    if (gs && !gs.demo) { this._tearT = 0; return; }
+    const s = ex.spec.s;
+    if (gs) {
+      if (q.grip > gs.min + 0.05 || gs.demo.st) { this.gripStop = null; this._tearT = 0; return; }
+      if (cmd > -0.05) return;
+      const T = demo.tearTime(gs.demo, s);
+      if (T === Infinity) { demo._msg(`Too strong to tear out with this machine: break the ${gs.demo.label.toLowerCase()} first`, 2); return; }
+      this._tearT = (this._tearT || 0) + dt * clamp(fl * 1.2, 0.3, 1);
+      this.fx.scrape = Math.max(this.fx.scrape, 0.45);
+      if (this._tearT < T) return;
+      this._tearT = 0;
+      this.gripStop = null;
+      const pc = demo.tear(gs.demo), ph = this.env.physics, head = ph && ph.toolHead();
+      if (pc && head) { ph.grab(pc.prop, head, 'grip', q.grip); this.gripStop = { joint: 'grip', min: q.grip }; }
+      this.fx.hit = Math.max(this.fx.hit, 0.4);
+      return;
+    }
+    if (q.grip >= g0 || this._heldGrip()) return; // only while closing, with nothing in the jaws
+    const P = _e.set(0, 0, m.throatZ).applyMatrix4(tool.rot.matrixWorld);
+    const el = demo.inJaws(P, 0.16 + 0.1 * s);
+    if (!el) return;
+    this.gripStop = { joint: 'grip', min: q.grip, demo: el };
+    this._tearT = 0;
+    this.fx.hit = Math.max(this.fx.hit, 0.2);
+  }
+
   // ---------------------------------------------------------------- concrete crusher
   // Closing on concrete, paving or rock, the jaws stall against it while the pressure builds, then
   // it gives: the slab or rock between them breaks into rubble and the jaws close through. A
@@ -653,16 +687,20 @@ export class ToolWork {
     const P = _e.set(0, 0, m.throatZ).applyMatrix4(tool.rot.matrixWorld);
     const ph = this.env.physics, h0 = this._heldGrip();
     const conc = h0 && CRUSHABLE.has(h0.prop.def.type) ? h0 : null;
-    let hard = false;
+    let hard = false, del = null;
     if (!conc) {
       if (this._crushed) return;
-      const h = t.heightAt(P.x, P.z);
-      if (P.y > h + 0.1) { this._crushT = 0; return; }
-      hard = t.sample(t.crust, P.x, P.z) > 0.005 || P.y < t.sample(t.rock, P.x, P.z) + 0.15;
-      if (!hard) return; // soil: the jaws just close through it
+      // a wall, a column, a slab of a building between the jaws (demolition.js)
+      del = this.env.demo ? this.env.demo.inJaws(P, 0.18 + 0.12 * s) : null;
+      if (!del) {
+        const h = t.heightAt(P.x, P.z);
+        if (P.y > h + 0.1) { this._crushT = 0; return; }
+        hard = t.sample(t.crust, P.x, P.z) > 0.005 || P.y < t.sample(t.rock, P.x, P.z) + 0.15;
+        if (!hard) return; // soil: the jaws just close through it
+      }
     }
     // stalled on it: the jaws stop where they meet it until it gives
-    const bite = conc ? Math.min(g0, conc.at) : 0.28;
+    const bite = conc ? Math.min(g0, conc.at) : del ? 0.34 : 0.28;
     if (q.grip < bite) q.grip = Math.min(g0, bite);
     this._auxMoving = false;
     this._crushT += dt * clamp(fl * 1.2, 0.3, 1);
@@ -684,7 +722,8 @@ export class ToolWork {
       this.gripStop = null;
       if (it) this.env.props.deliver(it); else ph.removeProp(pr);
       if (t.inside(bp.x, bp.z, 2)) t.deposit(bp.x, bp.z, vol * 1.3, LOOSE_RUBBLE, 0.5);
-    } else vol = t.breakRock(P.x, P.z, 0.4 * s + 0.12, 0.14 * s + 0.04);
+    } else if (del) this.env.demo.crush(del, P, s);
+    else vol = t.breakRock(P.x, P.z, 0.4 * s + 0.12, 0.14 * s + 0.04);
     const pr = this.env.particles;
     if (pr) for (let i = 0; i < 4; i++) {
       _b.set((Math.random() - 0.5) * 2.4, 1 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4);
@@ -951,6 +990,13 @@ export class ToolWork {
     this.fx.blows++;
     if (!loaded) return;
     const tip = this.ex.rig.toolTipWorld(_a);
+    // a building element under the chisel (demolition.js)
+    const demo = this.env.demo;
+    if (demo && demo.blow(tip, s)) {
+      this.fx.rock = 1;
+      if (this.env.dust) this.env.dust.puff(tip.x, tip.y, tip.z, 0.5 + s * 0.4, 0.3, 0.5);
+      return;
+    }
     const h = t.heightAt(tip.x, tip.z);
     if (tip.y > h + 0.08) return;
     const rock = t.sample(t.rock, tip.x, tip.z);

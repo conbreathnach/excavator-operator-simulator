@@ -132,7 +132,24 @@ export const MAPS = [
     strata: { topsoil: 0.5, subHard: 1.35, topHard: 0.75, reposeLoose: 37, reposeNatural: 82, swell: 1.3 },
     sky: { hours: 12, overcast: 0.0 }, grass: 0.12, stoneDensity: 1.4,
   },
+  {
+    id: 'demolition', name: 'Demolition Yard', icon: '🏚️', demo: true,
+    desc: 'Houses, a garage, an office block and a steel shed to take down, built bit by bit: studs, insulation, cables, pipes, plasterboard, trusses and tiles. Strip them, pull them apart and sort the waste into the skips.',
+    palette: {
+      surface: 'gravel', topsoil: 'dirt', subsoil: 'clay', bedrock: 'concrete', rubbleGen: 'rubble',
+      dirt: [0.31, 0.26, 0.2], dirtDark: [0.22, 0.18, 0.14], clay: [0.55, 0.48, 0.38], clay2: [0.45, 0.42, 0.38],
+      fines: [0.5, 0.47, 0.43], rock: [0.62, 0.61, 0.58], concrete: [0.64, 0.63, 0.6], mud: [0.25, 0.22, 0.18],
+      rubbleStones: [[0.64, 0.63, 0.6], [0.58, 0.28, 0.2], [0.6, 0.6, 0.57], [0.5, 0.25, 0.18], [0.46, 0.45, 0.43], [0.72, 0.7, 0.66]],
+    },
+    strata: { topsoil: 0.6, subHard: 1.1, topHard: 0.7, reposeLoose: 36, reposeNatural: 80 },
+    sky: { hours: 11, overcast: 0.3 }, grass: 0, stoneDensity: 0.7,
+  },
 ];
+
+// the demolition yard's plots: footprints of each kind of building (half sizes, as demo/plans.js
+// lays them out with their paths and yards), and the kinds that fit each size of plot
+const DEMO_FOOT = { brick: [5.925, 6.45], render: [5.925, 6.45], swedish: [6.4, 5.2], garage: [3.2, 4.55], office: [7.5, 7.5], shed: [9.1, 14] };
+const DEMO_KINDS = { house: ['brick', 'render', 'swedish', 'brick'], small: ['garage'], big: ['office', 'shed'] };
 
 export const mapById = (id) => MAPS.find((m) => m.id === id) || MAPS[0];
 
@@ -340,6 +357,41 @@ function finalize(t) {
 
 // --------------------------------------------------------------------------- generators
 const GENS = {
+  // the demolition yard: a hoarded lot of hardcore with the buildings to come down on their slabs,
+  // three houses on the street ahead of the machine, a garage and the big one
+  demolition(t, rng, nz) {
+    const lot = 66, slab = 0.1;
+    const spots = [
+      { x: 0, z: -13, ry: 0, size: 'house' }, { x: -25, z: -12, ry: 0, size: 'house' }, { x: 25, z: -12, ry: 0, size: 'house' },
+      { x: -30, z: 18, ry: Math.PI / 2, size: 'small' }, { x: 34, z: 24, ry: -Math.PI / 2, size: 'big' },
+    ];
+    const plots = spots.map((p, i) => {
+      const kind = i === 0 ? rng.pick(['brick', 'render']) : i === 2 ? 'swedish' : rng.pick(DEMO_KINDS[p.size]);
+      const [hx, hz] = DEMO_FOOT[kind];
+      return { ...p, kind, hx, hz, y: slab };
+    });
+    const skips = ['inert', 'timber', 'metal', 'gypsum', 'mixed'].map((cat, i) => ({ cat, x: [-22, -15.5, -9, 9, 15.5][i], z: 33, ry: 0 }));
+    each(t, (k, x, z) => {
+      const inLot = Math.max(Math.abs(x), Math.abs(z)) < lot;
+      let h = 0.03 * nz.fbm2(x / 9, z / 9, 2);
+      if (!inLot) h = 0.15; // pavements and the road
+      t.h[k] = h;
+      t.rock[k] = h - 9;
+      if (!inLot) { t.crust[k] = 2.0; return; }
+      for (const p of plots) {
+        const dx = x - p.x, dz = z - p.z, c = Math.cos(p.ry), s = Math.sin(p.ry);
+        if (Math.abs(dx * c - dz * s) <= p.hx && Math.abs(dx * s + dz * c) <= p.hz) { t.h[k] = slab; t.crust[k] = 0.28; return; }
+      }
+      // crushed stone over the rest of the yard
+      t.loose[k] = 0.08; t.h[k] += 0.08; t.ltype[k] = LOOSE_GRAVEL;
+    });
+    // crushed rubble from the last job, waiting to go
+    addPile(t, -40, 42, 4.5, 1.8, LOOSE_RUBBLE, rng);
+    t.waterLevel = -4.5;
+    finalize(t);
+    return { lot, plots, skips, spawn: { x: 0, z: 9, yaw: 0 }, truckEntry: [[0, 100], [0, lot + 6], [0, lot - 10]] };
+  },
+
   countryside(t, rng, nz) {
     const pond = { x: rng.range(-70, -45) * rng.pick([1, -1]), z: rng.range(45, 70) * rng.pick([1, -1]), r: rng.range(14, 20) };
     // water table 1.6 m under the site: deep trenches seep, the pond holds water
