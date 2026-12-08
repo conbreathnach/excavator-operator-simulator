@@ -129,7 +129,9 @@ export class Hud {
     const info = ex.isVehicle
       ? `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name}${ex.spec.tools.length > 1 ? ' · ' + describeLoadout(ex.loadout) : ''}`
       : `<b>${game.mapDef.name}</b> · ${ex.spec.model} ${ex.spec.name.replace(/^.*? /, '')} · ${describeLoadout(ex.loadout)}`;
-    if (info !== this._lastInfo) { this.info.innerHTML = info; this._lastInfo = info; }
+    // (on a phone the title steps aside once it's been read; it comes back when the machine or tool changes)
+    if (info !== this._lastInfo) { this.info.innerHTML = info; this._lastInfo = info; this._infoT = 0; this.info.classList.remove('quiet'); }
+    else if ((this._infoT = (this._infoT || 0) + tdt) > 8) this.info.classList.add('quiet');
     const rpm = ex.engine.rpm;
     this.q('.g-rpm').style.width = `${Math.min(100, (rpm / 2400) * 100)}%`;
     this.q('.g-rpmv').textContent = Math.round(rpm / 10) * 10;

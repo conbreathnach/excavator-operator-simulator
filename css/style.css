@@ -419,6 +419,11 @@ body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
   body.touch .hud-job { top: calc(44px + var(--safe-t)); padding: 3px 9px 4px; }
   body.touch.has-job .hud-toasts { top: calc(96px + var(--safe-t)); }
   body.touch .hud-stats { top: calc(156px + var(--safe-t)); }
+  /* the tilt dial goes under the tipper, a size smaller so it clears the right pad */
+  body.touch .hud-incl { top: calc(162px + var(--safe-t)); }
+  body.touch .hud-info { transition: opacity 0.8s; }
+  body.touch .hud-info.quiet { opacity: 0; }
+  body.touch .incl-dial { width: 48px; height: 48px; }
 }
 @media (max-width: 760px), (max-height: 480px) {
   .tbtns.lefty { left: calc(24px + 126px * var(--tscale) + var(--safe-l)); }
