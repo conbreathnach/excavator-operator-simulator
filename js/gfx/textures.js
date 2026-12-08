@@ -550,14 +550,15 @@ export function paintGrime(size = 256, seed = 3) {
       p.data[i0] *= 1 - (1 - k) * a; p.data[i0 + 1] *= 1 - (1 - k) * a * 1.05; p.data[i0 + 2] *= 1 - (1 - k) * a * 1.2;
     }
   }
-  // scratches
-  for (let i = 0; i < 70 * s; i++) {
-    const x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3), len = rng.range(3, 18) * s;
-    const bright = rng.next() < 0.4;
-    p.line(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len, 0.8, bright ? 1.08 : 0.7, bright ? 1.08 : 0.7, bright ? 1.08 : 0.68, 0.7);
+  // scratches: a few fine ones, mostly bright where the paint is rubbed thin (dark lines in the
+  // tiling read as cracks across every panel)
+  for (let i = 0; i < 30 * s; i++) {
+    const x = rng.range(0, size), y = rng.range(0, size), a = rng.range(0, 6.3), len = rng.range(3, 14) * s;
+    const bright = rng.next() < 0.6;
+    p.line(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len, 0.6, bright ? 1.06 : 0.86, bright ? 1.06 : 0.85, bright ? 1.05 : 0.83, 0.45);
   }
   // spots
-  for (let i = 0; i < 25 * s; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(1, 4) * s, [0.78, 0.74, 0.68], 0.5);
+  for (let i = 0; i < 25 * s; i++) p.blob(rng.range(0, size), rng.range(0, size), rng.range(1, 4) * s, [0.86, 0.83, 0.78], 0.4);
   return dataTex(p, 1);
 }
 
