@@ -236,8 +236,10 @@ async function startGame(opts, setup) {
     const where = opts.machineState ? 'Welcome back to' : 'Welcome to';
     g.hud.toast(`${where} ${g.mapDef.name} ${g.mapDef.icon}`, 2600);
     if (!opts.machineState && !loadPref('tipShown', false)) {
-      const veh = g.ex.isVehicle;
-      setTimeout(() => game === g && g.hud.toast(veh
+      const veh = g.ex.isVehicle, tower = g.ex.kind === 'tower';
+      setTimeout(() => game === g && g.hud.toast(tower
+        ? (input.hasGamepad ? 'Left stick slews and runs the trolley, the right stick hoists; A hooks a load on or lets it go.' : coarse ? 'The left pad slews and runs the trolley, the right pad hoists. Tap the hook camera to enlarge it.' : 'A/D slew, W/S run the trolley, I/K hoist, Space hooks a load on or lets it go. Esc pauses.')
+        : veh
         ? (input.hasGamepad ? 'Left stick steers, the triggers drive, the right stick works the implement. Menu button pauses.' : coarse ? 'The left pad drives and steers, the right pad works the implement.' : 'WASD drives and steers, IJKL work the implement. Esc pauses.')
         : (input.hasGamepad ? 'Sticks are the levers, triggers are the pedals. Menu button pauses.' : coarse ? 'Left and right pads are the levers, the sliders between them drive the tracks.' : 'WASD and IJKL are the levers, Q/E drive the tracks. Esc pauses.'), 6000), 2800);
       savePref('tipShown', true);

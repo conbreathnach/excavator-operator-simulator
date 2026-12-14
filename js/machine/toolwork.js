@@ -15,6 +15,7 @@ import { clamp, damp, smoothstep } from '../core/util.js';
 import { offsetPath } from './attachments.js';
 import { soilMaterial } from '../gfx/textures.js';
 import { clodGeometry } from '../gfx/particles.js';
+import { Sling, slingPoints, slingLegs } from './sling.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
@@ -610,7 +611,8 @@ export class ToolWork {
       if (a1 > 0.5 && !this._hookLatch) { this._hookLatch = true; this._hookToggle(); }
       if (a1 < 0.2) this._hookLatch = false;
       if (a2 > 0.5 && this.hookHold) this._hookRelease();
-    }
+      this._slingPose();
+    } else if (this.sling) this.sling.hide();
     if (tool.kind === 'magnet') {
       if (a1 > 0.5 && !this._magLatch) { this.magnetOn = !this.magnetOn; this._magLatch = true; }
       if (a1 < 0.2) this._magLatch = false;
@@ -866,7 +868,12 @@ export class ToolWork {
     const part = ph.toolParts.find((p) => p.obj === tool.hang) || ph.toolParts[0];
     if (!part) return;
     const hl = tool.meta.hookLocal;
-    this.hookHold = ph.ropeGrab(best.pr, part, clamp(bd + 0.15, 0.3, 3), { x: hl.x, y: hl.y, z: hl.z }, best.anc);
+    // slung by a sling long enough for its legs to hang at a safe angle: the load stays put until
+    // the boom takes up the slack
+    const sl = slingPoints(best.pr);
+    sl.h *= this._slingK();
+    this.hookHold = ph.ropeGrab(best.pr, part, { x: hl.x, y: hl.y, z: hl.z }, slingLegs(best.pr, sl, hp, bd + 0.15));
+    this.hookHold.sling = sl;
     this.toolMsg = `🪝 Hooked on: ${best.pr.def.label || 'load'}`;
     this.toolMsgT = 1.5;
     this.fx.hit = Math.max(this.fx.hit, 0.12);
@@ -876,6 +883,27 @@ export class ToolWork {
     const ph = this.env.physics;
     if (ph && this.hookHold) ph.release(this.hookHold);
     this.hookHold = null;
+    if (this.sling) this.sling.hide();
+  }
+
+  // the sling's size for this machine's hook
+  _slingK() { return clamp(0.45 + 0.45 * this.ex.spec.s, 0.6, 1.1); }
+
+  // the sling from the hook's saddle to the load: the hook's bowl lies in the y-z plane of the part
+  // that hangs, hanging down its -z
+  _slingPose() {
+    if (!this.hookHold) { if (this.sling) this.sling.hide(); return; }
+    const tool = this.ex.rig.tool;
+    if (!this.sling) this.sling = new Sling(this.env.scene, this._slingK());
+    const hang = tool.hang;
+    hang.updateWorldMatrix(true, false);
+    const saddle = hang.localToWorld(_a.copy(tool.meta.hookLocal));
+    if (!this._qSl) {
+      this._qSl = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)));
+      this._qSw = new THREE.Quaternion();
+    }
+    hang.getWorldQuaternion(this._qSw).multiply(this._qSl);
+    this.sling.pose(saddle, this._qSw, this.hookHold);
   }
 
   // what the HUD says about the tool fitted (hook, mulcher, crusher…)
@@ -1702,7 +1730,10 @@ export class ToolWork {
 
   serialize() { return { load: this.load.slice(), flight: this.flight }; }
   restore(d) { if (d.load) this.load = d.load.slice(); this.flight = d.flight || 0; }
-  dispose() { if (this.fillMesh) this.fillMesh.dispose(); }
+  dispose() {
+    if (this.fillMesh) this.fillMesh.dispose();
+    if (this.sling) { this.sling.dispose(); this.sling = null; }
+  }
 }
 
 // barycentric height of triangle (a,b,c) at (x,z), +inf when outside

@@ -333,6 +333,38 @@ export class Game {
       if ((this._shF = (this._shF || 0) + 1) % this.gfx.shadowEvery === 0) sh.needsUpdate = true;
     } else sh.autoUpdate = true;
     this.renderer.render(this.scene, this.camera);
+    this._renderHookCam();
+  }
+
+  // The crane's hook camera, on the monitor in the cab: drawn into the monitor's frame on the HUD
+  // (a second, small view of the scene, with the sun's shadows as they were just drawn)
+  _renderHookCam() {
+    const el = this.hud.hookCam, ex = this.ex;
+    const cam = this._hcCam || (this._hcCam = new THREE.PerspectiveCamera(40, 1.5, 0.3, 900));
+    const on = this.camRig.mode === 'cab' && this.hud.visible && !this.paused && typeof ex.hookCam === 'function' && ex.hookCam(cam);
+    if (el.classList.contains('on') !== !!on) { el.classList.toggle('on', !!on); el._dirty = true; }
+    if (!on) return;
+    // where its picture is on the page: read back now and then (it moves when resized or enlarged)
+    const pic = el.firstChild;
+    if (el._dirty || !this._hcRect || (this._hcF = (this._hcF || 0) + 1) % 45 === 0) {
+      el._dirty = false;
+      const r = pic.getBoundingClientRect(), cr = this.renderer.domElement.getBoundingClientRect();
+      this._hcRect = { x: r.left + pic.clientLeft - cr.left, y: cr.bottom - (r.top + pic.clientTop + pic.clientHeight), w: pic.clientWidth, h: pic.clientHeight };
+    }
+    const r = this._hcRect, R = this.renderer;
+    if (r.w < 8 || r.h < 8) return;
+    cam.aspect = r.w / r.h;
+    cam.updateProjectionMatrix();
+    const sh = this.sky.sun.shadow, au = sh.autoUpdate, nu = sh.needsUpdate;
+    sh.autoUpdate = false; sh.needsUpdate = false;
+    const vp = R.getViewport(this._hcVp || (this._hcVp = new THREE.Vector4()));
+    R.setScissorTest(true);
+    R.setScissor(r.x, r.y, r.w, r.h);
+    R.setViewport(r.x, r.y, r.w, r.h);
+    R.render(this.scene, cam);
+    R.setScissorTest(false);
+    R.setViewport(vp);
+    sh.autoUpdate = au; sh.needsUpdate = nu;
   }
 
   // The exhaust: a faint plume at idle, grey while it works, and a dark puff when a heavy demand

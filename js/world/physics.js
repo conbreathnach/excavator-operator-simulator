@@ -595,14 +595,18 @@ export class Physics {
     return h;
   }
 
-  // a load slung on the crane's hook: a rope joint, so it swings below the hook and sets down slack
-  ropeGrab(prop, part, len, anchorPart, anchorProp) {
+  // Slung on a hook (a crane's, or the excavator's lifting hook): a rope from the hook (anchorPart, in its frame) to each sling leg's lifting
+  // point on the load (legs: [{ at, len }], in the load's frame). A leg only holds once taut, so
+  // the load stays put until the slack is taken up, then hangs from its legs.
+  ropeGrab(prop, part, anchorPart, legs) {
     this.unsink(prop);
-    const jd = RAPIER.JointData.rope(len, anchorPart, { x: anchorProp.x, y: anchorProp.y, z: anchorProp.z });
-    const joint = this.world.createImpulseJoint(jd, part.body, prop.body, true);
+    const joints = legs.map((l) => this.world.createImpulseJoint(RAPIER.JointData.rope(l.len, anchorPart, { x: l.at.x, y: l.at.y, z: l.at.z }), part.body, prop.body, true));
     prop.held = true;
+    // a slung load hangs steady (the legs keep it level; this stops it twirling)
+    prop.body.setAngularDamping(2);
+    prop.body.setLinearDamping(0.25);
     prop.body.wakeUp();
-    const h = { prop, part, joint, kind: 'hook', at: 0, rope: true };
+    const h = { prop, part, joints, legs, kind: 'hook', at: 0, rope: true };
     this.holds.push(h);
     return h;
   }
@@ -611,8 +615,9 @@ export class Physics {
     const i = this.holds.indexOf(h);
     if (i < 0) return;
     this.holds.splice(i, 1);
-    this.world.removeImpulseJoint(h.joint, true);
-    if (!h.rope) for (const c of h.prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_PROP);
+    for (const j of h.joints || [h.joint]) this.world.removeImpulseJoint(j, true);
+    if (h.rope) { h.prop.body.setAngularDamping(h.prop.def.angDamp ?? 0.15); h.prop.body.setLinearDamping(h.prop.def.linDamp ?? 0.05); }
+    else for (const c of h.prop.colliders) if (!c._soft) c.setCollisionGroups(GROUPS_PROP);
     h.prop.held = false;
     h.prop.body.wakeUp();
   }

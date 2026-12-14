@@ -879,6 +879,10 @@ export class Props {
       const bm = new THREE.BatchedMesh(n.inst + 8, n.verts + 64, 0, this.mats[m]);
       bm.castShadow = true;
       bm.receiveShadow = true;
+      // each load is culled on its own (perObjectFrustumCulled): the batch's bounds are worked out
+      // once, round where everything first lay, so a pallet carried away from its pile would vanish
+      // whenever the pile was out of view
+      bm.frustumCulled = false;
       bm.name = 'props-' + m;
       for (const key of n.geos.keys()) n.geos.set(key, bm.addGeometry(this.defs.get(key).parts[m]));
       this.batches[m] = { bm, geos: n.geos };

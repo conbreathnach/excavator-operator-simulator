@@ -39,6 +39,12 @@ export class Hud {
     this.payload = el('div', 'hud-payload');
     this.payload.innerHTML = `<div class="p-title">BUCKET</div><div class="p-fill"><i></i></div><div class="p-text"></div>`;
     this.root.appendChild(this.payload);
+    // the cranes' hook camera: a monitor whose picture the game draws into .hc-pic; tap to enlarge
+    this.hookCam = el('div', 'hud-hookcam');
+    this.hookCam.innerHTML = '<div class="hc-pic"><i class="hc-x"></i></div><div class="hc-cap"><b>HOOK CAM</b><span class="hc-txt"></span></div>';
+    this.hookCam.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.hookCam.classList.toggle('big'); this.hookCam._dirty = true; });
+    this.hookCamTxt = this.hookCam.querySelector('.hc-txt');
+    this.root.appendChild(this.hookCam);
     // grade readout
     this.gradeBox = el('div', 'hud-grade');
     this.root.appendChild(this.gradeBox);
@@ -146,6 +152,12 @@ export class Hud {
     this.q('.ic-idle').classList.toggle('on', ex.engine.autoIdle);
     this.q('.ic-light').classList.toggle('on', ex.lights);
     this.q('.ic-cam').textContent = { cab: '🎥 cab', chase: '🎥 chase', orbit: '🎥 orbit' }[game.camRig.mode];
+    // the hook camera's caption: hook height and radius
+    if (this.hookCam.classList.contains('on') && ex.hookCamInfo) {
+      const hi = ex.hookCamInfo();
+      const t = hi ? `↕ ${hi.up.toFixed(1)} m · ↔ ${hi.r.toFixed(1)} m${hi.load ? ' · ' + (hi.load.mass / 1000).toFixed(2) + ' t' : ''}` : '';
+      if (t !== this._hcT) { this._hcT = t; this.hookCamTxt.textContent = t; }
+    }
     // payload
     const tool = ex.rig.tool;
     if (tool.kind === 'bucket') {

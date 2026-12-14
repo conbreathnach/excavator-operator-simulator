@@ -249,6 +249,23 @@ body.touch .g-icons .ic { padding: 5px 9px; font-size: 13px; }
 .hud-payload { position: absolute; left: calc(222px + var(--safe-l)); bottom: calc(12px + var(--safe-b)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 8px 11px; min-width: 150px; font-size: 11px; }
 .p-title { color: var(--muted); letter-spacing: 0.1em; font-size: 10px; margin-bottom: 5px; }
+/* the cranes' hook camera monitor: the picture is drawn by the game through the clear middle of
+   the bezel, so nothing here may paint over it */
+.hud-hookcam { position: absolute; left: 50%; bottom: calc(12px + var(--safe-b)); transform: translateX(-50%); display: none; flex-direction: column; align-items: stretch; }
+.hud-hookcam.on { display: flex; }
+#ui .hud .hud-hookcam, #ui .hud .hud-hookcam * { pointer-events: auto; cursor: zoom-in; }
+#ui .hud .hud-hookcam.big, #ui .hud .hud-hookcam.big * { cursor: zoom-out; }
+.hc-pic { position: relative; width: 300px; height: 190px; border: 5px solid #141618; border-bottom-width: 3px; border-radius: 9px 9px 0 0;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.08); box-sizing: content-box; }
+.hud-hookcam.big .hc-pic { width: min(60vw, 760px); height: min(62vh, 470px); }
+/* a plumb mark where the trolley is right overhead */
+.hc-x { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: 0.55; }
+.hc-x::before, .hc-x::after { content: ''; position: absolute; background: #e8f4e8; }
+.hc-x::before { left: 0; right: 0; top: 10px; height: 1.5px; }
+.hc-x::after { top: 0; bottom: 0; left: 10px; width: 1.5px; }
+.hc-cap { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #141618; border-radius: 0 0 9px 9px;
+  padding: 2px 8px 4px; font-size: 10.5px; color: #d6d3cb; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hc-cap b { color: #8fd18f; font-size: 9.5px; letter-spacing: 0.12em; font-weight: 700; }
 .p-fill { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: hidden; }
 .p-fill i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8a6a45, #b88d5c); transition: width 0.12s linear; }
 .p-fill i.heap { background: linear-gradient(90deg, #8a6a45, #e7b366); }
@@ -424,6 +441,11 @@ body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
   body.touch .hud-info { transition: opacity 0.8s; }
   body.touch .hud-info.quiet { opacity: 0; }
   body.touch .incl-dial { width: 48px; height: 48px; }
+  /* the hook camera between the sticks; enlarged it takes the middle of the screen */
+  body.touch .hc-pic { width: 196px; height: 124px; border-width: 4px 4px 2px; }
+  body.touch .hud-hookcam { bottom: calc(8px + var(--safe-b)); }
+  body.touch .hud-hookcam.big .hc-pic { width: calc(100vw - 500px - var(--safe-l) - var(--safe-r)); height: calc(100vh - 150px - var(--safe-t) - var(--safe-b)); }
+  body.touch .hc-cap { font-size: 10px; padding: 1px 6px 3px; }
 }
 @media (max-width: 760px), (max-height: 480px) {
   .tbtns.lefty { left: calc(24px + 126px * var(--tscale) + var(--safe-l)); }

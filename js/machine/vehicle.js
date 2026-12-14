@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { disposeTree } from '../gfx/dispose.js';
 import { buildVehicleModel } from './vehicleModel.js';
+import { Sling, slingPoints, slingLegs, slingStretch } from './sling.js';
 import { vehicleById } from './vehicleSpecs.js';
 import { LIVERIES } from './specs.js';
 import { clamp, damp } from '../core/util.js';
@@ -211,6 +212,7 @@ export class Vehicle {
     if (impl.hook) {
       env.scene.add(impl.hook.group);
       impl.lines = impl.ropeLinesFn(env.scene, impl.ropeN, null);
+      impl.sling = new Sling(env.scene, 1);
       this.hook = null; // set up in place()
     }
     this._limits();
@@ -243,6 +245,7 @@ export class Vehicle {
       env.scene.remove(this.impl.hook.group);
       disposeTree(this.impl.hook.group, true);
       for (const l of this.impl.lines || []) env.scene.remove(l);
+      if (this.impl.sling) this.impl.sling.dispose();
     }
     if (this.env.physics && this.hookHold) this.env.physics.release(this.hookHold);
     this.hookHold = null;
@@ -1236,15 +1239,28 @@ export class Vehicle {
     const t = this.env.terrain, I = this.spec.impl;
     const S = impl.sheave(_a);
     // hoist: pay out or haul in the rope (slow with a load)
-    const hc = this._hoistCmd || 0;
+    let hc = this._hoistCmd || 0;
+    // a slung load that won't come up (caught under another, wedged) holds the hook down: the winch
+    // stalls rather than the sling stretching, and the operator is told why
+    const hold = this.hookHold;
+    if (hold && hold.legs && hc > 0) {
+      if (slingStretch(hold, impl.tip(_c)) > 0.3) {
+        hc = 0;
+        if (!this._snagT) this.toasts.push("The load won't come up: it's caught under something. Let the hook down and let it go.");
+        this._snagT = 4;
+      }
+    }
+    if (this._snagT) this._snagT = Math.max(0, this._snagT - dt);
     const vh = (this.kind === 'tower' ? 1.1 : 0.85) * (this.hookHold ? 0.6 : 1) * (this.rpmF || 1);
     const gS = t.heightAt(S.x, S.z);
     H.Lmax = Math.max(2, S.y - gS + 2);
     H.L = clamp(H.L - hc * vh * dt, 1.0, H.Lmax);
     this.q.rope = H.L;
-    // the hook as a pendulum on its rope (verlet in a few substeps); it rests on what is under it
+    // the hook as a pendulum on its rope (verlet in a few substeps); it rests on what is under it:
+    // the ground, a load (it lands on top of a pallet rather than sinking through it), a cabin roof
     const n = 4, hh = dt / n;
     const hookY = impl.hook.hookY || -0.6;
+    const under = this._hookUnder(H.p);
     for (let i = 0; i < n; i++) {
       const p = H.p, pp = H.pp;
       const vx = (p.x - pp.x) * 0.996, vy = (p.y - pp.y) * 0.996, vz = (p.z - pp.z) * 0.996;
@@ -1252,10 +1268,13 @@ export class Vehicle {
       p.x += vx; p.y += vy - GRAV * hh * hh; p.z += vz;
       const dx = p.x - S.x, dy = p.y - S.y, dz = p.z - S.z, dl = Math.hypot(dx, dy, dz);
       if (dl > H.L) { const k = H.L / dl; p.set(S.x + dx * k, S.y + dy * k, S.z + dz * k); }
-      const g = t.heightAt(p.x, p.z) - hookY + 0.02;
+      let g = t.heightAt(p.x, p.z);
+      if (under.length) g = Math.max(g, this._hookFloor(under, p.x, p.y + hookY, p.z));
+      g += -hookY + 0.02;
       if (p.y < g) { p.y = g; pp.x += (p.x - pp.x) * 0.5; pp.z += (p.z - pp.z) * 0.5; pp.y = p.y; }
     }
     this._placeHook();
+    this._slingPose();
     // rope falls: from the sheaves to the top of the block
     const top = impl.hook.group.localToWorld(_b.set(0, impl.hook.h * 0.5, 0));
     const lines = impl.lines || [];
@@ -1305,8 +1324,11 @@ export class Vehicle {
     if (!best) { this.toasts.push('Nothing close enough to hook: lower the hook onto the load.'); return; }
     const part = ph.parts.find((p) => p.role === 'hook');
     if (!part) return;
-    const len = clamp(bd + 0.1, 0.5, 4);
-    this.hookHold = ph.ropeGrab(best.pr, part, len, { x: 0, y: impl.hook.hookY, z: 0 }, best.anc);
+    // the sling: legs to the lifting points, long enough to hang at a safe angle (so the load
+    // stays put until the slack is taken up, then comes up level)
+    const sl = slingPoints(best.pr);
+    this.hookHold = ph.ropeGrab(best.pr, part, { x: 0, y: impl.hook.hookY, z: 0 }, slingLegs(best.pr, sl, hp, bd + 0.1));
+    this.hookHold.sling = sl;
     this.msg = '';
   }
 
@@ -1314,6 +1336,92 @@ export class Vehicle {
     const ph = this.env.physics;
     if (ph && this.hookHold) ph.release(this.hookHold);
     this.hookHold = null;
+    if (this.impl.sling) this.impl.sling.hide();
+  }
+
+  // what the hook could come down on this frame: loads near it, and the roofs of cabins,
+  // containers and the like (as boxes; trunks and poles are left out)
+  _hookUnder(p) {
+    const out = this._under || (this._under = []), pool = this._underPool || (this._underPool = []);
+    out.length = 0;
+    const ph = this.env.physics, st = this.env.statics;
+    if (ph) for (const pr of ph.props) {
+      if (pr.sunk || !pr.box) continue;
+      const b = pr.body.translation(), r = (pr.radius || 1) + 1.2;
+      if (Math.abs(b.x - p.x) > r || Math.abs(b.z - p.z) > r || b.y > p.y + 1) continue;
+      const k = out.length, o = pool[k] || (pool[k] = { b: V(), q: new THREE.Quaternion(), qi: new THREE.Quaternion(), bb: null, st: null });
+      const q = pr.body.rotation();
+      o.b.set(b.x, b.y, b.z); o.q.set(q.x, q.y, q.z, q.w); o.qi.copy(o.q).invert(); o.bb = pr.box; o.st = null;
+      out.push(o);
+    }
+    const L = st && st.near(p.x, p.z);
+    if (L) for (const i of L) {
+      const c = st.items[i];
+      if (!c.box || c.gone || c.y1 > p.y + 1) continue;
+      const k = out.length, o = pool[k] || (pool[k] = { b: V(), q: new THREE.Quaternion(), qi: new THREE.Quaternion(), bb: null, st: null });
+      o.st = c; o.bb = null;
+      out.push(o);
+    }
+    return out;
+  }
+
+  // the highest top under the hook's point (x, y, z), of the things it overlaps in plan; -inf if none
+  _hookFloor(under, x, y, z) {
+    let top = -1e9;
+    for (const o of under) {
+      if (o.st) {
+        const c = o.st, dx = x - c.x, dz = z - c.z;
+        if (y < c.y0 - 0.3 || Math.abs(dx * c.c - dz * c.s) > c.hx + 0.06 || Math.abs(dx * c.s + dz * c.c) > c.hz + 0.06) continue;
+        if (c.y1 > top) top = c.y1;
+        continue;
+      }
+      const bb = o.bb, l = _tmp.set(x - o.b.x, y - o.b.y, z - o.b.z).applyQuaternion(o.qi);
+      if (l.x < bb.min.x - 0.06 || l.x > bb.max.x + 0.06 || l.z < bb.min.z - 0.06 || l.z > bb.max.z + 0.06 || l.y < bb.min.y - 0.3) continue;
+      // the top face under that point, as the load lies
+      const w = _tmp.set(l.x, bb.max.y, l.z).applyQuaternion(o.q);
+      const ty = w.y + o.b.y;
+      if (ty > top) top = ty;
+    }
+    return top;
+  }
+
+  // The hook camera, as fitted to cranes: under the trolley, or on the boom head, looking straight
+  // down the rope with the top of the picture out along the jib; zoomed so the ground around the
+  // hook fills it. false when there's nothing to show (a mobile crane still on its wheels).
+  hookCam(cam) {
+    const impl = this.impl, H = this.hook;
+    if (!impl.hook || !H || (this.kind === 'crane' && !this.craneMode)) return false;
+    const S = impl.sheave(_a);
+    const c = this.kind === 'crane' ? impl.sup.getWorldPosition(_b) : _b.copy(this.p);
+    const out = _c.set(S.x - c.x, 0, S.z - c.z);
+    if (out.lengthSq() < 1e-4) out.set(0, 0, -1);
+    out.normalize();
+    // a little in from the sheaves (the camera hangs beside them), clear of the trolley's frame
+    cam.position.set(S.x - out.x * 0.45, S.y - 0.5, S.z - out.z * 0.45);
+    cam.up.copy(out);
+    cam.lookAt(cam.position.x, cam.position.y - 10, cam.position.z);
+    const g = this.env.terrain.heightAt(H.p.x, H.p.z);
+    const depth = Math.max(3, cam.position.y - Math.min(H.p.y, g + 2));
+    cam.fov = clamp((2 * Math.atan(7 / depth) * 180) / Math.PI, 14, 80);
+    cam.near = 0.3;
+    return true;
+  }
+
+  // what the hook camera's caption reads: the hook above the ground, and its radius
+  hookCamInfo() {
+    const impl = this.impl, H = this.hook;
+    if (!impl.hook || !H) return null;
+    const hp = impl.tip(_a), g = this.env.terrain.heightAt(hp.x, hp.z);
+    const c = this.kind === 'crane' ? impl.sup.getWorldPosition(_b) : _b.copy(this.p);
+    return { up: Math.max(0, hp.y - g), r: Math.hypot(hp.x - c.x, hp.z - c.z), load: this.hookHold ? this.hookHold.prop : null };
+  }
+
+  // the sling from the saddle of the hook to the load's lifting points
+  _slingPose() {
+    const sl = this.impl.sling;
+    if (!sl) return;
+    const hk = this.impl.hook;
+    sl.pose(_c.set(0, hk.hookY, 0).applyMatrix4(hk.group.matrixWorld), hk.group.quaternion, this.hookHold);
   }
 
   // the load pulls the boom down at the sheave (a crane on its outriggers can tip if overloaded)
