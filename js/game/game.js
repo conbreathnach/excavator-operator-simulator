@@ -26,6 +26,7 @@ import { TreeFelling } from '../world/felling.js';
 import { Demolition } from '../world/demolition.js';
 import { Jobs } from './jobs.js';
 import { interiorBounce } from '../machine/materials.js';
+import { setMirrorGround, updateMirror } from '../gfx/mirror.js';
 import { preset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
 
@@ -91,6 +92,7 @@ export class Game {
       : surf === 'forest' ? [[0.78, 1.0, 0.62], [1.32, 1.2, 1.02], 0.9] : null;
     const flat = { grass: [1.22, 1.16, 0.8], forest: [0.84, 0.8, 0.76], snow: [0.84, 0.88, 0.95], sand: [0.86, 0.84, 0.82], laterite: [0.86, 0.83, 0.82], gravel: [0.9, 0.9, 0.9] }[surf];
     this.terrainMat = createTerrainMaterial(ground, macro, { lq: P.terrLQ, patch, flat, gravelSurf: !!(this.mapDef.palette || {}).yard });
+    setMirrorGround(ground, flat, this.mapDef.id);
     this.terrainMat.userData.uniforms.uStrata.value.set(terrain.strata.topsoil, terrain.waterLevel, 0, 0);
     this.terrainMat.userData.uniforms.uSilt.value = this.mapDef.id === 'coast' || this.mapDef.id === 'desert' ? 0 : 1;
     progress(0.55, 'Building the ground…');
@@ -270,6 +272,7 @@ export class Game {
     }
     this.camRig.update(dt, ex, input.state.look, wheel, this.terrain);
     this.sky.update(dt, ex.root.position);
+    updateMirror(this.sky, dt);
     this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);

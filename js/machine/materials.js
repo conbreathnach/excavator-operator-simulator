@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { markShared } from '../gfx/dispose.js';
 import { paintGrime, steelTexture, rubberTexture, treadPlate, textTexture } from '../gfx/textures.js';
+import { mirrorMaterial } from '../gfx/mirror.js';
 
 let cache = null;
 
@@ -70,6 +71,7 @@ export function getMaterials() {
       color: 0x8fa6b0, specular: 0x777777, shininess: 120, transparent: true, opacity: 0.16,
       envMap: env, reflectivity: 0.18, combine: THREE.MixOperation, side: THREE.DoubleSide, depthWrite: false,
     }),
+    mirror: mirrorMaterial(),
     lens: new THREE.MeshBasicMaterial({ color: 0xfff4dc }),
     lensOrange: new THREE.MeshBasicMaterial({ color: 0xff8a10 }),
     lensRed: new THREE.MeshBasicMaterial({ color: 0xc01010 }),

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import * as G from '../gfx/geom.js';
 import { getMaterials } from './materials.js';
+import { mirrorGlass } from '../gfx/mirror.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const P3 = (p, x = 0) => new THREE.Vector3(x, p.y, -p.x);
@@ -491,8 +492,8 @@ function buildHouse(spec, livery, M, arm) {
   if (!H.zeroTail) {
     // the mirror's glass, turned to the cab
     const ry = rcTop + 0.55 * s;
-    const mg = G.paint(G.xf(G.roundBox(0.006, 0.29 * s, 0.19 * s, 0.012 * s, 1), Wh / 2 + 0.11 * s - Math.cos(0.5) * 0.017 * s, ry + 0.55 * s, zFront + Math.sin(0.5) * 0.017 * s, 0, 0.5, 0), 0xffffff);
-    grp.add(mesh(mg, M.chrome, false));
+    const mg = G.xf(mirrorGlass(0.19 * s, 0.29 * s, 0.02 * s, true), Wh / 2 + 0.11 * s - Math.cos(0.5) * 0.0165 * s, ry + 0.55 * s, zFront + Math.sin(0.5) * 0.0165 * s, 0, 0.5 - Math.PI / 2, 0);
+    grp.add(mesh(mg, M.mirror, false));
   }
   if (!tb.empty) grp.add(mesh(tb.build(), M.tread, false, true));
   const lightMesh = mesh(lights.build(), M.lensRed, false);
@@ -616,7 +617,7 @@ function buildCab(spec, livery, M, house) {
     // mirror arm on left pillar
     fr.add(G.tube([[x0, yr - 0.25, zf + 0.12], [x0 - 0.18, yr - 0.15, zf + 0.06], [x0 - 0.25, yr - 0.12, zf + 0.02]], 0.01, 8, 5), DARK);
     fr.add(G.xf(G.roundBox(0.03, 0.2, 0.15, 0.015), x0 - 0.27, yr - 0.12, zf + 0.02, 0, -0.35, 0), BLACK);
-    grp.add(mesh(G.paint(G.xf(G.roundBox(0.006, 0.175, 0.13, 0.01, 1), x0 - 0.27 + Math.cos(0.35) * 0.017, yr - 0.12, zf + 0.02 + Math.sin(0.35) * 0.017, 0, -0.35, 0), 0xffffff), M.chrome, false));
+    grp.add(mesh(G.xf(mirrorGlass(0.13, 0.175, 0.012), x0 - 0.27 + Math.cos(0.35) * 0.0165, yr - 0.12, zf + 0.02 + Math.sin(0.35) * 0.0165, 0, Math.PI / 2 - 0.35, 0), M.mirror, false));
     // interior trim: headliner beside and behind the roof window (lapping just inside the opening, so
     // no bare roof shows round it), rear trim
     const hy = yr - 0.07, hz0 = zfTop + 0.03, hz1 = zr - 0.075;

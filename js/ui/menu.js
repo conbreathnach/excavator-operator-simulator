@@ -93,6 +93,13 @@ function tabbed(names, render, onSwitch) {
     body.innerHTML = '';
     body.append(render(cur));
     body.scrollTop = 0;
+    // bring the current choice into view (the 22 t sits well down the machine list)
+    requestAnimationFrame(() => {
+      const sel = body.querySelector('.card.sel');
+      if (!sel) return;
+      const r = sel.getBoundingClientRect(), b = body.getBoundingClientRect();
+      if (b.height > 0 && r.bottom > b.bottom - 4) body.scrollTop += r.top - b.top - 10;
+    });
     if (onSwitch) onSwitch(cur);
   }
   return { bar, body, set, step: (d) => set(cur + d), get index() { return cur; } };
@@ -425,8 +432,10 @@ export class MenuUI {
     };
     const renderTool = () => attachmentPicker(setup, preview);
     const preview = () => this.ctx.preview(setup.machine, setup.livery, setup.loadout);
-    const tabs = tabbed(['1 · Site', '2 · Machine', '3 · Attachment'], (i) => (i === 0 ? renderSite() : i === 1 ? renderMachine() : renderTool()));
     const nextBtn = btn('Next ›', '', () => { tabs.step(1); this.refocus(); });
+    // the last tab has nothing after it: Start digging is the way on
+    const tabs = tabbed(['1 · Site', '2 · Machine', '3 · Attachment'], (i) => (i === 0 ? renderSite() : i === 1 ? renderMachine() : renderTool()),
+      (i) => { nextBtn.style.display = i === 2 ? 'none' : ''; });
     const go = btn('Start digging ▶', 'primary', () => this.ctx.startNew(setup), { 'data-first': '' });
     d.foot.append(btn('Back', '', () => this.pop()), nextBtn, go);
     d.box.append(tabs.bar, tabs.body, d.foot);
