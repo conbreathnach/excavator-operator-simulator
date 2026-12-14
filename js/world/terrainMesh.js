@@ -167,11 +167,15 @@ export function createTerrainMaterial(groundTex, macroTex, opts = {}) {
         float w[6];
         // hardcore spread over a yard of the same stone shows the yard's own texture, not rubble
         float hardW = wl * uGravelSurf * step(2.5, ltype);
+        // the kind of spoil is a per-vertex value: a hard step on it cut straight-edged triangles of
+        // topsoil through a clay heap. A noisy soft threshold mixes them in clumps, as dug soil lies.
+        float lj = (mac2.g - 0.5) * 0.5 + (mac2.r - 0.5) * 0.2;
+        float isClay = smoothstep(0.3, 0.7, ltype + lj), isRub = smoothstep(1.3, 1.7, ltype + lj);
         w[0] = surfW + hardW;
-        w[1] = baseW * (1.0 - wSub) + wl * (1.0 - step(0.5, ltype));
-        w[2] = baseW * wSub + wl * step(0.5, ltype) * (1.0 - step(1.5, ltype));
+        w[1] = baseW * (1.0 - wSub) + wl * (1.0 - isClay);
+        w[2] = baseW * wSub + wl * isClay * (1.0 - isRub);
         w[3] = wRock;
-        w[4] = wl * step(1.5, ltype) - hardW;
+        w[4] = max(wl * isRub - hardW, 0.0);
         w[5] = mudW;
         float hb[6];
         vec3 cols[6];
