@@ -4,21 +4,23 @@
 //    is pushed ahead (push) or is loosened in place (loosen). Cutting resistance comes
 //    from the engaged section ahead of the edge and the soil hardness.
 //  * Displacers: sample points on the bucket shell / blade face push loose material aside.
-//  * Payload: the bucket's real inner profile is clipped by a gravity-level free surface to
-//    find how much it can hold in its current orientation; the excess runs over the lip as a
-//    falling curtain of soil (gfx/soilstream.js), rubble as lumps.
+//  * Payload: what is in the bucket is grains (bucketGrains.js) that pile up on its shell
+//    under gravity and friction; the uncut ground across the mouth holds them in. Those that get
+//    out run over the lip as a falling curtain of soil (gfx/soilstream.js), rubble as lumps.
 //  * Auxiliary hydraulics: thumb, grapple, hammer, auger, compaction plate, magnet, shake.
 import * as THREE from 'three';
 import { markShared } from '../gfx/dispose.js';
-import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL } from '../world/terrain.js';
+import { LOOSE_SOIL, LOOSE_SUB, LOOSE_RUBBLE, LOOSE_GRAVEL, DENSITY } from '../world/terrain.js';
 import { clamp, damp, smoothstep } from '../core/util.js';
 import { offsetPath } from './attachments.js';
 import { soilMaterial } from '../gfx/textures.js';
 import { clodGeometry } from '../gfx/particles.js';
+import { BucketGrains, GrainSurface } from './bucketGrains.js';
+import { createLoadMaterial } from '../world/terrainMesh.js';
 import { Sling, slingPoints, slingLegs } from './sling.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m^3: soil, sub(clay), rubble, gravel
+const HEAP_K = 0.16; // heap over a level mouth, as a share of mouth width squared (a 1:2 heap is 0.125)
 const K_CUT = 105000; // Pa: cutting resistance of an engaged section at hardness 1
 export const TRACK_SINK = 0.015; // m: how far the tracks settle into firm ground (Excavator kn1)
 // ground wear (0..255 in terrain.dist) each contact adds as it rolls over a spot: a track has a
@@ -31,32 +33,11 @@ const _s1 = V(), _s2 = V(), _s3 = V(); // effects only: _scoopFx runs in the mid
 const _spAt = V(), _spVel = V(), _spT = V(), _rv = V();
 const SAWDUST = { color: [0.74, 0.6, 0.42], size: 0.017 };
 const _qh = new THREE.Quaternion();
+const _pg0 = V(), _pg1 = V(), _pg2 = V(); // _payload: how the bucket moves
 // what the concrete crusher reduces to rubble when it grips it
 const CRUSHABLE = new Set(['lego', 'cpipe', 'ring', 'jersey', 'blocks', 'bricks']);
 
-// ------------------------------------------------------------------ 2D polygon helpers
-function polyArea(p) {
-  let a = 0;
-  for (let i = 0, n = p.length; i < n; i++) {
-    const q = p[i], r = p[(i + 1) % n];
-    a += q[0] * r[1] - r[0] * q[1];
-  }
-  return Math.abs(a) / 2;
-}
-// keep the part of the polygon with n.p <= L; intersection points are tagged with [2] = 1
-function clipBelow(poly, nx, ny, L) {
-  const out = [];
-  for (let i = 0, n = poly.length; i < n; i++) {
-    const a = poly[i], b = poly[(i + 1) % n];
-    const da = a[0] * nx + a[1] * ny - L, db = b[0] * nx + b[1] * ny - L;
-    if (da <= 0) out.push(a);
-    if ((da <= 0) !== (db <= 0)) {
-      const t = da / (da - db);
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 1]);
-    }
-  }
-  return out;
-}
+// ------------------------------------------------------------------ 2D helpers
 function resample(path, step) {
   const out = [path[0]];
   let acc = 0;
@@ -84,111 +65,6 @@ function getFillMaterial() {
   return fillMat;
 }
 
-// ------------------------------------------------------------------ payload mesh inside a bucket
-class FillMesh {
-  constructor(parent, innerW, R) {
-    this.max = 720;
-    this.pos = new Float32Array(this.max * 3);
-    this.nor = new Float32Array(this.max * 3);
-    this.col = new Float32Array(this.max * 3);
-    this.uv = new Float32Array(this.max * 2);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage));
-    g.setDrawRange(0, 0);
-    this.geo = g;
-    this.mesh = new THREE.Mesh(g, getFillMaterial());
-    this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    parent.add(this.mesh);
-    this.w = innerW / 2 - 0.006;
-    this.R = R;
-    this.n = 0;
-    this.seed = Math.random() * 100;
-  }
-  _v(x, u, v, nx, ny, nz, r, g, b) {
-    const i = this.n++;
-    if (i >= this.max) { this.n = this.max; return; }
-    this.pos[i * 3] = x; this.pos[i * 3 + 1] = v; this.pos[i * 3 + 2] = -u;
-    this.nor[i * 3] = nx; this.nor[i * 3 + 1] = ny; this.nor[i * 3 + 2] = nz;
-    this.col[i * 3] = r; this.col[i * 3 + 1] = g; this.col[i * 3 + 2] = b;
-    this.uv[i * 2] = x * 1.6 + u * 0.3; this.uv[i * 2 + 1] = v * 1.6 + u * 1.3;
-  }
-  // triangle in (x,u,v) with the wanted facing (3D vector), flat shaded
-  _tri(A, B, C, want, col) {
-    const ax = A[0], ay = A[2], az = -A[1];
-    const bx = B[0] - ax, by = B[2] - ay, bz = -B[1] - az;
-    const cx = C[0] - ax, cy = C[2] - ay, cz = -C[1] - az;
-    let nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
-    const l = Math.hypot(nx, ny, nz);
-    if (l < 1e-10) return;
-    nx /= l; ny /= l; nz /= l;
-    if (nx * want[0] + ny * want[1] + nz * want[2] < 0) { const t = B; B = C; C = t; nx = -nx; ny = -ny; nz = -nz; }
-    for (const P of [A, B, C]) {
-      const k = 0.92 + 0.16 * Math.abs(Math.sin(P[0] * 37.1 + P[1] * 21.7 + P[2] * 13.3 + this.seed));
-      this._v(P[0], P[1], P[2], nx, ny, nz, col[0] * k, col[1] * k, col[2] * k);
-    }
-  }
-  update(poly, up, heapH, col) {
-    this.n = 0;
-    if (!poly || poly.length < 3) { this.mesh.visible = false; return; }
-    const w = this.w;
-    // side caps
-    for (const sx of [-1, 1]) {
-      const want = [sx, 0, 0];
-      for (let i = 1; i < poly.length - 1; i++) {
-        this._tri([sx * w, poly[0][0], poly[0][1]], [sx * w, poly[i][0], poly[i][1]], [sx * w, poly[i + 1][0], poly[i + 1][1]], want, col);
-      }
-    }
-    // free surface (two tagged points)
-    const sp = poly.filter((p) => p[2] === 1);
-    if (sp.length >= 2) {
-      const S1 = sp[0], S2 = sp[1];
-      const nu = up[0], nv = up[1];
-      const want = [0, nv, -nu];
-      const NA = 5, NX = 4;
-      const bump = 0.035 * this.R;
-      const P = [];
-      for (let a = 0; a <= NA; a++) {
-        const t = a / NA;
-        const row = [];
-        for (let b = 0; b <= NX; b++) {
-          const xf = b / NX * 2 - 1;
-          const x = xf * w;
-          const edge = a === 0 || a === NA;
-          const hh = edge ? 0 : heapH * 4 * t * (1 - t) * (1 - 0.55 * xf ** 4)
-            + bump * Math.sin(x * 9.1 + t * 7.3 + this.seed) * Math.sin(t * Math.PI);
-          row.push([x, S1[0] + (S2[0] - S1[0]) * t + nu * hh, S1[1] + (S2[1] - S1[1]) * t + nv * hh]);
-        }
-        P.push(row);
-      }
-      for (let a = 0; a < NA; a++)
-        for (let b = 0; b < NX; b++) {
-          this._tri(P[a][b], P[a + 1][b], P[a + 1][b + 1], want, col);
-          this._tri(P[a][b], P[a + 1][b + 1], P[a][b + 1], want, col);
-        }
-      // close the heap ends
-      if (heapH > 0.005) for (const [bi, sx] of [[0, -1], [NX, 1]]) {
-        for (let a = 1; a < NA - 1; a++) this._tri(P[0][bi], P[a][bi], P[a + 1][bi], [sx, 0, 0], col);
-      }
-    }
-    const g = this.geo;
-    g.setDrawRange(0, this.n);
-    g.attributes.position.needsUpdate = true;
-    g.attributes.normal.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    g.attributes.uv.needsUpdate = true;
-    this.mesh.visible = this.n > 0;
-  }
-  dispose() {
-    this.mesh.parent && this.mesh.parent.remove(this.mesh);
-    this.geo.dispose();
-  }
-}
 
 // ------------------------------------------------------------------ soil rolling in over the teeth
 // Lumps carried over the cutting edge as the bucket fills. They ride in the bucket's own frame,
@@ -302,8 +178,8 @@ export class ToolWork {
     this.vibeOn = false;
     this.magnetOn = false;
     this.gripStop = null;
-    this.capNow = 0;
     this.capacity = 0;
+    this.capHeap = 0;
     this.fill = 0;
     this.reach = 5;
     this.cutForce = 0;
@@ -318,7 +194,7 @@ export class ToolWork {
   // ---------------------------------------------------------------- setup per tool
   onToolChanged() {
     const ex = this.ex, rig = ex.rig, tool = rig.tool, s = ex.spec.s;
-    if (this.fillMesh) { this.fillMesh.dispose(); this.fillMesh = null; }
+    if (this.grainSurf) { this.grainSurf.dispose(); this.grainSurf = null; this.grains = null; }
     if (this.inflow) { this.inflow.dispose(); this.inflow = null; }
     this._inflowAcc = 0;
     this._dribble = 0;
@@ -328,6 +204,7 @@ export class ToolWork {
     this.tchain = tchain;
     const m = tool.meta || {};
     this.capacity = 0;
+    this.capHeap = 0;
     if (tool.kind === 'bucket') {
       const tip = m.tip, lip = m.lip;
       let du = tip[0] - lip[0], dv = tip[1] - lip[1];
@@ -350,7 +227,9 @@ export class ToolWork {
       for (const p of m.interior) { cu += p[0]; cv += p[1]; }
       this.centroid = [cu / m.interior.length, cv / m.interior.length];
       this.mouthW = Math.hypot(m.mouth[1][0] - m.mouth[0][0], m.mouth[1][1] - m.mouth[0][1]);
-      this.fillMesh = new FillMesh(tool.group, m.innerW, tool.R);
+      // rated (heaped) capacity: struck full plus the heap a level mouth carries
+      this.capHeap = this.capacity + HEAP_K * this.mouthW * this.mouthW * this.innerW;
+      this._makeGrains();
       this.inflow = new InflowClods(tool.group);
     } else if (tool.kind === 'ripper') {
       // a root rake's tines loosen the whole width they are dragged through
@@ -440,6 +319,8 @@ export class ToolWork {
   loadMass() {
     let m = 0;
     for (let i = 0; i < 4; i++) m += this.load[i] * DENSITY[i];
+    // rain-soaked soil and clay carry their water: up to about a tenth heavier
+    m += (this.load[0] + this.load[1]) * 1500 * 0.1 * (this.env.wet || 0);
     return m + this.flight * 1600;
   }
   mainType() {
@@ -541,9 +422,16 @@ export class ToolWork {
       q.thumb = clamp(q.thumb + qd.thumb * dt, 0, 2.75);
       if (Math.abs(cmd) > 0.05) this._auxMoving = true;
     }
+    // tiltrotator gripper (no thumb fitted): aux1 closes the jaws, aux2 opens them
+    const jawsHere = !thumbHere && !auxTool && !!(ex.rig.tilt && ex.rig.tilt.jaws);
+    if (jawsHere) {
+      const cmd = (a2 - a1) * 1.1 * Math.min(1, fl * 1.2);
+      q.tgrip = clamp(q.tgrip + cmd * dt, 0, 1);
+      if (Math.abs(cmd) > 0.05) this._auxMoving = true;
+    }
     // shake the bucket (aux on buckets): small fast curl oscillation to free sticky soil
-    if (tool.kind === 'bucket' && !thumbHere) this.shake = damp(this.shake, a1 > 0.3 ? 1 : 0, 14, dt);
-    else if (tool.kind === 'bucket' && thumbHere) this.shake = damp(this.shake, 0, 14, dt);
+    if (tool.kind === 'bucket' && !thumbHere && !jawsHere) this.shake = damp(this.shake, a1 > 0.3 ? 1 : 0, 14, dt);
+    else if (tool.kind === 'bucket') this.shake = damp(this.shake, 0, 14, dt);
     else this.shake = 0;
     if (this.shake > 0.01) { this._shakePh += dt * 2 * Math.PI * 6.5; this.shakeOffset = Math.sin(this._shakePh) * 0.055 * this.shake; }
     else this.shakeOffset = 0;
@@ -559,6 +447,7 @@ export class ToolWork {
     if (gs) {
       if (gs.joint === 'grip' && tool.kind === 'grapple') { if (q.grip < gs.min) { q.grip = gs.min; this._auxMoving = false; } }
       else if (gs.joint === 'thumb' && thumbHere) { if (q.thumb > gs.max) { q.thumb = gs.max; qd.thumb = Math.min(qd.thumb, 0); this._auxMoving = false; } }
+      else if (gs.joint === 'tgrip' && jawsHere) { if (q.tgrip < gs.min) { q.tgrip = gs.min; this._auxMoving = false; } }
       else this.gripStop = null;
     }
     if (tool.saw) this._sawUpdate(dt, a1, fl);
@@ -1122,7 +1011,7 @@ export class ToolWork {
       this._payload(dt);
       this._dribbleFx(dt);
       if (this.inflow) this.inflow.update(dt);
-    } else if (this.fillMesh) this.fillMesh.update(null);
+    }
     if (tool.kind === 'auger') this._drill(dt);
     if (tool.kind === 'mulcher') this._mulch(dt);
     if (tool.kind === 'drum') this._mill(dt);
@@ -1214,6 +1103,12 @@ export class ToolWork {
     if (sweep) {
       const out = this._resetOut();
       const cell = t.cell;
+      // first find every column the edge passed under and how deep it cuts it; then cut. A bucket
+      // takes in only what still fits: once it is full the edge stops biting and the bank stays
+      // where it is (you feel it push back instead), so no soil is made up or dumped elsewhere
+      const cand = this._cand || (this._cand = { k: [], y: [], i: [], j: [], at: new Map() });
+      cand.k.length = cand.y.length = cand.i.length = cand.j.length = 0;
+      cand.at.clear();
       for (let s = 0; s < n - 1; s++) {
         const a0 = c.E0[s], b0 = c.E0[s + 1], a1 = c.E1[s], b1 = c.E1[s + 1];
         const minX = Math.min(a0.x, b0.x, a1.x, b1.x) - cell, maxX = Math.max(a0.x, b0.x, a1.x, b1.x) + cell;
@@ -1235,9 +1130,30 @@ export class ToolWork {
             const y3 = segY(a1, b1, x, z, cell * 0.6);
             if (y3 < y) y = y3;
             if (y >= h) continue;
-            const v = t.cutVertex(k, y, out);
-            if (v > 0) { removed += v; this._touch(i, j); }
+            const at = cand.at.get(k);
+            if (at === undefined) { cand.at.set(k, cand.k.length); cand.k.push(k); cand.y.push(y); cand.i.push(i); cand.j.push(j); }
+            else if (y < cand.y[at]) cand.y[at] = y;
           }
+        }
+      }
+      let f = 1;
+      if (c.mode === 'collect' && cand.k.length) {
+        const room = this._room();
+        const A = cell * cell;
+        let want = 0;
+        for (let q = 0; q < cand.k.length; q++) {
+          const k = cand.k[q];
+          want += Math.max(0, t.h[k] - Math.max(cand.y[q], t.rock[k])) * A;
+        }
+        if (want > room) f = want > 1e-9 ? room / want : 0;
+        c.starved = 1 - f;
+      } else c.starved = 0;
+      if (f > 1e-4) {
+        for (let q = 0; q < cand.k.length; q++) {
+          const k = cand.k[q], h = t.h[k];
+          const y = f < 1 ? h - (h - cand.y[q]) * f : cand.y[q];
+          const v = t.cutVertex(k, y, out);
+          if (v > 0) { removed += v; this._touch(cand.i[q], cand.j[q]); }
         }
       }
       if (out.hitRock) { this.fx.rock = Math.max(this.fx.rock, 0.6); }
@@ -1265,7 +1181,9 @@ export class ToolWork {
     let fill = 0;
     if (c.mode === 'collect') fill = this.capacity > 0 ? Math.min(1.2, this.loadVolume() / this.capacity) : 0;
     const over = c.mode === 'collect' && this.loadVolume() > this.capacity * 1.05 ? along : 0;
-    const F = (leading || c.mode === 'push') ? K_CUT * c.hardMul * eng * ease * (1 + 1.0 * fill * fill * along + over) : 0;
+    // a full bucket is harder to drive on (the heap pushes back), but what doesn't fit spills off
+    // the sides, so it never gets more than about twice as hard
+    const F = (leading || c.mode === 'push') ? K_CUT * c.hardMul * eng * ease * (1 + 0.6 * fill * fill * along + 0.4 * over) : 0;
     const dir = c.fdir;
     const cur = c.force.length();
     // the soil can only push back as hard as the machine pushes: cap by the hydraulics / traction
@@ -1286,18 +1204,33 @@ export class ToolWork {
     if (c.mode === 'collect') {
       // while the edge is in the ground the cut is forced into the bucket up to its heaped
       // volume; gravity only decides what stays once the mouth comes out (see _payload)
-      const room = Math.max(0, this.capacity * 1.12 - this.loadVolume());
+      const room = this._room();
       const take = Math.min(removed, room);
       const f = take / removed;
       for (let i = 0; i < 4; i++) this.load[i] += parts[i] * f;
       this.fx.scoop += take;
       if (take > 0) this._scoopFx(take, parts, removed);
-      const rest = removed - take;
+      let rest = removed - take;
+      // rounding crumbs (the sweep cuts no more than fits) just go in with the rest of the load
+      if (rest > 1e-5 && rest < 0.03 * this.capacity) {
+        const g = rest / removed;
+        for (let i = 0; i < 4; i++) this.load[i] += parts[i] * g;
+        rest = 0;
+      }
       if (rest > 1e-5) {
-        // bucket full: material is bulldozed ahead of the edge
+        // only crumbs get here now (the sweep cuts no more than fits): they fall off the side
+        // plates, clear of the edge's path, so the next frame doesn't cut them again
         const type = parts.indexOf(Math.max(...parts));
-        const ax = c.at.x + md.x * 0.35, az = c.at.z + md.z * 0.35;
-        if (t.inside(ax, az, 2)) this._addLoose(ax, az, rest, type);
+        const n = c.E1.length, A = c.E1[0], B = c.E1[n - 1];
+        let sx = B.x - A.x, sz = B.z - A.z;
+        const sl = Math.hypot(sx, sz);
+        if (sl > 1e-3) { sx /= sl; sz /= sl; }
+        else { const l = Math.hypot(md.x, md.z) || 1; sx = -md.z / l; sz = md.x / l; }
+        const off = 0.3 * this.ex.spec.s + 0.25 + t.cell;
+        for (const [P, sgn] of [[A, -1], [B, 1]]) {
+          const x = P.x + sx * sgn * off - md.x * 0.2, z = P.z + sz * sgn * off - md.z * 0.2;
+          if (t.inside(x, z, 2)) this._addLoose(x, z, rest / 2, type);
+        }
       }
     } else if (c.mode === 'push') {
       const type = parts.indexOf(Math.max(...parts));
@@ -1355,10 +1288,29 @@ export class ToolWork {
       const lo = t.loose[k];
       if (lo < 0.002) continue;
       const nat = h - lo;
+      const vx = (P.x - d.prev[s].x) / dt, vz = (P.z - d.prev[s].z) / dt;
+      const vy = (P.y - d.prev[s].y) / dt;
+      // pressed straight down (the back of the bucket tamping, a plate) the loose layer doesn't
+      // get out of the way: it is squeezed back towards bank density, as far as it will go
+      if (vy < -0.03 && -vy > 1.2 * Math.hypot(vx, vz)) {
+        const sh = t.shrink(k);
+        const x = Math.min(lo, (h - P.y) / Math.max(0.05, sh));
+        if (x > 0.001) {
+          t.loose[k] = lo - x;
+          t.h[k] = h - x * sh;
+          t.dist[k] = 255;
+          t.stats.compacted += x * cell * cell;
+          t.press(k, Math.min(0.2, 0.05 + x * 2));
+          this._touch(i, j);
+          d.force.y += 60000 * x * sh * Math.sqrt(d.area);
+          d.at.add(P);
+          cnt++;
+        }
+        continue;
+      }
       const newH = Math.max(P.y, nat);
       const dh = h - newH;
       if (dh < 0.002) continue;
-      const vx = (P.x - d.prev[s].x) / dt, vz = (P.z - d.prev[s].z) / dt;
       let sp = Math.hypot(vx, vz);
       let ux, uz;
       if (sp > 0.06) { ux = vx / sp; uz = vz / sp; }
@@ -1444,63 +1396,113 @@ export class ToolWork {
   }
 
   // ---------------------------------------------------------------- bucket payload
+  // what the bucket can still take in while the edge cuts: up to its rated heaped capacity, and
+  // nothing while the load is already running out over the top (a full bucket doesn't keep
+  // swallowing soil only to spill it again)
+  _room() {
+    if ((this._qS || 0) > 0.06 * this.capacity) return 0;
+    return Math.max(0, (this.capHeap || this.capacity * 1.18) - this.loadVolume());
+  }
+
   _payload(dt) {
     const ex = this.ex, tool = ex.rig.tool, t = this.t, m = tool.meta;
-    const fm = this.fillMesh;
-    // gravity in the profile plane
+    const iw = this.innerW;
+    if ((this.env.grainMul || 1) !== this._grainMul) this._makeGrains();
+    const bg = this.grains;
     tool.group.getWorldQuaternion(_q);
     _qi.copy(_q).invert();
     const up = _a.set(0, 1, 0).applyQuaternion(_qi);
-    const sideTilt = Math.abs(up.x);
     let nu = -up.z, nv = up.y;
     const nl = Math.hypot(nu, nv) || 1;
     nu /= nl; nv /= nl;
-    const poly = this.interior;
-    const m0 = this.mouth[0], m1 = this.mouth[1];
-    const h0 = m0[0] * nu + m0[1] * nv, h1 = m1[0] * nu + m1[1] * nv;
-    const Lm = Math.min(h0, h1);
-    let hmin = 1e9;
-    for (const p of poly) hmin = Math.min(hmin, p[0] * nu + p[1] * nv);
-    const below = Lm > hmin ? clipBelow(poly, nu, nv, Lm) : [];
-    const Aret = below.length >= 3 ? polyArea(below) : 0;
-    // heap above the mouth when it faces up
-    let mx = -(m1[1] - m0[1]), my = m1[0] - m0[0];
-    const ml = Math.hypot(mx, my) || 1;
-    mx /= ml; my /= ml;
-    if ((m0[0] - this.centroid[0]) * mx + (m0[1] - this.centroid[1]) * my < 0) { mx = -mx; my = -my; }
-    const mouthUp = mx * nu + my * nv;
-    const Aheap = 0.16 * this.mouthW * this.mouthW * smoothstep(0.15, 0.75, mouthUp);
-    const side = 1 - smoothstep(0.35, 0.85, sideTilt);
-    const iw = this.innerW;
-    this.capNow = (Aret + Aheap) * iw * side;
-    // sticky clay carry-back
-    const sticky = this.load[1] * 0.07 * (1 - this.shake) * (this.env.sticky ?? 1);
+    // what the grains feel: gravity, less the bucket's own acceleration (swing it round or jerk it
+    // up and the load is thrown against the shell), in the bucket's own frame
+    tool.group.getWorldPosition(_pg0);
+    const pv = this._pvel || (this._pvel = { p: _pg0.clone(), v: V(), a: V(), ok: false });
+    const idt = 1 / Math.max(dt, 1e-3);
+    const vNow = _pg1.copy(_pg0).sub(pv.p).multiplyScalar(idt);
+    if (vNow.lengthSq() > 400) { pv.ok = false; vNow.set(0, 0, 0); } // moved, not driven there
+    if (pv.ok) pv.a.lerp(_pg2.copy(vNow).sub(pv.v).multiplyScalar(idt).clampLength(0, 15), Math.min(1, dt * 10));
+    else pv.a.set(0, 0, 0);
+    pv.p.copy(_pg0); pv.v.copy(vNow); pv.ok = true;
+    const gL = _pg2.set(-pv.a.x, -9.81 - pv.a.y, -pv.a.z).applyQuaternion(_qi);
+    // as many grains as there is load (what is waiting to pour out doesn't count): new ones come in
+    // over the cutting edge, and what left some other way goes off the top
     const V0 = this.loadVolume();
-    let excess = V0 - Math.max(this.capNow, Math.min(V0, sticky));
-    if (this.shake > 0.05) excess = Math.max(excess, V0 - this.capNow * (1 - 0.15 * this.shake));
-    // spill point: the lowest corner of the mouth (the lip, once the bucket is opened out)
-    const sp = h0 < h1 ? m0 : m1;
-    const spW = tool.group.localToWorld(_b.set(0, sp[1], -sp[0]));
-    const ground = t.heightAt(spW.x, spW.z);
-    // velocity of the spill point from the cutter motion
-    const cutter = this.cutters[0];
-    // nothing falls out while the edge is still working in the ground: the cut holds it in
-    const inSoil = !!cutter && cutter.mode === 'collect' && (cutter.engaged > 0.002 || cutter.cutting);
-    const buried = inSoil || spW.y < ground + 0.03;
-    const vel = _c.copy(cutter ? cutter.motion : _c.set(0, 0, 0)).multiplyScalar(1 / Math.max(dt, 1e-3));
-    if (excess <= 1e-4 || buried) this._pouring = false;
-    if (excess > 1e-4 && !buried) {
-      // it runs over the lip like water over a weir: the deeper the soil stands above the lip
-      // (the further the bucket is opened past the point where it starts to go), the faster it
-      // comes. Crack it open and a thin stream trickles out; roll it right out and the whole load
-      // slides out in a second or so. Sticky clay hangs on and comes away in lumps.
-      const head = Math.sqrt(1.4 * excess / iw);
-      const clay = this.load[1] / Math.max(1e-6, V0);
-      const cohesion = clamp(clay * 0.45 * (this.env.sticky ?? 1), 0, 0.6) * (1 - this.shake);
-      const Q = 0.62 * iw * 3.13 * head * Math.sqrt(head) * (1 + 1.5 * this.shake) * (1 - cohesion);
-      const rate = Math.min(excess, Q * dt + 0.004 * dt);
-      this._spill(rate, spW, vel, [mx, my], { Q, head, upx: up.x, sp, clay, cohesion });
+    const want = Math.max(0, V0 - this._spBuf) / bg.vg;
+    if (want > bg.n + 0.6) bg.spawn(Math.min(Math.ceil(want - bg.n - 0.4), Math.max(2, Math.round(bg.N * 0.05))), this._grainIn, 0.4);
+    else if (want < bg.n - 0.6) bg.removeTop(Math.floor(bg.n - want + 0.4), nu, nv);
+    // friction between grains: from how steep this ground stands, stickier with clay, looser with
+    // gravel; wet clay and soil cling, wet sand and gravel run
+    const Vt = V0 || 1;
+    const soilR = this.load[0] / Vt, clayR = this.load[1] / Vt, rubR = this.load[2] / Vt, gravR = this.load[3] / Vt;
+    const wet = this.env.wet || 0, fines = soilR + clayR;
+    const mu0 = Math.tan(((t.strata.reposeLoose || 37) * Math.PI) / 180) * 0.8;
+    const mu = clamp(mu0 * (1 + 0.5 * clayR + 0.2 * rubR - 0.2 * gravR) * (1 + wet * (0.5 * fines - 0.35 * (1 - fines))), 0.2, 1.1);
+    // the uncut ground just outside the mouth: where it stands, nothing gets out past it
+    const blk = this._blk || (this._blk = new Uint8Array(8));
+    const r = bg.r, m0 = bg.m0, m1 = bg.m1, mn = bg.mn;
+    for (let k = 0; k < blk.length; k++) {
+      const f = (k + 0.5) / blk.length;
+      const u = m0[0] + (m1[0] - m0[0]) * f + mn[0] * 1.5 * r, v = m0[1] + (m1[1] - m0[1]) * f + mn[1] * 1.5 * r;
+      const w = tool.group.localToWorld(_b.set(0, v, -u));
+      blk[k] = w.y < t.heightAt(w.x, w.z) - 0.01 ? 1 : 0;
     }
+    // while soil is streaming in over the edge it packs the load against the shell: nothing gets
+    // back out against the cut. Only while it really comes in: an edge resting on or scraping the
+    // ground holds nothing in
+    // The whole mouth only while the bucket is driven mouth-first into the soil (the cut is rammed
+    // in against the load); otherwise the stream only plugs the part of the mouth at the teeth
+    this._takeT = this.fx.scoop > 1e-5 ? 0.25 : Math.max(0, (this._takeT || 0) - dt);
+    const cu = this.cutters[0];
+    if (this._takeT > 0 && this.shake < 0.05 && cu) {
+      const ml = cu.motion.length();
+      const mL = ml > 1e-5 ? _e.copy(cu.motion).applyQuaternion(_qi) : null;
+      const ram = mL ? (-mL.z * mn[0] + mL.y * mn[1]) / ml : 0; // motion along the mouth's outward normal
+      if (ram < -0.35) blk.fill(1); // moving into the soil the mouth faces: the soil comes at it
+      else {
+        const nb = blk.length, atM0 = this._grainIn === this.mouth[0];
+        for (let k = 0; k < nb; k++) if ((atM0 ? k : nb - 1 - k) < nb * 0.3) blk[k] = 1;
+      }
+    }
+    bg.step(dt, -gL.z, gL.y, mu, this.shake, blk);
+    // grains that got out: their share of the load leaves over the lip, eased into a steady stream
+    const ne = bg.exits.length;
+    if (ne) {
+      const vol = Math.max(0, V0 - this._spBuf) * ne / (bg.n + ne);
+      let su = 0, sv = 0, svu = 0, svv = 0;
+      for (const e of bg.exits) { su += e[0]; sv += e[1]; svu += e[2]; svv += e[3]; }
+      const sp = this._spAt2 || (this._spAt2 = [su / ne, sv / ne]);
+      const kb = this._spBuf > 1e-6 ? 0.3 : 1;
+      sp[0] += (su / ne - sp[0]) * kb; sp[1] += (sv / ne - sp[1]) * kb;
+      const gvl = this._spGv || (this._spGv = [0, 0]);
+      gvl[0] = svu / ne; gvl[1] = svv / ne;
+      const gl = Math.hypot(gvl[0], gvl[1]);
+      if (gl > 1.5) { gvl[0] *= 1.5 / gl; gvl[1] *= 1.5 / gl; }
+      this._spBuf += vol;
+      this._qS += (vol * idt - this._qS) * Math.min(1, dt * 6);
+    } else this._qS *= Math.max(0, 1 - dt * 3);
+    // what is left once nothing but a grain's worth is in it slides out when the mouth turns down
+    if (bg.n === 0 && V0 - this._spBuf > 1e-6 && mn[0] * nu + mn[1] * nv < 0.1) {
+      this._spBuf = V0;
+      if (!this._spAt2) this._spAt2 = [(m0[0] + m1[0]) / 2, (m0[1] + m1[1]) / 2];
+      this._spGv = [mn[0] * 0.5, mn[1] * 0.5];
+    }
+    this._spBuf = Math.min(this._spBuf, V0);
+    const vel = _c.copy(pv.v);
+    if (this._spBuf > 1e-6) {
+      const rate = Math.min(this._spBuf, Math.max(this._qS * dt, this._spBuf * Math.min(1, dt * 8)));
+      const sp = this._spAt2, gv = this._spGv || [0, 0];
+      const spW = tool.group.localToWorld(_d.set(0, sp[1], -sp[0]));
+      const sv = _e.set(0, gv[1], -gv[0]).applyQuaternion(_q);
+      const svel = _f.copy(pv.v).clampLength(0, 4).add(sv);
+      const clay = clayR;
+      const cohesion = clamp(clay * 0.45 * (this.env.sticky ?? 1), 0, 0.6) * (1 - this.shake);
+      const Q = this._qS;
+      const head = Math.pow(Q / (1.94 * iw), 2 / 3);
+      this._spill(rate, spW, svel, mn, { Q, head, upx: up.x, sp, clay, cohesion });
+      this._spBuf = Math.max(0, this._spBuf - rate);
+    } else this._pouring = false;
     // riddle bucket: fines fall through the ribs
     if (m.sieve) {
       const fines = this.load[0] + this.load[1];
@@ -1516,27 +1518,29 @@ export class ToolWork {
       }
     }
     for (let i = 0; i < 4; i++) if (this.load[i] < 1e-6) this.load[i] = 0;
-    // ---- fill mesh
+    if (this.loadVolume() < 1e-6) { bg.clear(); this._spBuf = 0; }
     const Vn = this.loadVolume();
     this.fill = this.capacity > 0 ? Vn / this.capacity : 0;
-    if (Vn < 0.0015 || !fm) { if (fm) fm.update(null); return; }
-    const A = Vn / iw;
-    let polyF, heapH = 0;
-    if (A <= Aret && Aret > 0) {
-      let lo = hmin, hi = Lm;
-      for (let it = 0; it < 22; it++) {
-        const mid = (lo + hi) / 2;
-        const c = clipBelow(poly, nu, nv, mid);
-        if ((c.length >= 3 ? polyArea(c) : 0) < A) lo = mid; else hi = mid;
-      }
-      polyF = clipBelow(poly, nu, nv, (lo + hi) / 2);
-    } else {
-      polyF = below.length >= 3 ? below : clipBelow(poly, nu, nv, hmin + 0.6 * (Lm - hmin));
-      const sp2 = polyF.filter((p) => p[2] === 1);
-      const base = sp2.length >= 2 ? Math.hypot(sp2[1][0] - sp2[0][0], sp2[1][1] - sp2[0][1]) : this.mouthW;
-      heapH = Math.min(base * 0.45, (1.5 * Math.max(0, A - Aret)) / Math.max(0.05, base));
+    if (this._loadMat && Vn > 0) {
+      const mx = this._loadMat.userData.uniforms.uMix.value;
+      mx.set(this.load[0] / Vn, this.load[1] / Vn, (this.load[2] + this.load[3]) / Vn);
     }
-    fm.update(polyF, [nu, nv], heapH, this._loadColor());
+    this.grainSurf.update(this._loadColor());
+  }
+
+  _makeGrains() {
+    const tool = this.ex.rig.tool, m = tool.meta;
+    if (this.grainSurf) this.grainSurf.dispose();
+    const gm = this.env.grainMul || 1;
+    this._grainMul = gm;
+    this.grains = new BucketGrains(this.interior, this.mouth, this.capacity, gm);
+    // the load looks like the ground it came out of
+    if (this.env.terrainMat && !this._loadMat) this._loadMat = markShared(createLoadMaterial(this.env.terrainMat));
+    this.grainSurf = new GrainSurface(tool.group, this._loadMat || getFillMaterial(), this.grains, this.innerW, tool.R);
+    // new grains come in over the cutting edge: the corner of the mouth at the teeth
+    const tp = m.tip, a = this.mouth[0], b = this.mouth[1];
+    this._grainIn = Math.hypot(a[0] - tp[0], a[1] - tp[1]) < Math.hypot(b[0] - tp[0], b[1] - tp[1]) ? a : b;
+    this._spBuf = 0; this._qS = 0;
   }
 
   _loadColor() {
@@ -1584,7 +1588,8 @@ export class ToolWork {
     // right at the ground, it comes off as lumps
     const lowLip = at.y - this.t.heightAt(at.x, at.z) < 0.3;
     const whipped = vel.lengthSq() > 3.2 * 3.2;
-    if (S && o && (o.Q > 0.006 || this._pouring) && !lowLip && !whipped) {
+    // a curtain only for a real pour: a grain or two trickling off the lip drops as clods
+    if (S && o && (o.Q > 0.03 || (this._pouring && o.Q > 0.01)) && !lowLip && !whipped) {
       this._pouring = o.Q > 0.003;
       // a trickle runs off the middle of the lip (or its low corner, tilted sideways); a full
       // pour spreads the whole width
@@ -1605,7 +1610,7 @@ export class ToolWork {
       vs[0] = types[0]; vs[1] = types[1]; vs[2] = 0; vs[3] = types[3];
       if (vs[0] + vs[1] + vs[3] > 1e-8) S.pour(this, p0.x, p0.y, p0.z, v.x, v.y, v.z, ax, w, thick, vs, lump);
       // a few clods ride the edges of the curtain; clay comes away in more and bigger lumps
-      if (P && Math.random() < Math.min(0.8, o.Q * 1.6 + lump * 0.25)) {
+      if (P && Math.random() < Math.min(0.95, (o.Q * 1.6 + lump * 0.25) * (this.env.grainMul || 1))) {
         const k = (Math.random() - 0.5) * w;
         const cp = _s1.copy(p0).addScaledVector(ax, k);
         const cv = _s2.copy(v).addScaledVector(ax, (Math.random() - 0.5) * 0.5).addScaledVector(n, Math.random() * 0.3);
@@ -1616,11 +1621,13 @@ export class ToolWork {
       return;
     }
     this._pouring = false;
-    const clod = 0.0035 * R * R * R + 0.0002;
+    // more physics quality: the spill breaks into more, smaller grains
+    const gm = this.env.grainMul || 1;
+    const clod = (0.0035 * R * R * R + 0.0002) / gm;
     for (let i = 0; i < 4; i++) {
       const dv = types[i];
       if (dv < 1e-6) continue;
-      const cnt = Math.max(1, Math.min(3, Math.round(dv / clod)));
+      const cnt = Math.max(1, Math.min(Math.round(3 * gm), Math.round(dv / clod)));
       for (let c = 0; c < cnt; c++) {
         const p = tool.group.localToWorld(_b.set((Math.random() - 0.5) * iw * 0.85, 0, 0)).sub(tool.group.getWorldPosition(_spT)).add(at);
         const v = _d.copy(vel).multiplyScalar(0.8).addScaledVector(n, 0.35 + Math.random() * 0.4);
@@ -1633,8 +1640,9 @@ export class ToolWork {
   // broken rock tumbles out as separate lumps carrying the volume
   _lumps(vol, type, p0, v, ax, w, R) {
     const P = this.env.particles;
-    const clod = 0.0035 * R * R * R + 0.0002;
-    const cnt = Math.max(1, Math.min(5, Math.round(vol / clod)));
+    const gm = this.env.grainMul || 1;
+    const clod = (0.0035 * R * R * R + 0.0002) / gm;
+    const cnt = Math.max(1, Math.min(Math.round(5 * gm), Math.round(vol / clod)));
     for (let c = 0; c < cnt; c++) {
       const p = _b.copy(p0).addScaledVector(ax, (Math.random() - 0.5) * w);
       const vv = _d.copy(v).addScaledVector(ax, (Math.random() - 0.5) * 0.4);
@@ -1731,7 +1739,8 @@ export class ToolWork {
   serialize() { return { load: this.load.slice(), flight: this.flight }; }
   restore(d) { if (d.load) this.load = d.load.slice(); this.flight = d.flight || 0; }
   dispose() {
-    if (this.fillMesh) this.fillMesh.dispose();
+    if (this.grainSurf) this.grainSurf.dispose();
+    if (this._loadMat) this._loadMat.dispose();
     if (this.sling) { this.sling.dispose(); this.sling = null; }
   }
 }

@@ -43,7 +43,7 @@ export class ExcavatorRig {
     if (lo.thumb && !THUMB_CLASSES.includes(spec.klass)) this.loadout.thumb = false;
     let mount;
     if (this.loadout.tilt) {
-      this.tilt = buildTiltrotator(d, this.livery);
+      this.tilt = buildTiltrotator(d, this.livery, { gripper: !!lo.tiltGrip });
       this.couplerFrame.add(this.tilt.group);
       mount = this.tilt.toolMount;
       this.mountOffset = d.t1 + d.t2;
@@ -118,7 +118,7 @@ export class ExcavatorRig {
       m.swingCyl.rodGrp.position.z = -L;
     }
     // tiltrotator / tool animation
-    if (this.tilt) this.tilt.set(st.tilt || 0, st.rotate || 0);
+    if (this.tilt) this.tilt.set(st.tilt || 0, st.rotate || 0, st.tgrip || 0);
     const tool = this.tool;
     if (tool.kind === 'grapple') tool.set(st.grip ?? 0.6, this.tilt ? 0 : st.rotate || 0);
     if (tool.saw) tool.setSaw(st.saw || 0);
@@ -130,6 +130,8 @@ export class ExcavatorRig {
     if (this.thumb) this.thumb.set(st.thumb || 0);
     // tracks
     m.track.update(st.trackL || 0, st.trackR || 0);
+    if (m.track.setSteer) m.track.setSteer(st.steer || 0);
+    if (m.outriggers) m.outriggers.set(st.outrig || 0);
     // joysticks / levers / pedals in the cab
     const cab = m.cab;
     if (cab.joys) {

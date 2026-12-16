@@ -31,7 +31,7 @@ export class Input {
     this.state = {
       leverL: { x: 0, y: 0 }, leverR: { x: 0, y: 0 },
       pedalL: 0, pedalR: 0,
-      blade: 0, tilt: 0, rotate: 0, offset: 0, side: 0,
+      blade: 0, outrig: 0, tilt: 0, rotate: 0, offset: 0, side: 0,
       aux1: 0, aux2: 0, horn: false, coupler: false, fine: false,
       look: { x: 0, y: 0 },
     };
@@ -49,7 +49,7 @@ export class Input {
       if (!this.keys.has(k)) this._keyEvent(k, e);
       this.keys.add(k);
       this.lastDevice = 'keyboard';
-      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k) && this.enabled) e.preventDefault();
+      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(k) && this.enabled) e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
@@ -73,7 +73,7 @@ export class Input {
     }
     const map = {
       Tab: 'camera', KeyV: 'camera', Escape: 'pause', KeyP: 'pause', KeyH: 'horn', F1: 'help', Slash: 'help',
-      KeyX: 'coupler-down', Digit1: 'lights', Digit2: 'beacon', Digit3: 'speed', Digit4: 'idle', Digit5: 'grade', Digit6: 'hud',
+      KeyX: 'coupler-down', Digit1: 'lights', Digit2: 'beacon', Digit3: 'speed', Digit4: 'idle', Digit5: 'grade', Digit6: 'hud', Digit8: 'guidance', Digit9: 'guide-screen',
       KeyM: 'map', F2: 'screenshot', Digit7: 'truck', KeyY: 'magnet', KeyG: 'grade-zero', Backquote: 'stats', Enter: 'confirm',
     };
     if (map[k]) this.events.push(map[k]);
@@ -137,6 +137,7 @@ export class Input {
 
     let lx = kb.lx, ly = kb.ly, rx = kb.rx, ry = kb.ry, pl = kb.tl, pr = kb.tr;
     let blade = kbAxis('KeyR', 'KeyF');
+    let outrig = kbAxis('PageUp', 'PageDown'); // a wheeled machine's outriggers: up / down
     let tilt = kbAxis('Period', 'Comma');
     let rotate = kbAxis('KeyO', 'KeyU');
     let offset = kbAxis('BracketRight', 'BracketLeft');
@@ -246,11 +247,11 @@ export class Input {
     }
     this.mouse.dx = 0; this.mouse.dy = 0;
 
-    if (!this.enabled) { lx = ly = rx = ry = pl = pr = blade = tilt = rotate = offset = side = aux1 = aux2 = 0; horn = coupler = false; }
+    if (!this.enabled) { lx = ly = rx = ry = pl = pr = blade = outrig = tilt = rotate = offset = side = aux1 = aux2 = 0; horn = coupler = false; }
     S.leverL.x = clamp(lx, -1, 1); S.leverL.y = clamp(ly, -1, 1);
     S.leverR.x = clamp(rx, -1, 1); S.leverR.y = clamp(ry, -1, 1);
     S.pedalL = clamp(pl, -1, 1); S.pedalR = clamp(pr, -1, 1);
-    S.blade = clamp(blade, -1, 1); S.tilt = clamp(tilt, -1, 1); S.rotate = clamp(rotate, -1, 1); S.offset = clamp(offset, -1, 1); S.side = clamp(side, -1, 1);
+    S.blade = clamp(blade, -1, 1); S.outrig = clamp(outrig, -1, 1); S.tilt = clamp(tilt, -1, 1); S.rotate = clamp(rotate, -1, 1); S.offset = clamp(offset, -1, 1); S.side = clamp(side, -1, 1);
     S.aux1 = aux1; S.aux2 = aux2; S.horn = horn; S.coupler = coupler; S.fine = fine;
     S.look.x = lookX; S.look.y = lookY;
     return S;
@@ -272,7 +273,7 @@ export class Input {
       out.stick = S.leverL.y; out.swing = S.leverL.x; out.boom = -S.leverR.y; out.bucket = -S.leverR.x;
     }
     out.trackL = S.pedalL; out.trackR = S.pedalR;
-    out.blade = S.blade; out.tilt = S.tilt; out.rotate = S.rotate; out.offset = S.offset; out.side = S.side;
+    out.blade = S.blade; out.outrig = S.outrig; out.tilt = S.tilt; out.rotate = S.rotate; out.offset = S.offset; out.side = S.side;
     out.aux1 = S.aux1; out.aux2 = S.aux2;
     return out;
   }
@@ -299,11 +300,11 @@ export function controlHelp(pattern) {
       ['W A S D', iso ? 'Left joystick (stick / swing)' : 'Left joystick (boom / swing)'],
       ['I J K L / arrows', iso ? 'Right joystick (boom / bucket)' : 'Right joystick (stick / bucket)'],
       ['Q / Z', 'Left track forward / back'], ['E / C', 'Right track forward / back'],
-      ['T / B', 'Both tracks forward / back'], ['R / F', 'Blade up / down'],
+      ['T / B', 'Both tracks forward / back'], ['R / F', 'Blade up / down'], ['Page Up / Page Down', 'Outriggers up / down (wheels)'],
       ['U / O', 'Rotate tiltrotator'], [', / .', 'Tilt left / right'], ['[ / ]', 'Boom offset (mini)'],
       ['Space / N', 'Aux close-fire / open'], ['X (hold)', 'Quick coupler'],
       ['Shift', 'Fine control'], ['Tab / V', 'Camera'], ['Right mouse', 'Look around'],
-      ['H', 'Horn'], ['1 2 3 4', 'Lights · beacon · travel speed · auto-idle'], ['5 / G', 'Grade display / zero grade'], ['M', 'Site map'], ['Esc', 'Pause'],
+      ['H', 'Horn'], ['1 2 3 4', 'Lights · beacon · travel speed · auto-idle'], ['5 / G', 'Grade display / zero grade'], ['8', 'Guidance system (angles and levels)'], ['9', 'Cab guidance display'], ['M', 'Site map'], ['Esc', 'Pause'],
     ],
   };
 }

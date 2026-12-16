@@ -282,7 +282,7 @@ body.touch .g-icons .ic { padding: 5px 9px; font-size: 13px; }
 .incl-bub { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 6px #000; }
 .incl-txt { font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px #000; }
 .hud-incl.danger .incl-dial { border-color: var(--danger); animation: flash 0.6s infinite; }
-.hud-levers { position: absolute; right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b)); background: var(--bg); border: 1px solid var(--line);
+.hud-levers { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(62px + var(--safe-b)); background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 8px 10px 6px; display: flex; gap: 10px; align-items: flex-end; }
 .lv { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .lv-pad { width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.25); position: relative;
@@ -516,3 +516,90 @@ body.touch .hud-stats { top: calc(200px + var(--safe-t)); }
 .career-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .career-next { font-size: 11px; opacity: 0.85; }
 @media (max-height: 420px) { .career.main { padding: 6px 10px 7px; } .career-rank { font-size: 13px; } }
+
+/* machine guidance panel (Ajustes → Pantalla → Sistema de guiado, tecla 8) */
+.hud-guide { position: absolute; right: calc(12px + var(--safe-r)); top: calc(160px + var(--safe-t)); width: 310px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px 8px; font-size: 11px; }
+.gd-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2px; }
+.gd-head b { letter-spacing: 0.12em; font-size: 10px; color: var(--accent-2); }
+.gd-head span { color: var(--muted); font-size: 9.5px; }
+.gd-side { width: 100%; height: auto; display: block; background: rgba(0,0,0,0.25); border-radius: 6px; }
+.gd-row { display: flex; gap: 6px; margin-top: 6px; }
+.gd-front { flex: 1.55; background: rgba(0,0,0,0.25); border-radius: 6px; }
+.gd-dial { flex: 1; background: rgba(0,0,0,0.25); border-radius: 6px; transition: opacity 0.2s; }
+.gd-ground { stroke: #8a6a44; stroke-width: 2; }
+.gd-zero { stroke: #5fd27a; stroke-width: 1; stroke-dasharray: 5 4; }
+.gd-house { fill: rgba(242,183,5,0.35); stroke: rgba(242,183,5,0.8); stroke-width: 1; }
+.gd-arm { fill: none; stroke: var(--accent-2); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.gd-tool { stroke: #fff; stroke-width: 3; stroke-linecap: round; }
+.gd-joint { fill: #1b1d1f; stroke: #fff; stroke-width: 1.2; }
+.gd-tip { fill: #ff5a4a; stroke: #fff; stroke-width: 1; }
+.gd-ang { fill: #fff; font-size: 10.5px; font-weight: 700; paint-order: stroke; stroke: rgba(0,0,0,0.8); stroke-width: 3px; }
+.gd-small { fill: #5fd27a; font-size: 9px; }
+.gd-horizon { stroke: rgba(255,255,255,0.35); stroke-width: 1; stroke-dasharray: 4 3; }
+.gd-bucket { fill: rgba(242,183,5,0.3); stroke: var(--accent-2); stroke-width: 1.5; }
+.gd-edge { stroke: #ff5a4a; stroke-width: 3; stroke-linecap: round; }
+.gd-ring { fill: none; stroke: rgba(255,255,255,0.4); stroke-width: 1.5; }
+.gd-tick { stroke: rgba(255,255,255,0.55); stroke-width: 1.2; }
+.gd-needle { stroke: var(--accent-2); stroke-width: 3; stroke-linecap: round; }
+.gd-dial .gd-ang, .gd-front .gd-ang { font-size: 9.5px; }
+.gd-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; margin-top: 7px; }
+.gd-grid div { display: flex; flex-direction: column; }
+.gd-grid span { color: var(--muted); font-size: 9px; letter-spacing: 0.08em; }
+.gd-grid b { font-size: 14px; font-variant-numeric: tabular-nums; }
+@media (max-height: 620px) {
+  .hud-guide { transform: scale(0.72); transform-origin: top right; top: calc(110px + var(--safe-t)); }
+}
+
+/* ---------------------------------------------------------------- garage (machine step) */
+.garage {
+  position: absolute; left: calc(16px + var(--safe-l)); right: calc(min(560px, 100%) + 32px + var(--safe-r)); bottom: calc(12px + var(--safe-b));
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.garage-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.garage-tabs::-webkit-scrollbar { display: none; }
+.garage-tabs button {
+  flex: none; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: 99px; color: var(--muted);
+  padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
+}
+.garage-tabs button:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.28); }
+.garage-tabs button.on { background: var(--accent); border-color: var(--accent); color: #17140a; }
+.garage-tabs .n { font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.garage-row { display: flex; gap: 8px; overflow-x: auto; scroll-behavior: smooth; padding-bottom: 4px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.garage .slot {
+  flex: none; width: 168px; position: relative; border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px 8px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.03); transition: border-color 0.15s, background 0.15s; display: flex; flex-direction: column; gap: 2px;
+}
+.garage .slot:hover, .garage .slot.focus { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.28); }
+.garage .slot.sel { border-color: var(--accent); background: rgba(242, 183, 5, 0.1); box-shadow: inset 0 0 0 1px var(--accent); }
+.garage .slot .num {
+  position: absolute; left: 6px; top: 6px; z-index: 1; min-width: 20px; height: 20px; border-radius: 99px; padding: 0 5px; box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.55); color: var(--text); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+.garage .slot.sel .num { background: var(--accent); color: #17140a; }
+.garage .slot .pic {
+  aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 85%, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.02) 70%);
+}
+.garage .slot .pic img { width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 0.25s; }
+.garage .slot.ready .pic img { opacity: 1; }
+.garage .slot:not(.ready) .pic::after { content: ''; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.15); border-top-color: var(--accent); animation: spin 0.9s linear infinite; position: absolute; }
+.garage .slot b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+.garage .slot small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.machine-sheet h3 { font-size: 17px; margin: 0 0 4px; }
+.machine-sheet p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.machine-sheet .stats { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
+/* narrow screens: the garage row sits at the top of the panel */
+.dialog-body .garage { position: static; background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 0; }
+.dialog-body .garage .slot { width: 140px; }
+/* the site being built behind the menu */
+.site-busy {
+  position: absolute; left: 0; right: min(560px, 100%); top: 42%; margin: 0 auto; width: max-content; z-index: 6; pointer-events: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 9px 18px; font-weight: 600; font-size: 14px;
+  opacity: 0; transition: opacity 0.2s; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+.site-busy.on { opacity: 1; }
+.site-busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 9px; vertical-align: -1px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.2); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+@media (max-width: 760px), (max-height: 480px) { .site-busy { right: 0; top: 12px; } }

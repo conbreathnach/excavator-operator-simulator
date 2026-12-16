@@ -3,7 +3,7 @@
 // gamepad (D-pad or left stick to move, A select, B back, LB/RB switch tabs).
 import { MAPS, mapById } from '../world/maps.js';
 import {
-  MACHINES, LIVERIES, TOOL_TYPES, toolSizes, toolTypeById, canTilt, THUMB_CLASSES, describeLoadout, machineById, machineOptions, STICKS, SHOES,
+  MACHINES, LIVERIES, TOOL_TYPES, toolSizes, toolTypeById, canTilt, THUMB_CLASSES, describeLoadout, machineById, machineOptions, STICKS, SHOES, UNDERS,
   VEHICLES, MACHINE_GROUPS,
 } from '../machine/specs.js';
 import { controlHelp } from '../core/input.js';
@@ -20,7 +20,7 @@ function careerCard(where = 'main') {
     c.next ? h('div', { class: 'career-bar', title: `${euro(c.toNext)} to ${c.next}` }, h('i', { style: `width:${Math.max(2, Math.round(c.f * 100))}%` })) : null,
     c.next ? h('div', { class: 'career-next' }, `${euro(c.toNext)} to ${c.next}`) : h('div', { class: 'career-next' }, 'Top of the trade'));
 }
-import { PRESETS, PRESET_IDS } from '../core/gfx.js';
+import { PRESETS, PRESET_IDS, PHYS, PHYS_IDS } from '../core/gfx.js';
 
 export const TIMES = [['Dawn', 6.4], ['Morning', 9], ['Midday', 12.5], ['Afternoon', 15.5], ['Sunset', 19.1], ['Night', 22.5]];
 export const SKIES = [['Clear', 0.04], ['Cloudy', 0.4], ['Overcast', 0.8]];
@@ -175,6 +175,117 @@ function machineCards(selected, onpick) {
   section('Excavators', MACHINES);
   for (const g of MACHINE_GROUPS) section(g.name, g.ids.map((id) => VEHICLES.find((v) => v.id === id)));
   return wrap;
+}
+
+// ---------------------------------------------------------------- garage
+// A new site is set up as in a garage: the machine, then its equipment, then the site, each picked
+// from a row of pictures along the bottom, by type. The panel keeps what was picked and its settings.
+const GARAGE_TYPES = [
+  { name: 'Excavators', ids: MACHINES.map((m) => m.id) },
+  ...MACHINE_GROUPS.map((g) => ({ name: { 'Dozers, graders & rollers': 'Dozers & rollers' }[g.name] || g.name, ids: g.ids })),
+];
+const TOOL_GROUPS = [
+  { name: 'Buckets', ids: ['bucket', 'trench', 'grading', 'rock', 'hcb', 'sieve'] },
+  { name: 'Demolition & rock', ids: ['breaker', 'crusher', 'drum', 'ripper'] },
+  { name: 'Grab & lift', ids: ['grapple', 'saw', 'magnet', 'forks', 'hook', 'vacuum'] },
+  { name: 'Ground & forestry', ids: ['auger', 'compactor', 'wheel', 'rake', 'mulcher'] },
+];
+const SITE_GROUPS = [
+  { name: 'Countryside', ids: ['countryside', 'forest', 'ireland', 'sweden'] },
+  { name: 'City', ids: ['city', 'demolition'] },
+  { name: 'Rock & mining', ids: ['quarry', 'mine'] },
+  { name: 'Sand, snow & coast', ids: ['desert', 'winter', 'coast'] },
+];
+const NARROW = '(max-width: 760px), (max-height: 480px)';
+
+// how a machine is shown in its picture: the plain bucket, or its own first implement
+function thumbLoadout(id) {
+  const s = { machine: id, loadout: { tool: 'bucket', size: 1, tilt: false, thumb: false, tiltGrip: false, stick: 'std', shoes: 'std', under: 'tracks', blade: true } };
+  fixLoadout(s);
+  return s.loadout;
+}
+
+// the row of pictures: type tabs over numbered slots. groups [{ name, ids }], item(id) -> { name, sub, desc },
+// thumb(id) -> Promise<url>; sel() is the id picked now
+function pickerBar(groups, sel, item, thumb, onpick) {
+  const el = h('div', { class: 'garage' });
+  const row = h('div', { class: 'garage-row' });
+  let cat = Math.max(0, groups.findIndex((t) => t.ids.includes(sel())));
+  const tabBtns = groups.map((t, i) => h('button', { 'data-f': '', onclick: () => { cat = i; render(); } }, t.name, h('span', { class: 'n' }, String(t.ids.length))));
+  const render = () => {
+    tabBtns.forEach((b, i) => b.classList.toggle('on', i === cat));
+    row.innerHTML = '';
+    row.scrollLeft = 0;
+    const slots = groups[cat].ids.map((id, i) => {
+      const it = item(id);
+      const img = h('img', { alt: '', draggable: 'false' });
+      const slot = h('div', { class: 'slot' + (id === sel() ? ' sel' : ''), 'data-f': '', title: it.desc || '' },
+        h('span', { class: 'num' }, String(i + 1)), h('div', { class: 'pic' }, img), h('b', null, it.name), h('small', null, it.sub || ''));
+      thumb(id).then((u) => { if (u) { img.src = u; slot.classList.add('ready'); } });
+      slot.addEventListener('click', () => {
+        for (const x of slots) x.classList.remove('sel');
+        slot.classList.add('sel');
+        onpick(id);
+      });
+      return slot;
+    });
+    row.append(...slots);
+    const on = slots.find((x) => x.classList.contains('sel'));
+    if (on) requestAnimationFrame(() => { row.scrollLeft = Math.max(0, on.offsetLeft - row.clientWidth / 2 + on.offsetWidth / 2); });
+  };
+  // the mouse wheel runs along the row
+  row.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); }
+  }, { passive: false });
+  if (groups.length > 1) el.append(h('div', { class: 'garage-tabs' }, ...tabBtns));
+  el.append(row);
+  render();
+  el.render = render;
+  return el;
+}
+
+// the attachments a machine can carry, by type
+function toolGroups(m) {
+  if (m.tools) return [{ name: 'Attachments', ids: [...m.tools] }];
+  return TOOL_GROUPS.map((g) => ({ name: g.name, ids: g.ids.filter((id) => toolSizes(id, m.klass)) })).filter((g) => g.ids.length);
+}
+
+// the sheet of what was picked: icon and name, what it is for, its figures
+function sheet(icon, name, desc, facts = [], feat = []) {
+  return h('div', { class: 'machine-sheet' },
+    h('h3', null, (icon ? icon + ' ' : '') + name), h('p', null, desc),
+    (facts.length || feat.length) ? h('div', { class: 'stats' }, ...facts.map((f) => h('span', { class: 'tag y' }, f)), ...feat.map((f) => h('span', { class: 'tag' }, f))) : null);
+}
+
+// the attachment's own settings in the equipment step: width, tiltrotator, thumb
+function toolSettings(setup, onchange) {
+  const box = h('div');
+  const render = () => {
+    box.innerHTML = '';
+    const m = machineById(setup.machine), lo = setup.loadout, t = toolTypeById(lo.tool);
+    const desc = lo.tool === 'forks' && m.tools ? 'Pallet forks on the quick coupler: lift pallets of bricks, blocks and pipes. Mind the load chart.' : t.desc;
+    box.append(sheet(t.icon, t.name, desc));
+    if (!m.tools) {
+      const sizes = toolSizes(lo.tool, m.klass);
+      if (SIZED.includes(lo.tool) && sizes && sizes.length > 1) {
+        const lab = lo.tool === 'auger' ? 'Diameter' : 'Width';
+        box.append(field(lab, seg(sizes.map((v) => [`${Math.round(v * 1000)} mm`, v]), lo.size, (v) => { lo.size = v; render(); onchange(); })));
+      }
+      const opts = h('div', { class: 'tog-list' });
+      if (canTilt(m)) {
+        opts.append(toggle('Tiltrotator', lo.tilt, (v) => { lo.tilt = v; if (!v) lo.tiltGrip = false; render(); onchange(); }, 'Tilts the tool ±40° and rotates it all the way round. Works with every attachment.'));
+        if (lo.tilt) opts.append(toggle('Tiltrotator gripper', !!lo.tiltGrip, (v) => { lo.tiltGrip = v; if (v) lo.thumb = false; render(); onchange(); }, 'Jaws under the rotator: pick up pipes, kerbs and stones without taking the bucket off. Space closes, N opens.'));
+      }
+      if (THUMB_CLASSES.includes(m.klass) && THUMB_TOOLS.includes(lo.tool)) {
+        opts.append(toggle('Hydraulic thumb', lo.thumb, (v) => { lo.thumb = v; if (v) lo.tiltGrip = false; render(); onchange(); }, 'Pinch rocks, logs and pipes against the bucket.'));
+      }
+      if (opts.children.length) box.append(opts);
+    }
+    box.append(h('div', { class: 'loadout-sum' }, h('span', { class: 'note' }, 'Fitted: '), h('b', null, describeLoadout(lo))));
+  };
+  render();
+  box.render = render;
+  return box;
 }
 
 export class MenuUI {
@@ -381,27 +492,90 @@ export class MenuUI {
     const st = this.ctx.lastSetup();
     const setup = { ...st, loadout: { ...st.loadout } };
     const d = dialog('New site', { side: true });
-    const renderSite = () => {
+    const ctx = this.ctx;
+    let bar = null;
+    const dropBar = () => { if (bar) { bar.remove(); bar = null; } };
+    // wide screens: the row runs along the bottom, left of the panel; narrow ones keep it in the panel
+    const placeBar = (b, wrap) => {
+      dropBar();
+      bar = b;
+      const wide = !matchMedia(NARROW).matches;
+      if (wide) d.el.append(b); else wrap.prepend(b);
+      ctx.showroomOffset(0.22, wide ? 0.11 : 0);
+    };
+    // 1 · the machine, picked in the garage
+    const renderMachine = () => {
       const wrap = h('div');
-      wrap.append(h('div', { class: 'section-title' }, 'Site'));
-      const grid = h('div', { class: 'grid maps' });
-      for (const m of MAPS) {
-        const card = h('div', { class: 'card' + (m.id === setup.map ? ' sel' : ''), 'data-f': '' },
-          h('div', { class: 'ico' }, m.icon), h('h3', null, m.name), h('p', null, m.desc));
-        card.addEventListener('click', () => {
-          setup.map = m.id;
-          setup.hours = m.sky.hours;
-          setup.overcast = m.sky.overcast;
-          for (const c of grid.children) c.classList.remove('sel');
-          card.classList.add('sel');
-          refreshSky();
-        });
-        grid.append(card);
-      }
-      wrap.append(grid);
+      const box = h('div');
+      const show = () => { const m = machineById(setup.machine), f = machineFacts(m); box.innerHTML = ''; box.append(sheet(m.icon, m.name, m.desc, f.facts, f.feat)); };
+      show();
+      placeBar(pickerBar(GARAGE_TYPES, () => setup.machine, (id) => {
+        const m = machineById(id);
+        return { name: m.name, sub: machineFacts(m).facts.slice(0, 2).join(' · '), desc: m.desc };
+      }, (id) => ctx.machineThumb(id, setup.livery, thumbLoadout(id)), (id) => {
+        setup.machine = id;
+        fixLoadout(setup);
+        show();
+        preview();
+      }), wrap);
+      wrap.append(h('div', { class: 'section-title' }, 'Machine'), box,
+        h('p', { class: 'note' }, 'The next step picks its options, the attachment and the paint.'));
+      return wrap;
+    };
+    // 2 · its equipment: the machine's own options, the attachment, the paint
+    const renderKit = () => {
+      fixLoadout(setup);
+      const wrap = h('div');
+      const m = machineById(setup.machine), lo = setup.loadout;
+      const tool = toolSettings(setup, preview);
+      placeBar(pickerBar(toolGroups(m), () => lo.tool, (id) => {
+        const t = toolTypeById(id);
+        return { name: t.name, sub: t.desc, desc: t.desc };
+      }, (id) => {
+        const sizes = toolSizes(id, m.klass) || [1];
+        return ctx.toolThumb(setup.machine, setup.livery, { ...lo, tool: id, size: sizes[Math.min(1, sizes.length - 1)] });
+      }, (id) => {
+        if (id !== lo.tool) {
+          const sizes = toolSizes(id, m.klass) || [1];
+          lo.tool = id;
+          lo.size = sizes[Math.min(1, sizes.length - 1)];
+          if (!THUMB_TOOLS.includes(id)) lo.thumb = false;
+          fixLoadout(setup);
+        }
+        tool.render();
+        preview();
+      }), wrap);
+      const opts = machineOptionsBox(setup, () => preview());
+      wrap.append(h('div', { class: 'section-title' }, 'Attachment'), tool, opts);
+      wrap.append(h('div', { class: 'section-title' }, 'Paint'));
+      wrap.append(liveryPicker(setup.livery, (id) => { setup.livery = id; preview(); if (bar) bar.render(); }));
+      return wrap;
+    };
+    // 3 · the site, with its seed and its weather
+    const renderSite = () => {
+      previewSite();
+      const wrap = h('div');
+      const box = h('div');
+      const show = () => { const m = mapById(setup.map); box.innerHTML = ''; box.append(sheet(m.icon, m.name, m.desc)); };
+      show();
+      placeBar(pickerBar(SITE_GROUPS, () => setup.map, (id) => {
+        const m = mapById(id);
+        return { name: m.name, sub: m.desc, desc: m.desc };
+      }, (id) => ctx.siteThumb(id, setup.seed), (id) => {
+        const m = mapById(id);
+        setup.map = m.id;
+        setup.hours = m.sky.hours;
+        setup.overcast = m.sky.overcast;
+        show();
+        refreshSky();
+        previewSite();
+      }), wrap);
+      wrap.append(h('div', { class: 'section-title' }, 'Site'), box);
+      // the pictures follow the seed: redrawn once it is settled, not on every key
       const seedIn = h('input', { type: 'text', value: setup.seed, maxlength: 24, spellcheck: 'false' });
       seedIn.addEventListener('input', () => { setup.seed = seedIn.value.trim() || 'groundwork'; });
-      const dice = btn('🎲 Random', 'small', () => { setup.seed = randomSeed(); seedIn.value = setup.seed; });
+      seedIn.addEventListener('change', () => { if (bar) bar.render(); previewSite(); });
+      const dice = btn('🎲 Random', 'small', () => { setup.seed = randomSeed(); seedIn.value = setup.seed; if (bar) bar.render(); previewSite(); });
       wrap.append(h('div', { class: 'section-title' }, 'Seed'), h('div', { class: 'row' }, seedIn, dice),
         h('p', { class: 'note' }, 'The same seed always builds the same site.'));
       const skyBox = h('div');
@@ -410,39 +584,40 @@ export class MenuUI {
         const near = (list, v) => list.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[1];
         setup.hours = near(TIMES, setup.hours);
         setup.overcast = near(SKIES, setup.overcast);
-        skyBox.append(field('Time of day', seg(TIMES, setup.hours, (v) => { setup.hours = v; }, 'wrap')),
-          field('Sky', seg(SKIES, setup.overcast, (v) => { setup.overcast = v; })));
+        skyBox.append(field('Time of day', seg(TIMES, setup.hours, (v) => { setup.hours = v; previewSite(); }, 'wrap')),
+          field('Sky', seg(SKIES, setup.overcast, (v) => { setup.overcast = v; previewSite(); })));
       };
       refreshSky();
       wrap.append(h('div', { class: 'section-title' }, 'Conditions'), skyBox);
       return wrap;
     };
-    const renderMachine = () => {
-      const wrap = h('div');
-      const opts = machineOptionsBox(setup, () => preview());
-      wrap.append(machineCards(setup.machine, (m) => {
-        setup.machine = m.id;
-        fixLoadout(setup);
-        opts.render();
-        preview();
-      }), opts);
-      wrap.append(h('div', { class: 'section-title' }, 'Paint'));
-      wrap.append(liveryPicker(setup.livery, (id) => { setup.livery = id; preview(); }));
-      return wrap;
+    const preview = () => ctx.preview(setup.machine, setup.livery, setup.loadout);
+    const previewSite = () => { if (ctx.previewSite) ctx.previewSite(setup.map, setup.hours, setup.overcast, setup.seed); };
+    // machine and equipment are chosen in the garage, the site out on its own ground
+    const onStep = (i) => {
+      if (ctx.showroomGarage) ctx.showroomGarage(i < 2);
+      if (ctx.showroomSite) ctx.showroomSite(i === 2); // the site step shows the site itself
     };
-    const renderTool = () => attachmentPicker(setup, preview);
-    const preview = () => this.ctx.preview(setup.machine, setup.livery, setup.loadout);
     const nextBtn = btn('Next ›', '', () => { tabs.step(1); this.refocus(); });
     // the last tab has nothing after it: Start digging is the way on
-    const tabs = tabbed(['1 · Site', '2 · Machine', '3 · Attachment'], (i) => (i === 0 ? renderSite() : i === 1 ? renderMachine() : renderTool()),
-      (i) => { nextBtn.style.display = i === 2 ? 'none' : ''; });
-    const go = btn('Start digging ▶', 'primary', () => this.ctx.startNew(setup), { 'data-first': '' });
+    const tabs = tabbed(['1 · Machine', '2 · Equipment', '3 · Site'], (i) => (i === 0 ? renderMachine() : i === 1 ? renderKit() : renderSite()),
+      (i) => { onStep(i); nextBtn.style.display = i === 2 ? 'none' : ''; });
+    // crossing between wide and narrow layouts moves the row of pictures: lay the step out again
+    const relayout = () => { if (bar && matchMedia(NARROW).matches === (bar.parentNode === d.el)) tabs.set(tabs.index); };
+    addEventListener('resize', relayout);
+    const go = btn('Start digging ▶', 'primary', () => ctx.startNew(setup), { 'data-first': '' });
     d.foot.append(btn('Back', '', () => this.pop()), nextBtn, go);
     d.box.append(tabs.bar, tabs.body, d.foot);
+    previewSite();
     tabs.set(0);
     preview();
-    this.ctx.showroomOffset(0.22);
-    this.push({ el: d.el, tabs, onClose: () => this.ctx.showroomOffset(0) });
+    this.push({ el: d.el, tabs, onClose: () => {
+      removeEventListener('resize', relayout);
+      dropBar();
+      ctx.showroomOffset(0);
+      if (ctx.showroomGarage) ctx.showroomGarage(false);
+      if (ctx.showroomSite) ctx.showroomSite(false);
+    } });
   }
 
   // ---------------------------------------------------------------- in game
@@ -561,6 +736,8 @@ export class MenuUI {
           set();
         })),
         h('p', { class: 'note' }, 'Low is for phones and older laptops: no shadows, a shorter view, sparse grass and simpler ground. Ultra is for gaming PCs: sharp shadows, a far view, dense grass and trees and finer models. View distance, ground detail and shadows change at once; trees, grass and model detail when a site is next loaded; anti-aliasing (High and Ultra) when the game is reloaded.'),
+        field('Physics quality', seg(PHYS_IDS.map((id) => [PHYS[id].label, id]), s.graphics.physics || 'medium', (v) => { s.graphics.physics = v; set(); })),
+        h('p', { class: 'note' }, 'How many soil grains can be falling or rolling at once (300 on Low, 800 on Medium, 1600 on High, 3000 on Ultra and 6000 on Extreme), how finely what spills from the bucket breaks up and how much heaps slump per frame. Changes at once: raise it until the frame rate drops (the º key shows the grains and what they cost).'),
         field('Shadows', (this._shadowSeg = seg([['Off', 'off'], ['Low', 'low'], ['Medium', 'medium'], ['High', 'high'], ['Ultra', 'ultra']], s.graphics.shadows, (v) => { s.graphics.shadows = v; set(); }))),
         range('Resolution scale', s.graphics.renderScale, 0.5, 1.5, 0.05, (v) => { s.graphics.renderScale = v; set(); }, pct),
         h('div', { class: 'tog-list' }, toggle('Automatic resolution', s.graphics.dynRes, (v) => { s.graphics.dynRes = v; set(); }, 'Lowers the resolution a little while the frame rate drops, and brings it back when it recovers')),
@@ -570,7 +747,9 @@ export class MenuUI {
         h('div', { class: 'tog-list' },
           toggle('Look at the attachment', s.graphics.autoLook, (v) => { s.graphics.autoLook = v; set(); }, 'The cab view follows the height of the tool'),
           toggle('Lever & pedal display', s.hud.levers, (v) => { s.hud.levers = v; set(); }),
-          toggle('Control hints', s.hud.help, (v) => { s.hud.help = v; set(); }, 'Short reminder of the controls in the corner'))),
+          toggle('Control hints', s.hud.help, (v) => { s.hud.help = v; set(); }, 'Short reminder of the controls in the corner'),
+          toggle('Guidance system', s.hud.guidance, (v) => { s.hud.guidance = v; set(); }, 'Panel with the boom, stick and bucket angles, the side slope, the tiltrotator and the levels for grading. Key 8; G sets level 0'),
+          toggle('Cab guidance display', s.hud.guideScreen !== false, (v) => { s.hud.guideScreen = v; set(); }, 'Tablet on the right-hand pillar: level bar, plan view, front and side views of the bucket and left, centre and right levels. Key 9'))),
       () => h('div', null,
         range('Master volume', s.audio.master, 0, 1, 0.05, (v) => { s.audio.master = v; set(); }, pct),
         range('Engine & hydraulics', s.audio.engine, 0, 1, 0.05, (v) => { s.audio.engine = v; set(); }, pct),
@@ -639,6 +818,7 @@ export function fixLoadout(setup) {
   if (!o.stick || !STICKS[lo.stick]) lo.stick = 'std';
   if (!o.blade) lo.blade = false;
   if (!o.shoes || !SHOES[lo.shoes]) lo.shoes = 'std';
+  if (!o.under || !UNDERS[lo.under]) lo.under = 'tracks';
   if (m.tools) { // wheel loaders, dozers, cranes…: their own implements, no sizes or options
     if (!m.tools.includes(lo.tool)) lo.tool = m.tools[0];
     lo.size = 1; lo.tilt = false; lo.thumb = false;
@@ -654,6 +834,8 @@ export function fixLoadout(setup) {
   if (!sizes.includes(lo.size)) lo.size = sizes[Math.min(1, sizes.length - 1)];
   if (lo.tilt && !canTilt(m)) lo.tilt = false;
   if (lo.thumb && (!THUMB_CLASSES.includes(m.klass) || !THUMB_TOOLS.includes(lo.tool))) lo.thumb = false;
+  if (!lo.tilt) lo.tiltGrip = false;
+  if (lo.tiltGrip) lo.thumb = false;
 }
 
 // the options a machine is ordered with (stick, blade, shoes): rebuilt when the machine changes
@@ -662,13 +844,17 @@ function machineOptionsBox(setup, onchange) {
   const render = () => {
     box.innerHTML = '';
     const m = machineById(setup.machine), lo = setup.loadout, o = machineOptions(m);
-    if (!o.stick && !o.blade && !o.shoes) return;
+    if (!o.stick && !o.blade && !o.shoes && !o.under) return;
     const opts = h('div', { class: 'tog-list' });
+    const wheels = o.under && lo.under === 'wheels';
+    if (o.under) opts.append(field('Undercarriage', seg(Object.entries(UNDERS).map(([k, v]) => [v, k]), lo.under || 'tracks', (v) => { lo.under = v; render(); onchange(); })));
     if (o.stick) opts.append(field('Stick', seg(Object.entries(STICKS).map(([k, v]) => [v.name, k]), lo.stick || 'std', (v) => { lo.stick = v; onchange(); })));
-    if (o.shoes) opts.append(field('Track shoes', seg(Object.entries(SHOES).map(([k, v]) => [v, k]), lo.shoes || 'std', (v) => { lo.shoes = v; onchange(); })));
-    if (o.blade) opts.append(toggle('Dozer blade', !!lo.blade, (v) => { lo.blade = v; onchange(); }, 'Backfill, level and steady the machine when digging over the blade.'));
+    if (o.shoes && !wheels) opts.append(field('Track shoes', seg(Object.entries(SHOES).map(([k, v]) => [v, k]), lo.shoes || 'std', (v) => { lo.shoes = v; onchange(); })));
+    if (o.blade && !wheels) opts.append(toggle('Dozer blade', !!lo.blade, (v) => { lo.blade = v; onchange(); }, 'Backfill, level and steady the machine when digging over the blade.'));
     box.append(h('div', { class: 'section-title' }, 'Machine options'), opts,
-      h('p', { class: 'note' }, 'A short stick breaks out harder, a long one reaches further. Wide shoes float on soft ground; rubber pads spare the tarmac.'));
+      h('p', { class: 'note' }, wheels
+        ? 'On wheels it runs quickly about the site and on tarmac (3 changes gear). Before digging, lower the blade and the outriggers (R / F): the legs spread and the machine stands firm.'
+        : 'A short stick breaks out harder, a long one reaches further. Wide shoes float on soft ground; rubber pads spare the tarmac.'));
   };
   render();
   box.render = render;
@@ -714,10 +900,11 @@ function attachmentPicker(setup, onchange) {
     }
     optBox.innerHTML = '';
     if (canTilt(m)) {
-      optBox.append(toggle('Tiltrotator', lo.tilt, (v) => { lo.tilt = v; refresh(); onchange(); }, 'Tilts the tool ±40° and rotates it all the way round. Works with every attachment.'));
+      optBox.append(toggle('Tiltrotator', lo.tilt, (v) => { lo.tilt = v; if (!v) lo.tiltGrip = false; refresh(); onchange(); }, 'Tilts the tool ±40° and rotates it all the way round. Works with every attachment.'));
+      if (lo.tilt) optBox.append(toggle('Tiltrotator gripper', !!lo.tiltGrip, (v) => { lo.tiltGrip = v; if (v) lo.thumb = false; refresh(); onchange(); }, 'Jaws under the rotator: pick up pipes, kerbs and stones without taking the bucket off. Space closes, N opens.'));
     }
     if (THUMB_CLASSES.includes(m.klass) && THUMB_TOOLS.includes(lo.tool)) {
-      optBox.append(toggle('Hydraulic thumb', lo.thumb, (v) => { lo.thumb = v; refresh(); onchange(); }, 'Pinch rocks, logs and pipes against the bucket.'));
+      optBox.append(toggle('Hydraulic thumb', lo.thumb, (v) => { lo.thumb = v; if (v) lo.tiltGrip = false; refresh(); onchange(); }, 'Pinch rocks, logs and pipes against the bucket.'));
     }
     sum.innerHTML = '';
     sum.append(h('span', { class: 'note' }, 'Fitted: '), h('b', null, describeLoadout(lo)));

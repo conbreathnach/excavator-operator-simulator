@@ -11,8 +11,9 @@ import { soilMaterial } from '../gfx/textures.js';
 import { clamp, lerp, wrapAngle } from '../core/util.js';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
 import { glow } from '../machine/lamps.js';
+import { DENSITY } from './terrain.js';
 
-export const DENSITY = [1450, 1700, 1750, 1650]; // kg per loose m3, same as the bucket: soil, clay, rubble, gravel
+export { DENSITY }; // kg per loose m3, same as the bucket: soil, clay, rubble, gravel
 const TAU = Math.PI * 2;
 
 export const TRUCK_TYPES = {

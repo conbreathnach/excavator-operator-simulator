@@ -9,6 +9,19 @@ import { clamp } from '../core/util.js';
 
 export const LOOSE_SOIL = 0, LOOSE_SUB = 1, LOOSE_RUBBLE = 2, LOOSE_GRAVEL = 3;
 
+// The four kinds of spoil. Ground in place (bank) is compact; dug out it swells and stays loose
+// until something presses it back down (tracks, tyres, a roller, the back of the bucket).
+//   loose: kg per m3 of loose spoil · swell: loose volume per m3 of bank
+// so a bank m3 weighs loose*swell, and 1 m3 dug out of the bank fills `swell` m3 of bucket.
+export const SOIL = [
+  { name: 'Soil', loose: 1450, swell: 1.25 },
+  { name: 'Clay', loose: 1700, swell: 1.3 },
+  { name: 'Rubble', loose: 1750, swell: 1.5 },
+  { name: 'Gravel', loose: 1650, swell: 1.12 },
+];
+export const DENSITY = SOIL.map((s) => s.loose);
+export const BANK_DENSITY = SOIL.map((s) => Math.round(s.loose * s.swell));
+
 export class Terrain {
   constructor({ N = 1024, cell = 0.2, chunk = 64 } = {}) {
     this.N = N;
@@ -24,6 +37,10 @@ export class Terrain {
     this.crust = new Float32Array(P); // hard layer (concrete/asphalt) on top of natural ground, below loose
     this.dist = new Uint8Array(P); // 0 = pristine surface, 255 = disturbed
     this.ltype = new Uint8Array(P);
+    // how hard the ground at the surface has been pressed by tracks, tyres, rollers and the bucket:
+    // 0 never, 255 rolled solid. Pressed fill digs like firm ground, lightly pressed like soft
+    this.pack = new Uint8Array(P);
+    this.wetness = 0; // rain on the site (0..1): spoil slumps flatter
     this.chunksPerSide = N / chunk;
     this.dirty = new Set(); // chunk keys needing mesh rebuild
     this.physDirty = new Set();
@@ -112,10 +129,15 @@ export class Terrain {
     const h = this.h[k];
     if (y >= h) return 0;
     const looseBottom = h - this.loose[k];
-    if (y >= looseBottom) return 0.28;
-    const depth = this.h0[k] - y;
+    // loose spoil: soft, a little firmer for the pressing it has had
+    if (y >= looseBottom) return 0.28 + 0.3 * (this.pack[k] / 255);
+    const depth = this.h0[k] - y, pk = this.pack[k] / 255;
+    // fill built up above the original ground (loose spoil pressed back): as firm as it was pressed
+    if (depth < -0.02) return 0.32 + 0.95 * pk;
     let hard = depth < s.topsoil ? s.topHard : s.subHard;
     if (s.frost > 0 && depth < s.frost && this.dist[k] < 200) hard *= 3.2;
+    // a rolled surface stiffens the top of the natural ground under it too
+    if (pk > 0 && h - this.loose[k] - y < 0.3) hard *= 1 + 0.35 * pk;
     return hard;
   }
 
@@ -192,16 +214,25 @@ export class Terrain {
       const ts = this.h0[k] - this.strata.topsoil;
       const total = (top - targetH) * A;
       const topVol = Math.max(0, top - Math.max(targetH, ts)) * A;
-      const sw = this.strata.swell;
+      // topsoil bulks as the map's soil does, the clay below it a little more
+      const sw = this.strata.swell, swSub = this.strata.swellSub ?? sw * (SOIL[1].swell / SOIL[0].swell);
       out.soil += topVol * sw;
-      out.sub += (total - topVol) * sw;
+      out.sub += (total - topVol) * swSub;
       out.bank += total;
-      removed += total * sw;
+      removed += topVol * sw + (total - topVol) * swSub;
+      // dug into the ground under any pressed fill: the new face is fresh
+      if (targetH < this.h0[k] - 0.02) this.pack[k] = 0;
     }
     this.h[k] = targetH;
     this.dist[k] = 255;
     return removed;
   }
+
+  // Press the surface at k a little harder (amount 0..1 of fully rolled).
+  press(k, amount) { this.pack[k] = Math.min(255, this.pack[k] + Math.round(amount * 255)); }
+
+  // How much a loose layer settles when pressed back to bank density (fraction of its thickness).
+  shrink(k) { return 1 - 1 / SOIL[this.ltype[k]].swell; }
 
   // Add loose material (m^3 loose volume) at vertex k.
   addVertex(k, vol, type = LOOSE_SOIL) {
@@ -304,10 +335,11 @@ export class Terrain {
         const k = this.idx(i, j);
         const lo = this.loose[k];
         if (lo > 0.002) {
-          // a fraction of the loose layer becomes compacted fill, shrinking by 20%
+          // a fraction of the loose layer becomes compacted fill, shrinking back to bank volume
           const c = lo * factor;
           this.loose[k] = lo - c;
-          this.h[k] -= c * 0.2;
+          this.h[k] -= c * this.shrink(k);
+          this.press(k, factor * 0.5);
           this.stats.compacted = (this.stats.compacted || 0) + c * this.cell * this.cell;
           any = true;
         }
@@ -324,7 +356,9 @@ export class Terrain {
     if (this.slumpTiles.size === 0) return 0;
     const N = this.N, W = N + 1, t = this.slumpTile, nT = Math.ceil(N / t);
     const s = this.strata;
-    const tanL = Math.tan((s.reposeLoose * Math.PI) / 180) * this.cell;
+    // rain-soaked spoil stands flatter, part way to the slope it takes under water
+    const repL = s.reposeLoose + (s.reposeWet - s.reposeLoose) * 0.7 * Math.min(1, this.wetness || 0);
+    const tanL = Math.tan((repL * Math.PI) / 180) * this.cell;
     const tanN = Math.tan((s.reposeNatural * Math.PI) / 180) * this.cell;
     const tanW = Math.tan((s.reposeWet * Math.PI) / 180) * this.cell;
     const DIAG = Math.SQRT2;
@@ -409,13 +443,13 @@ export class Terrain {
       const i0 = ci * c, j0 = cj * c;
       const n = c + 1;
       const h = new Float32Array(n * n), rock = new Float32Array(n * n), loose = new Float32Array(n * n);
-      const dist = new Uint8Array(n * n), lt = new Uint8Array(n * n), crust = new Float32Array(n * n);
+      const dist = new Uint8Array(n * n), lt = new Uint8Array(n * n), crust = new Float32Array(n * n), pack = new Uint8Array(n * n);
       for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
           const k = (j0 + j) * W + i0 + i, o = j * n + i;
-          h[o] = this.h[k]; rock[o] = this.rock[k]; loose[o] = this.loose[k]; dist[o] = this.dist[k]; lt[o] = this.ltype[k]; crust[o] = this.crust[k];
+          h[o] = this.h[k]; rock[o] = this.rock[k]; loose[o] = this.loose[k]; dist[o] = this.dist[k]; lt[o] = this.ltype[k]; crust[o] = this.crust[k]; pack[o] = this.pack[k];
         }
-      out.push({ key, h, rock, loose, dist, lt, crust });
+      out.push({ key, h, rock, loose, dist, lt, crust, pack });
     }
     return out;
   }
@@ -430,6 +464,7 @@ export class Terrain {
           const k = (j0 + j) * W + i0 + i, o = j * n + i;
           this.h[k] = ch.h[o]; this.rock[k] = ch.rock[o]; this.loose[k] = ch.loose[o]; this.dist[k] = ch.dist[o]; this.ltype[k] = ch.lt[o];
           if (ch.crust) this.crust[k] = ch.crust[o];
+          if (ch.pack) this.pack[k] = ch.pack[o];
         }
       this.everModified.add(ch.key);
       this.dirty.add(ch.key);

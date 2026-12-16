@@ -10,6 +10,7 @@ import { excavatorById, LIVERIES, defaultLoadout, configureSpec } from './specs.
 import { clamp, damp } from '../core/util.js';
 import { ToolWork, TRACK_SINK, WEAR } from './toolwork.js';
 import { Lamps } from './lamps.js';
+import { GradeScreen } from './gradeScreen.js';
 import { CabRain } from './cabRain.js';
 
 const GRAV = 9.81;
@@ -20,6 +21,17 @@ const _pw = V(), _pv = V(), _pj = V(), _pt = V(), _po = V(), _pk = V(), _pk2 = V
 const _sn = { x: 0, y: 1, z: 0, item: null };
 const _q1 = new THREE.Quaternion(), _qInv = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
+const _m2 = new THREE.Matrix4(), _m3 = new THREE.Matrix4();
+// height of a [u, v] profile (sorted by u) at u, or null outside it
+function profAt(pr, u) {
+  if (!pr || pr.length < 2) return null;
+  for (let i = 1; i < pr.length; i++) {
+    const a = pr[i - 1], c = pr[i];
+    const lo = Math.min(a[0], c[0]), hi = Math.max(a[0], c[0]);
+    if (u >= lo && u <= hi) return hi - lo < 1e-9 ? a[1] : a[1] + (c[1] - a[1]) * (u - a[0]) / (c[0] - a[0]);
+  }
+  return null;
+}
 const CHAIN = ['swing', 'boom', 'stick', 'bucket'];
 // how strongly each joint's oil column lets the arm nod past a hard stop
 const FLEX_GAIN = { boom: 0.9, stick: 0.5, swing: 0.35 };
@@ -41,12 +53,12 @@ export class Excavator {
     this.root = this.rig.root;
     env.scene.add(this.root);
     const arm = this.arm;
-    this.q = { swing: 0, boom: 0.3, stick: -1.75, bucket: -0.9, offset: 0, blade: 0.3, tilt: 0, rotate: 0, thumb: 0.1, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0, rotorAngle: 0, wheelAngle: 0 };
-    this.qd = { swing: 0, boom: 0, stick: 0, bucket: 0, offset: 0, blade: 0, tilt: 0, rotate: 0, thumb: 0, grip: 0 };
+    this.q = { swing: 0, boom: 0.3, stick: -1.75, bucket: -0.9, offset: 0, blade: 0.3, outrig: 0, tgrip: 0, tilt: 0, rotate: 0, thumb: 0.1, grip: 0.7, hammer: 0, augerAngle: 0, vibe: 0, rotorAngle: 0, wheelAngle: 0 };
+    this.qd = { swing: 0, boom: 0, stick: 0, bucket: 0, offset: 0, blade: 0, outrig: 0, tilt: 0, rotate: 0, thumb: 0, grip: 0 };
     this.cmdDir = { swing: 0, boom: 0, stick: 0, bucket: 0 };
     this.limits = {
       boom: [arm.boomMin, arm.boomMax], stick: [arm.stickMin, arm.stickMax], bucket: [arm.bucketMin, arm.bucketMax],
-      offset: spec.boom.swing ? spec.boom.swing : [0, 0], blade: [-0.32, 0.5], tilt: [-0.7, 0.7],
+      offset: spec.boom.swing ? spec.boom.swing : [0, 0], blade: [-0.32, 0.5], tilt: [-0.7, 0.7], outrig: [0, 1],
     };
     // full-range cylinder times at full flow (s): [joint angle increasing, decreasing]
     const k = 1 / (spec.speed.cyl || 1);
@@ -60,23 +72,31 @@ export class Excavator {
     this.p = V(); this.R = new THREE.Quaternion(); this.v = V(); this.w = V();
     this.com = V();
     this.belt = [0, 0];
+    this.steer = 0; // front axle (wheeled machines)
     this.trackOff = [0, 0];
     this.speedHigh = false;
     const T = spec.track, s = spec.s, M = this.mass;
     const L = T.length, Wd = T.gauge + T.shoe, H = 2.6 * s;
     this.Ib = V((M / 12) * (H * H + L * L) * 1.5, (M / 12) * (L * L + Wd * Wd) * 1.9, (M / 12) * (Wd * Wd + H * H) * 1.25);
-    // track contact points (base frame), 7 per side
+    // track contact points (base frame), 7 per side; on wheels two under each twin tyre set
+    // (the front ones steer) and one under each outrigger pad
     const fp = this.rig.model.track.footprint;
     this.contacts = [];
-    const nC = 7;
-    for (const side of [0, 1]) {
-      const x = (side === 0 ? -1 : 1) * T.gauge / 2;
-      for (let i = 0; i < nC; i++) {
-        const z = fp.zI + (fp.zS - fp.zI) * (i / (nC - 1));
-        this.contacts.push({ side, pb: V(x, 0, z), dt: 0, dl: 0, fn: 0, on: false, wx: 0, wz: 0, lastK: -1 });
+    const mk = (side, x, y, z, extra) => this.contacts.push({ side, pb: V(x, y, z), dt: 0, dl: 0, fn: 0, on: false, wx: 0, wz: 0, lastK: -1, ...extra });
+    const Wl = spec.wheels;
+    if (Wl) {
+      for (const z of [-Wl.wb / 2, Wl.wb / 2])
+        for (const side of [0, 1])
+          for (const dz of [-0.12 * s, 0.12 * s]) mk(side, (side === 0 ? -1 : 1) * Wl.gauge / 2, 0, z + dz, { steer: z < 0 });
+      for (const side of [0, 1]) mk(side, 0, 0, 0, { out: side === 0 ? -1 : 1 });
+    } else {
+      const nC = 7;
+      for (const side of [0, 1]) {
+        const x = (side === 0 ? -1 : 1) * T.gauge / 2;
+        for (let i = 0; i < nC; i++) mk(side, x, 0, fp.zI + (fp.zS - fp.zI) * (i / (nC - 1)));
       }
     }
-    const W = M * GRAV, nAll = this.contacts.length;
+    const W = M * GRAV, nAll = Wl ? 8 : this.contacts.length;
     // nonlinear ground spring: ~1.5 cm static sink when all points carry the weight, and firm
     // beneath: once a few rollers carry the whole machine (a load out front, about to tip) the
     // ground under them packs hard instead of letting the machine lean on and tip early
@@ -88,6 +108,12 @@ export class Excavator {
     this.ks = (0.7 * W / nAll) / 0.008;
     this.cs = 2 * 0.6 * Math.sqrt(this.ks * (M / nAll));
     this.mu = { long: 0.75, lat: 0.62 };
+    if (Wl) {
+      // tyres: a softer, springier footing than steel tracks
+      this.kn1 *= 0.45; this.kn2 *= 0.45;
+      this.cn = 2 * 0.6 * Math.sqrt(this.kn1 * 2.2 * (M / nAll));
+      this.mu = { long: 0.8, lat: 0.7 };
+    }
     // probe contact: a single probe can carry the whole machine at ~5 cm
     this.kp = W / 0.05;
     this.cp = 2 * 0.6 * Math.sqrt(this.kp * M * 0.25);
@@ -128,6 +154,7 @@ export class Excavator {
     this._marks = { t: 0, i0: 1e9, j0: 1e9, i1: -1, j1: -1 };
     this.work = new ToolWork(this, env);
     this.lamps = new Lamps(this);
+    this.gradeScreen = new GradeScreen(this);
     this.cabRain = new CabRain(this);
     this._buildProbes();
     this.place(opts.x || 0, opts.z || 0, opts.yaw || 0);
@@ -406,11 +433,12 @@ export class Excavator {
     };
     simple('offset', c.offset, 0.55);
     simple('blade', c.blade, 0.55);
+    if (spec.outriggers) simple('outrig', -(c.outrig || 0), 0.45);
     simple('tilt', this.rig.tilt ? c.tilt : 0, 0.9);
     simple('rotate', this.rig.tilt || this.rig.tool.kind === 'grapple' ? c.rotate : 0, 1.6);
     this._flexStep(dt);
     const prev = { boom: q.boom, stick: q.stick, bucket: q.bucket, offset: q.offset, tilt: q.tilt, swing: q.swing, rotate: q.rotate, blade: q.blade };
-    for (const n of ['boom', 'stick', 'bucket', 'offset', 'blade', 'tilt']) {
+    for (const n of ['boom', 'stick', 'bucket', 'offset', 'blade', 'tilt', 'outrig']) {
       q[n] += qd[n] * dt;
       const L = this.limits[n];
       if (q[n] < L[0]) { q[n] = L[0]; if (qd[n] < 0) qd[n] = 0; }
@@ -421,7 +449,21 @@ export class Excavator {
     this.work.updateAux(dt, c, fl);
     // ---- tracks (belt speeds)
     const vMax = spec.speed.track[1] * (this.speedHigh ? 1 : 0.56) * Math.min(1, rpmF * 1.1) * Math.min(1, share * 1.3);
-    for (const side of [0, 1]) {
+    if (spec.wheels) {
+      // the travel levers become a drive pedal (both forward) and the steering (one more than
+      // the other): first gear or road gear with 3
+      const vW = spec.speed.wheel[this.speedHigh ? 1 : 0] * Math.min(1, rpmF * 1.1);
+      // it drives with the legs part way down; only pads bearing on the ground hold it (the
+      // drive cuts out rather than drag them)
+      let padLoad = 0;
+      for (const ct of this.contacts) if (ct.out && ct.on) padLoad += ct.fn;
+      const target = clamp((c.trackL + c.trackR) / 2, -1, 1) * vW * (padLoad > this.mass * 9.81 * 0.05 ? 0 : 1);
+      const b = this.belt[0];
+      const a = (Math.abs(target) > Math.abs(b) && Math.sign(target) === Math.sign(b || target) ? 1.1 : 3.0) * dt;
+      this.belt[0] = this.belt[1] = b + clamp(target - b, -a, a);
+      const sT = clamp((c.trackL - c.trackR) / 2, -1, 1) * spec.wheels.maxSteer;
+      this.steer += clamp(sT - this.steer, -0.7 * dt, 0.7 * dt);
+    } else for (const side of [0, 1]) {
       const cmd = side === 0 ? c.trackL : c.trackR;
       const target = cmd * vMax;
       const b = this.belt[side];
@@ -431,8 +473,27 @@ export class Excavator {
     this.travelAlarm = Math.abs(this.belt[0]) + Math.abs(this.belt[1]) > 0.05 ? 1 : 0;
     // ---- pose in the base frame, self collision guard
     this._poseLocal();
-    const pen = this._selfCollision();
-    if (pen > 0.001 && pen > (this._lastPen || 0) + 0.0005) {
+    let pen = this._selfCollision();
+    const penLim = (this._lastPen || 0) + 0.0005;
+    if (pen > 0.001 && pen > penLim) {
+      // undo only the joints that drove the tool in (wrist first, then the stick), so the boom or
+      // the swing keep answering while the curl is held against the machine
+      for (const set of [['bucket', 'tilt', 'rotate', 'thumb'], ['bucket', 'tilt', 'rotate', 'thumb', 'stick']]) {
+        const keep = {};
+        for (const k of set) if (k in prev) { keep[k] = q[k]; q[k] = prev[k]; }
+        this._poseLocal();
+        const p2 = this._selfCollision();
+        if (p2 <= Math.max(0.001, penLim)) {
+          for (const k of set) if (k in qd) { qd[k] *= -0.1; if (k in this.spool) this.spool[k] = qd[k]; }
+          this.work.bump(0.3);
+          pen = -1;
+          this._lastPen = p2;
+          break;
+        }
+        Object.assign(q, keep);
+      }
+    }
+    if (pen > 0.001 && pen > penLim) {
       Object.assign(q, prev);
       qd.boom *= -0.1; qd.stick *= -0.1; qd.bucket *= -0.1; qd.swing = 0; qd.offset = 0; qd.tilt = 0; qd.blade = 0;
       for (const k in this.spool) this.spool[k] = qd[k];
@@ -441,7 +502,7 @@ export class Excavator {
       this._poseLocal();
       this._lastPen = this._selfCollision();
       this.work.bump(0.6);
-    } else this._lastPen = pen;
+    } else if (pen >= 0) this._lastPen = pen;
     // probe velocities relative to the base (joint motion)
     for (const p of this.probes) {
       if (p.init) p.vRel.subVectors(p.pb, p.pbPrev).multiplyScalar(1 / Math.max(dt, 1e-4));
@@ -500,8 +561,12 @@ export class Excavator {
   // so a slope counts: the attachment + payload overturn, the rest of the machine holds it down.
   _stability() {
     if (!this.comBase || !this.massTool) return 0;
-    const fp = this.rig.model.track.footprint, xs = this.spec.track.gauge / 2;
-    const zf = Math.min(fp.zI, fp.zS), zr = Math.max(fp.zI, fp.zS);
+    const fp = this.rig.model.track.footprint;
+    let xs = this.spec.track.gauge / 2;
+    let zf = Math.min(fp.zI, fp.zS), zr = Math.max(fp.zI, fp.zS);
+    // outrigger pads and the blade on the ground widen the base it stands on
+    for (const c of this.contacts) if (c.out && c.on) { xs = Math.max(xs, Math.abs(c.pb.x)); zr = Math.max(zr, c.pb.z); }
+    for (const p of this.probes) if (p.kind === 'blade' && p.on && !p.wall) { zf = Math.min(zf, p.pb.z); }
     const gb = _tmp.set(0, -1, 0).applyQuaternion(_qInv.copy(this.R).invert());
     if (gb.y > -0.3) return 0;
     const proj = (c, o) => { const k = c.y / -gb.y; o[0] = c.x + gb.x * k; o[1] = c.z + gb.z * k; return o; };
@@ -641,8 +706,8 @@ export class Excavator {
     this._hangDir = (this._hangDir || V()).set(hs.x, -1, hs.z).normalize().applyQuaternion(_qInv);
     this.rig.pose({
       swing: q.swing + this.flex.swing, boom: q.boom + this.flex.boom, stick: q.stick + this.flex.stick, bucket: q.bucket + this.work.shakeOffset, offset: q.offset, blade: q.blade,
-      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, rotorAngle: q.rotorAngle, wheelAngle: q.wheelAngle, saw: this.work.saw.phase,
-      trackL: this.trackOff[0], trackR: this.trackOff[1], leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
+      tilt: q.tilt, rotate: q.rotate, thumb: q.thumb, grip: q.grip, tgrip: q.tgrip, hammer: q.hammer, augerAngle: q.augerAngle, vibe: q.vibe, rotorAngle: q.rotorAngle, wheelAngle: q.wheelAngle, saw: this.work.saw.phase,
+      trackL: this.trackOff[0], trackR: this.trackOff[1], steer: this.steer, outrig: q.outrig, leverL: L.leverL, leverR: L.leverR, pedalL: L.pedalL, pedalR: L.pedalR,
       hangDir: this._hangDir,
     });
     for (const p of this.probes) p.pb.copy(p.p).applyMatrix4(p.obj.matrixWorld);
@@ -717,11 +782,38 @@ export class Excavator {
         if (d > worst) worst = d;
       }
     };
+    // the boom and its lift cylinders: the tool curled in under the boom must stop against them
+    const s = this.spec.s, arm = this.arm, bc = m.boomCyl, boom = m.boom;
+    const invB = _m2.copy(boom.group.matrixWorld).invert();
+    const invC = bc ? _m3.copy(bc.group.matrixWorld).invert() : null;
+    const cL = bc ? -bc.rodGrp.position.z : 0, cR = bc ? bc.r + 0.03 * s : 0, cX = bc ? bc.halfX + bc.r + 0.03 * s : 0;
+    const bot = boom.bot, top = boom.top, hw = arm.boomW / 2 + 0.02 * s;
     for (const sp of this.selfPts) {
       sp.w.copy(sp.p).applyMatrix4(sp.obj.matrixWorld);
       for (const b of hb.under) test(sp.w, b);
       _tmp.copy(sp.w).applyMatrix4(inv);
       for (const b of hb.house) test(_tmp, b);
+      if (invC) {
+        // cylinder pair as one slab across both barrels: axis along -Z of its group
+        _tmp.copy(sp.w).applyMatrix4(invC);
+        if (Math.abs(_tmp.x) < cX) {
+          const ax = clamp(-_tmp.z, 0, cL);
+          const d = Math.hypot(_tmp.y, _tmp.z + ax);
+          const pen = Math.min(cR - d, cX - Math.abs(_tmp.x));
+          if (pen > worst) worst = pen;
+        }
+      }
+      // boom section between its underside and top profiles
+      _tmp.copy(sp.w).applyMatrix4(invB);
+      const ax = Math.abs(_tmp.x);
+      if (ax < hw) {
+        const u = -_tmp.z, v = _tmp.y;
+        const vb = profAt(bot, u), vt = profAt(top, u);
+        if (vb !== null && vt !== null && v > vb && v < vt) {
+          const pen = Math.min(v - vb, vt - v, hw - ax);
+          if (pen > worst) worst = pen;
+        }
+      }
     }
     return worst;
   }
@@ -755,9 +847,14 @@ export class Excavator {
     const Tq = _T.set(0, 0, 0);
     const fwd = _fwd.set(0, 0, -1).applyQuaternion(R);
     const rw = _r, vp = _vp, f = _f, arm = _arm;
-    let onCount = 0;
-    // ---- tracks
+    let onCount = 0, nGround = 0;
+    const ORm = this.rig.model.outriggers;
+    // ---- tracks / tyres / outrigger pads
     for (const c of this.contacts) {
+      if (c.out) {
+        if (!ORm || this.q.outrig < 0.02) { c.on = false; c.fn = 0; c.dt = c.dl = 0; continue; }
+        ORm.padAt(c.out, this.q.outrig, c.pb);
+      } else nGround++;
       rw.copy(c.pb).applyQuaternion(R).add(p);
       const gh = this.work.trackSurface(rw.x, rw.z);
       const pen0 = gh - rw.y;
@@ -771,9 +868,11 @@ export class Excavator {
       // the packed ground gives little back: on the way out (vn > 0) most of it stays put
       if (d > this.dHard) fn += this.kn3 * (d - this.dHard) * (d - this.dHard) * (1 - 0.8 * clamp(vn / 0.06, 0, 1));
       if (fn < 0) fn = 0;
-      _t.copy(fwd).addScaledVector(_n, -fwd.dot(_n)).normalize();
+      if (c.steer && this.steer) _t.set(Math.sin(this.steer), 0, -Math.cos(this.steer)).applyQuaternion(R);
+      else _t.copy(fwd);
+      _t.addScaledVector(_n, -_t.dot(_n)).normalize();
       _l.crossVectors(_t, _n);
-      const belt = settle ? 0 : this.belt[c.side];
+      const belt = settle || c.out ? 0 : this.belt[c.side];
       const sT = vp.dot(_t) - belt;
       const sL = vp.dot(_l);
       c.dt += sT * h; c.dl += sL * h;
@@ -789,9 +888,9 @@ export class Excavator {
       Tq.add(_tmp.crossVectors(arm, f));
       c.on = true; c.fn = fn; c.wx = rw.x; c.wz = rw.z;
       if (this.debug) { c.dbg = `pen=${pen0.toFixed(4)} n=${_n.toArray().map((x) => x.toFixed(3))} fn=${(fn / 1000).toFixed(1)} ft=${(ft / 1000).toFixed(1)} fl=${(fl / 1000).toFixed(1)} sT=${sT.toFixed(3)} sL=${sL.toFixed(3)} dt=${c.dt.toFixed(4)} vn=${vn.toFixed(3)}`; }
-      onCount++;
+      if (!c.out) onCount++;
     }
-    this.lifted = 1 - onCount / this.contacts.length;
+    this.lifted = 1 - onCount / Math.max(1, nGround);
     if (this.debug) { this.dbg = { trackF: F.clone(), trackT: Tq.clone() }; }
     if (!settle) {
       // ---- external forces (cutting resistance, pushed material, props) in the base frame
@@ -1083,7 +1182,10 @@ export class Excavator {
         let changed = false;
         if (t.dist[k] < 250) { const d0 = t.dist[k]; t.dist[k] = Math.min(255, d0 + inc * (0.7 + Math.random() * 0.6)); if (d0 < 200) t.h[k] -= 0.003; changed = true; }
         const lo = t.loose[k];
-        if (lo > 0.03) { const dc = lo * 0.12; t.loose[k] = lo - dc; t.h[k] -= dc * 0.25; changed = true; }
+        // loose spoil under a track or tyre is pressed back towards bank density, a bit each pass
+        if (lo > 0.03) { const dc = lo * 0.12; t.loose[k] = lo - dc; t.h[k] -= dc * t.shrink(k); t.stats.compacted += dc * t.cell * t.cell; changed = true; }
+        // and each pass presses the surface a little harder (a few passes roll it firm)
+        t.press(k, 0.06);
         if (changed) {
           if (i < mk.i0) mk.i0 = i; if (i > mk.i1) mk.i1 = i;
           if (j < mk.j0) mk.j0 = j; if (j > mk.j1) mk.j1 = j;

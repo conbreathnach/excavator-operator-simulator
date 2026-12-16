@@ -500,6 +500,10 @@ export class Physics {
     // grapple jaws are their own parts; remember them for gripping
     const tool = ex.rig.tool;
     this.jaws = tool.kind === 'grapple' ? [byObj.get(tool.jawA), byObj.get(tool.jawB)].filter(Boolean) : null;
+    // the tiltrotator's gripper jaws, and the rotator they hold things to
+    const tr = ex.rig && ex.rig.tilt;
+    this.tjaws = tr && tr.jaws ? tr.jaws.map((o) => byObj.get(o)).filter(Boolean) : null;
+    this.tjawHead = tr && tr.jaws ? byObj.get(tr.rotGroup) || null : null;
     // the most a prop can push on each part: the arm is limited by the hydraulics, the base by its weight
     const W = ex.mass * 9.81, digF = (ex.spec.maxDigForce || 100) * 1000;
     for (const p of this.parts) p.fMax = p.role === 'base' || p.role === 'blade' ? W * 0.8 : p.role === 'house' ? W * 0.5 : digF * 1.2;
@@ -635,7 +639,7 @@ export class Physics {
     const tool = ex.rig.tool, q = ex.q, work = ex.work;
     for (const h of this.holds.slice()) {
       if (h.kind === 'magnet' || h.kind === 'hook') continue;
-      const open = h.kind === 'grip' ? q.grip > h.at + 0.05 : q.thumb < h.at - 0.1;
+      const open = h.kind === 'grip' ? q.grip > h.at + 0.05 : h.kind === 'tgrip' ? q.tgrip > h.at + 0.05 : q.thumb < h.at - 0.1;
       if (open) { this.release(h); work.gripStop = null; }
     }
     if (!this.holds.some((h) => h.kind !== 'magnet' && h.kind !== 'hook')) {
@@ -644,6 +648,12 @@ export class Physics {
           const head = this.toolHead();
           this.grab(prop, head, 'grip', q.grip);
           work.gripStop = { joint: 'grip', min: q.grip };
+          break;
+        }
+      } else if (this.tjaws && this.tjaws.length === 2 && this.tjawHead && (this._tgripPrev ?? q.tgrip) >= q.tgrip - 1e-6) {
+        for (const [prop, set] of contacts) if (set.has(this.tjaws[0]) && set.has(this.tjaws[1]) && !prop.held) {
+          this.grab(prop, this.tjawHead, 'tgrip', q.tgrip);
+          work.gripStop = { joint: 'tgrip', min: q.tgrip };
           break;
         }
       } else if (ex.rig.thumb && this.thumbParts.length && this.toolParts.length && (this._thumbPrev ?? q.thumb) <= q.thumb + 1e-6) {
@@ -659,6 +669,7 @@ export class Physics {
     }
     this._gripPrev = q.grip;
     this._thumbPrev = q.thumb;
+    this._tgripPrev = q.tgrip;
   }
 
   // Coulomb-like rolling resistance for round props resting on the terrain (Rapier has no rolling

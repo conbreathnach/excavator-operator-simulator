@@ -459,3 +459,54 @@ export class TerrainRenderer {
     this.scene.remove(this.group);
   }
 }
+
+// What a bucket carries: the same ground textures as the terrain (the loose soil, clay and stone
+// layers, mixed by what is in the load), mapped in the bucket's own frame so the texture rides with
+// the load. It shares the terrain's uniforms, so rain darkens both alike.
+export function createLoadMaterial(terrainMat) {
+  const TU = terrainMat.userData.uniforms;
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  mat.userData.uniforms = {
+    uGround: TU.uGround, uMacro: TU.uMacro, uTexScale: TU.uTexScale, uStrata: TU.uStrata, uTint: TU.uTint,
+    uMix: { value: new THREE.Vector3(1, 0, 0) }, // soil, clay, stone (rubble and gravel)
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, mat.userData.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vLPos;
+        varying vec3 vLN;`)
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+        vLPos = position;
+        vLN = normal;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform highp sampler2DArray uGround;
+        uniform sampler2D uMacro;
+        uniform float uTexScale;
+        uniform vec4 uStrata;
+        uniform vec3 uTint;
+        uniform vec3 uMix;
+        varying vec3 vLPos;
+        varying vec3 vLN;
+        vec3 tri(float layer, vec3 bw) {
+          vec3 p = vLPos * uTexScale;
+          return texture(uGround, vec3(p.zy, layer)).rgb * bw.x
+               + texture(uGround, vec3(p.xz, layer)).rgb * bw.y
+               + texture(uGround, vec3(p.xy, layer)).rgb * bw.z;
+        }`)
+      .replace('#include <map_fragment>', `
+        vec3 bw = pow(abs(normalize(vLN)), vec3(4.0));
+        bw /= max(bw.x + bw.y + bw.z, 1e-4);
+        vec3 lc = vec3(0.0);
+        if (uMix.x > 0.01) lc += tri(1.0, bw) * uMix.x;
+        if (uMix.y > 0.01) lc += tri(2.0, bw) * uMix.y;
+        if (uMix.z > 0.01) lc += tri(4.0, bw) * uMix.z;
+        lc /= max(uMix.x + uMix.y + uMix.z, 1e-4);
+        lc *= mix(0.88, 1.1, texture2D(uMacro, vLPos.xz * 0.35 + vLPos.y * 0.2).r);
+        lc *= 1.0 - uStrata.z * 0.4;
+        diffuseColor.rgb *= lc * uTint;`);
+  };
+  mat.customProgramCacheKey = () => 'bucket-load';
+  return mat;
+}

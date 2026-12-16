@@ -1,6 +1,7 @@
 // Heads-up display: machine gauges, payload, lever positions, inclinometer, grade readout,
 // toasts. DOM based, refreshed at ~15 Hz.
 import { describeLoadout } from '../machine/specs.js';
+import { Guidance } from './guidance.js';
 
 const el = (tag, cls, html) => {
   const e = document.createElement(tag);
@@ -48,6 +49,10 @@ export class Hud {
     // grade readout
     this.gradeBox = el('div', 'hud-grade');
     this.root.appendChild(this.gradeBox);
+    // machine guidance panel (its own setting, key 8)
+    this.showGuide = false;
+    this.showScreen = true;
+    this.guide = new Guidance(this.root);
     // inclinometer
     this.incl = el('div', 'hud-incl');
     this.incl.innerHTML = '<div class="incl-dial"><i class="incl-bub"></i></div><div class="incl-txt"></div>';
@@ -162,12 +167,13 @@ export class Hud {
     const tool = ex.rig.tool;
     if (tool.kind === 'bucket') {
       this.payload.style.display = '';
-      const vol = w.loadVolume(), mass = w.loadMass();
-      const f = Math.min(1.3, w.fill);
+      // loose volume in the bucket against its rated heaped capacity, and what that weighs at the
+      // density of what is in it; the bar turns to heap once it stands above the struck level
+      const vol = w.loadVolume(), mass = w.loadMass(), cap = w.capHeap || w.capacity || 1;
       const fi = this.q('.p-fill i');
-      fi.style.width = `${Math.min(100, (f / 1.3) * 100)}%`;
-      fi.classList.toggle('heap', f > 1);
-      this.q('.p-text').textContent = `${vol.toFixed(2)} m³ · ${(mass / 1000).toFixed(2)} t`;
+      fi.style.width = `${Math.min(100, (vol / cap) * 100)}%`;
+      fi.classList.toggle('heap', vol > w.capacity);
+      this.q('.p-text').textContent = `${vol.toFixed(2)} / ${cap.toFixed(2)} m³ · ${Math.round((vol / cap) * 100)} % · ${(mass / 1000).toFixed(2)} t`;
     } else if (tool.kind === 'auger') {
       this.payload.style.display = '';
       this.q('.p-title').textContent = 'AUGER';
@@ -224,6 +230,9 @@ export class Hud {
       this.gradeBox.style.display = '';
       this.gradeBox.innerHTML = `<span>GRADE</span><b>${rel >= 0 ? '+' : ''}${rel.toFixed(2)} m</b><small>reach ${w.reach.toFixed(1)} m</small>`;
     } else this.gradeBox.style.display = 'none';
+    // guidance panel: angles, cross slope, tiltrotator, heights
+    if (this.showGuide && !ex.isVehicle) { this.guide.setVisible(true); this.guide.update(game, this.grade.zero); }
+    else this.guide.setVisible(false);
     // inclinometer: a bubble in a dish on the dashboard, so it reads in the cab's own frame
     // (whichever way the house is slewed) and runs to the high side: nose up, it goes forward.
     // Green inside about 8 degrees, amber to about 21, red beyond
@@ -305,7 +314,7 @@ export class Hud {
     if (this.hint.textContent !== ht) { this.hint.textContent = ht; this.hint.style.display = ht ? '' : 'none'; }
     // control hints
     const dev = input.lastDevice === 'gamepad' ? 'gamepad' : input.lastDevice === 'touch' ? 'touch' : 'keyboard';
-    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${ex.spec.id}|${tool.kind}|${tool.variant}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}|${!!ex.craneMode}`;
+    const hk = `${this.showHelp}|${dev}|${input.settings.pattern}|${ex.spec.id}|${tool.kind}|${tool.variant}|${!!ex.rig.thumb}|${!!ex.rig.tilt}|${!!(ex.rig.tilt && ex.rig.tilt.jaws)}|${!!ex.spec.wheels}|${!!ex.spec.blade}|${!!ex.spec.boom.swing}|${!!ex.craneMode}`;
     if (hk !== this._helpKey) {
       this._helpKey = hk;
       const rows = this.showHelp && dev !== 'touch' ? (ex.isVehicle ? vehicleHelpRows(dev, ex) : helpRows(dev, input.settings.pattern, ex)) : [];
@@ -315,7 +324,7 @@ export class Hud {
     if (this.showStats) {
       this.stats.style.display = '';
       const r = game.renderer.info.render;
-      this.stats.textContent = `${game.fps.toFixed(0)} fps · ${r.calls} calls · ${(r.triangles / 1000).toFixed(0)}k tris · sim ${game.simMs.toFixed(2)} ms · contacts ${ex.contacts.filter((c) => c.on).length}/${ex.contacts.length} · v ${ex.speed.toFixed(2)} m/s · cut ${(w.cutForce / 1000).toFixed(1)} kN`;
+      this.stats.textContent = `${game.fps.toFixed(0)} fps · ${r.calls} calls · ${(r.triangles / 1000).toFixed(0)}k tris · sim ${game.simMs.toFixed(2)} ms · contacts ${ex.contacts.filter((c) => c.on).length}/${ex.contacts.length} · v ${ex.speed.toFixed(2)} m/s · cut ${(w.cutForce / 1000).toFixed(1)} kN · grains ${game.particles.n}/${game.particles.max} (${(game.particlesMs || 0).toFixed(2)} ms)`;
     } else this.stats.style.display = 'none';
     void tdt;
   }
@@ -384,14 +393,16 @@ function vehicleHelpRows(dev, ex) {
 function helpRows(dev, pattern, ex) {
   const iso = pattern !== 'SAE', kind = ex.rig.tool.kind, thumb = !!ex.rig.thumb, tilt = !!ex.rig.tilt;
   const saw = ex.rig.tool.variant === 'saw', variant = ex.rig.tool.variant;
+  const jaws = !thumb && !!(ex.rig.tilt && ex.rig.tilt.jaws);
   const own = { mulcher: ['rotor on / off', 'stop rotor'], drum: ['cut', ''], hook: ['hook on / let go', 'let go'] }[kind];
-  const aux = thumb && !own ? ['close thumb', 'open thumb'] : own ? own : saw ? ['close (hold: saw)', 'open'] : variant === 'crusher' ? ['crush', 'open jaws'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? (variant === 'vacuum' ? ['vacuum on', 'vacuum off'] : ['magnet on', 'magnet off']) : kind === 'compactor' && variant !== 'wheel' ? ['vibrate', ''] : null;
+  const aux = thumb && !own ? ['close thumb', 'open thumb'] : own ? own : saw ? ['close (hold: saw)', 'open'] : variant === 'crusher' ? ['crush', 'open jaws'] : kind === 'grapple' ? ['close grab', 'open grab'] : kind === 'breaker' ? ['hammer', ''] : kind === 'auger' ? ['drill', 'reverse'] : kind === 'magnet' ? (variant === 'vacuum' ? ['vacuum on', 'vacuum off'] : ['magnet on', 'magnet off']) : kind === 'compactor' && variant !== 'wheel' ? ['vibrate', ''] : jaws ? ['close gripper', 'open gripper'] : null;
   const rows = [];
   if (dev === 'gamepad') {
     rows.push(['L stick', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);
     rows.push(['R stick', iso ? 'boom ↕ · bucket ↔' : 'stick ↕ · bucket ↔']);
-    rows.push(['LT · RT', 'tracks (LB · RB reverse)']);
+    rows.push(['LT · RT', ex.spec.wheels ? 'drive and steer (LB · RB reverse)' : 'tracks (LB · RB reverse)']);
     if (ex.spec.blade) rows.push(['D-pad ↕', 'dozer blade']);
+    if (ex.spec.outriggers && !tilt && !ex.spec.boom.swing) rows.push(['D-pad ↔', 'outriggers (→ down)']);
     if (tilt || ex.spec.boom.swing) rows.push(['D-pad ↔', tilt ? 'tilt' : 'boom offset']);
     if (tilt || kind === 'grapple') rows.push(['X · Y', 'rotate']);
     if (aux) rows.push([aux[1] ? 'A · B' : 'A', aux[1] ? `${aux[0]} · ${aux[1]}` : aux[0]]);
@@ -401,9 +412,15 @@ function helpRows(dev, pattern, ex) {
   } else {
     rows.push(['W A S D', iso ? 'stick ↕ · swing ↔' : 'boom ↕ · swing ↔']);
     rows.push(['I J K L', iso ? 'boom ↕ · bucket ↔' : 'stick ↕ · bucket ↔']);
-    rows.push(['Q Z · E C', 'left · right track']);
-    rows.push(['T · B', 'both tracks']);
+    if (ex.spec.wheels) {
+      rows.push(['T · B', 'drive forward · back']);
+      rows.push(['Q · E', 'steer right · left']);
+    } else {
+      rows.push(['Q Z · E C', 'left · right track']);
+      rows.push(['T · B', 'both tracks']);
+    }
     if (ex.spec.blade) rows.push(['R · F', 'dozer blade']);
+    if (ex.spec.outriggers) rows.push(['Page Up · Page Down', 'outriggers up · down']);
     if (tilt) rows.push([', · .  U · O', 'tilt · rotate']);
     else if (kind === 'grapple') rows.push(['U · O', 'rotate']);
     if (ex.spec.boom.swing) rows.push(['[ · ]', 'boom offset']);

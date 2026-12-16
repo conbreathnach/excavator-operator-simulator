@@ -119,7 +119,9 @@ export class Lamps {
     }
     // the machine display: redrawn twice a second
     const sc = this.screen;
-    if ((sc.t -= dt) <= 0 && sc.canvas) {
+    // (not while the guidance display is fitted over it)
+    const gs = this.ex.gradeScreen;
+    if ((sc.t -= dt) <= 0 && sc.canvas && !(gs && gs.visible)) {
       sc.t = 0.5;
       this._drawScreen(sc.canvas.getContext('2d'), sc.canvas.width, sc.canvas.height, game);
       sc.tex.needsUpdate = true;
