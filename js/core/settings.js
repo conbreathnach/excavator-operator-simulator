@@ -14,9 +14,9 @@ export const DEFAULTS = {
   },
   touch: { mode: 'auto', size: 1.0, opacity: 0.85 },
   // v: settings from before the graphics presets are moved onto them once
-  graphics: { quality: 'medium', shadows: 'low', fov: 70, renderScale: 1.0, autoLook: true, dynRes: true, sway: 1.0, v: 0 },
+  graphics: { quality: 'medium', physics: 'medium', shadows: 'low', fov: 70, renderScale: 1.0, autoLook: true, dynRes: true, sway: 1.0, v: 0 },
   audio: { master: 0.8, engine: 0.8, effects: 0.9, alarms: 0.6, muted: false },
-  hud: { levers: true, help: true },
+  hud: { levers: true, help: true, guidance: false, guideScreen: true },
   // fuel: off | normal (a tank lasts an hour or two of play) | real (real diesel use, a tank lasts a working day)
   // lorries: auto (the next tipper turns up on its own) | call (only when you sound the horn twice) | off
   game: { fuel: 'normal', lorries: 'auto', jobs: true },

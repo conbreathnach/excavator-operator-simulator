@@ -46,6 +46,8 @@ export class SoilParticles {
     this.size = new Float32Array(max);
     this.type = new Uint8Array(max);
     this.rot = new Float32Array(max * 2);
+    this.roll = new Float32Array(max); // seconds spent bouncing and rolling on the ground
+    this._n = new THREE.Vector3();
     this.receivers = []; // objects with catch(x,y,z,vol,type) -> true if consumed (truck beds etc.)
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.mesh = new THREE.InstancedMesh(clodGeometry(), mat, max);
@@ -101,6 +103,7 @@ export class SoilParticles {
       // visual size: clods look like ~1/4 of the cube root of their volume, clamped
       this.size[i] = (opts && opts.size ? opts.size : Math.min(0.16, Math.max(0.035, Math.cbrt(each) * 0.55))) * (0.7 + Math.random() * 0.6);
       this.type[i] = type;
+      this.roll[i] = 0;
       this.rot[i * 2] = Math.random() * 6.3;
       this.rot[i * 2 + 1] = Math.random() * 6.3;
       const col = (opts && opts.color) || this.colors[type] || this.colors[0];
@@ -141,7 +144,32 @@ export class SoilParticles {
       if (!consumed) for (const r of this.receivers) if (r.catch(x, y, z, this.vol[i], this.type[i])) { consumed = true; break; }
       if (!consumed) {
         const h = T.heightAt(x, z);
-        if (y <= h + this.size[i] * 0.3 || !T.inside(x, z, 1)) {
+        const touch = y <= h + this.size[i] * 0.3;
+        // grains (gravel, broken rock, dry sand) don't stop where they land: they bounce and roll
+        // down the slope until they come to rest; soil and clay clods stick where they hit
+        let rolling = false;
+        if (touch && T.inside(x, z, 1) && this.vol[i] > 0) {
+          const ty = this.type[i], sandy = T.strata.sandy && ty <= 1;
+          const granular = (ty >= 2 || sandy) * (1 - 0.8 * Math.min(1, T.wetness || 0));
+          const vx = this.vel[o], vy = this.vel[o + 1], vz = this.vel[o + 2];
+          const sp = Math.hypot(vx, vy, vz);
+          if (granular > 0.2 && this.roll[i] < 2.5 && sp > 0.35) {
+            const n = T.normalAt(x, z, this._n);
+            const vn = vx * n.x + vy * n.y + vz * n.z;
+            if (vn < 0) {
+              // a little bounce, most of the normal speed lost; rolling friction on the rest,
+              // less on a steep face so it runs on down (gravity does the pulling)
+              const e = 0.18, fr = 1 - (0.35 + 0.4 * n.y) * Math.min(1, dt * 8) / granular;
+              this.vel[o] = (vx - (1 + e) * vn * n.x) * fr;
+              this.vel[o + 1] = (vy - (1 + e) * vn * n.y) * fr;
+              this.vel[o + 2] = (vz - (1 + e) * vn * n.z) * fr;
+            }
+            this.pos[o + 1] = h + this.size[i] * 0.3;
+            this.roll[i] += dt;
+            rolling = true;
+          }
+        }
+        if (!rolling && (touch || !T.inside(x, z, 1))) {
           const v = this.vol[i];
           if (v > 0 && T.inside(x, z, 1)) T.deposit(x, z, v, this.type[i], 0.22 + Math.min(0.3, v * 4));
           consumed = true;
@@ -155,14 +183,16 @@ export class SoilParticles {
         if (i !== last) {
           const l = last * 3;
           for (let a = 0; a < 3; a++) { this.pos[o + a] = this.pos[l + a]; this.vel[o + a] = this.vel[l + a]; }
-          this.vol[i] = this.vol[last]; this.size[i] = this.size[last]; this.type[i] = this.type[last];
+          this.vol[i] = this.vol[last]; this.size[i] = this.size[last]; this.type[i] = this.type[last]; this.roll[i] = this.roll[last];
           this.rot[i * 2] = this.rot[last * 2]; this.rot[i * 2 + 1] = this.rot[last * 2 + 1];
           const c = this.mesh.instanceColor;
           c.setXYZ(i, c.getX(last), c.getY(last), c.getZ(last));
         }
         continue;
       }
-      this.rot[i * 2] += dt * 3; this.rot[i * 2 + 1] += dt * 2;
+      // tumbling: faster while it rolls along the ground
+      const tr = this.roll[i] > 0 ? 3 + Math.hypot(this.vel[o], this.vel[o + 2]) / Math.max(0.02, this.size[i]) : 3;
+      this.rot[i * 2] += dt * tr; this.rot[i * 2 + 1] += dt * 2;
       i++;
     }
     // write instances
@@ -182,6 +212,34 @@ export class SoilParticles {
   }
 
   clear() { this.n = 0; this.mesh.count = 0; }
+
+  // a new pool size (physics quality): what is in flight now lands where it is
+  resize(max) {
+    if (max === this.max) return;
+    for (let i = 0; i < this.n; i++) {
+      const x = this.pos[i * 3], z = this.pos[i * 3 + 2];
+      if (this.vol[i] > 0 && this.terrain.inside(x, z, 1)) this.terrain.deposit(x, z, this.vol[i], this.type[i], 0.22);
+    }
+    this.n = 0;
+    this.max = max;
+    this.pos = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.vol = new Float32Array(max);
+    this.size = new Float32Array(max);
+    this.type = new Uint8Array(max);
+    this.rot = new Float32Array(max * 2);
+    this.roll = new Float32Array(max);
+    const old = this.mesh, parent = old.parent;
+    const mesh = new THREE.InstancedMesh(old.geometry, old.material, max);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
+    if (parent) { parent.remove(old); parent.add(mesh); }
+    old.dispose();
+    this.mesh = mesh;
+  }
 }
 
 // Soft dust puffs: camera-facing sprites with additive-free alpha blending

@@ -189,22 +189,50 @@ export const canTilt = (m) => TILTROTATOR_CLASSES.includes(m.klass) || m.id === 
 export const THUMB_CLASSES = ['mini', 'compact', 'midi', 'standard', 'heavy'];
 
 export function defaultLoadout(machine) {
-  if (machine.tools) return { tool: machine.tools[0], size: 1, tilt: false, thumb: false };
+  if (machine.tools) return { tool: machine.tools[0], size: 1, tilt: false, thumb: false, tiltGrip: false };
   const sizes = toolSizes('bucket', machine.klass);
-  return { tool: 'bucket', size: sizes[Math.min(1, sizes.length - 1)], tilt: false, thumb: false };
+  return { tool: 'bucket', size: sizes[Math.min(1, sizes.length - 1)], tilt: false, thumb: false, tiltGrip: false };
 }
 
 // Machine options, chosen when the machine is ordered (kept with the loadout): stick length,
 // a dozer blade on the bigger machines, and the track shoes
 export const STICKS = { short: { name: 'Short', len: 0.8, force: 1.15 }, std: { name: 'Standard', len: 1, force: 1 }, long: { name: 'Long', len: 1.28, force: 0.84 } };
 export const SHOES = { std: 'Standard', wide: 'Wide (LGP)', rubber: 'Rubber pads' };
+// undercarriage: the mid-size machines also come on wheels (front axle steers, a support blade in
+// front and a pair of outriggers behind)
+export const UNDERS = { tracks: 'Tracks', wheels: 'Wheels' };
+const WHEELED = ['midi', 'short14', 'standard'];
 export function machineOptions(m) {
-  if (!m || m.tools) return { stick: false, blade: false, shoes: false };
+  if (!m || m.tools) return { stick: false, blade: false, shoes: false, under: false };
   return {
     stick: m.id !== 'longreach' && m.id !== 'micro',
     blade: !m.blade && (m.id === 'standard' || m.id === 'heavy'),
     shoes: !m.track.rubber,
+    under: WHEELED.includes(m.id),
   };
+}
+// a wheeled undercarriage in place of the tracks: the house rides higher on the axles
+function wheeledSpec(sp, base) {
+  const s = base.s, T = base.track, H = base.house, C = base.cab;
+  // road tyres hardly shrink with the machine: 10.00-20 twins (about 1.1 m) on a 20 t one
+  const R = 0.56 * Math.pow(s, 0.4), tw = 0.3 * Math.sqrt(s), gap = 0.05 * s;
+  const wb = Math.round(Math.max(2.0 * s, T.length * 0.6) * 100) / 100;
+  const gauge = Math.round(Math.min(T.gauge, 1.95 * s) * 100) / 100;
+  const set = 2 * tw + gap; // twin tyres
+  const lift = Math.max(0.24 * s, 2 * R + 0.16 * s - H.deck); // the house clears the tyres
+  sp.wheels = { R, tw, gap, wb, gauge, maxSteer: 30 * Math.PI / 180 };
+  sp.track = { ...T, length: wb + 2 * R, gauge, shoe: set, height: H.deck + lift - 0.14 * s, rubber: true, wheels: true };
+  sp.house = { ...H, deck: H.deck + lift, hood: H.hood + lift };
+  sp.cab = { ...C, floor: C.floor + lift, roof: C.roof + lift };
+  sp.blade = { width: Math.round((gauge + set) * 100) / 100, height: 0.52 * s, reach: wb / 2 + R + 0.42 * s };
+  // outriggers: hinged low on the back box; stowed they fold up beside it, under the counterweight
+  // (the tail swings over them), and down they stand the pads a little below the tyres
+  const oy = R, oL = 1.05 * s, ox = gauge / 2 - set * 0.75;
+  const stow = Math.acos(Math.max(-1, -(H.deck + lift - 0.12 * s - oy) / oL));
+  const down = Math.acos(Math.min(1, (oy + 0.06 * s) / oL));
+  sp.outriggers = { x: ox, z: wb / 2 + R + 0.18 * s, y: oy, L: oL, pad: 0.3 * s, stow, down };
+  sp.speed = { ...base.speed, wheel: [2.8, 8.3] };
+  sp.mass = Math.round((sp.mass + 1.6 * s * s * s) * 10) / 10;
 }
 // the spec of the machine as ordered: a copy of the catalogue entry with the options applied
 export function configureSpec(base, lo) {
@@ -217,12 +245,14 @@ export function configureSpec(base, lo) {
   }
   if (o.shoes && lo.shoes === 'wide') sp.track = { ...base.track, shoe: Math.round(base.track.shoe * 1.45 * 100) / 100, wide: true };
   else if (o.shoes && lo.shoes === 'rubber') sp.track = { ...base.track, rubber: true, pads: true };
-  if (o.blade && lo.blade) {
+  const wheels = o.under && lo.under === 'wheels';
+  if (o.blade && lo.blade && !wheels) {
     const T = sp.track, s = base.s;
     sp.blade = { width: Math.round((T.gauge + T.shoe) * 100) / 100, height: 0.62 * s, reach: T.length / 2 + 0.5 * s };
     sp.mass = Math.round((base.mass + 1.4 * s * s * s) * 10) / 10;
   }
-  sp.config = { stick: st ? lo.stick : 'std', blade: !!(o.blade && lo.blade), shoes: o.shoes ? lo.shoes || 'std' : 'std' };
+  if (wheels) wheeledSpec(sp, base);
+  sp.config = { stick: st ? lo.stick : 'std', blade: !!(o.blade && lo.blade) && !wheels, shoes: o.shoes && !wheels ? lo.shoes || 'std' : 'std', under: wheels ? 'wheels' : 'tracks' };
   return sp;
 }
 export function describeConfig(sp) {
@@ -232,17 +262,19 @@ export function describeConfig(sp) {
   if (c.stick !== 'std') out.push(`${STICKS[c.stick].name.toLowerCase()} stick`);
   if (c.blade) out.push('dozer blade');
   if (c.shoes !== 'std') out.push(SHOES[c.shoes].toLowerCase() + (c.shoes === 'wide' ? ' shoes' : ''));
+  if (c.under === 'wheels') out.push('wheels with outriggers');
   return out.join(' · ');
 }
 
 export function describeLoadout(lo) {
   const vt = VEHICLE_TOOLS.find((t) => t.id === lo.tool);
   if (vt) return vt.name;
-  if (lo.tool === 'none') return lo.tilt ? 'Tiltrotator, no attachment' : 'Quick coupler, no attachment';
+  const tr = lo.tiltGrip ? 'Tiltrotator with gripper' : 'Tiltrotator';
+  if (lo.tool === 'none') return lo.tilt ? `${tr}, no attachment` : 'Quick coupler, no attachment';
   const t = toolTypeById(lo.tool);
   let s = t.name;
   if (['bucket', 'trench', 'grading', 'rock', 'sieve', 'auger', 'hcb'].includes(lo.tool)) s += ` ${Math.round(lo.size * 1000)} mm`;
-  if (lo.tilt) s = 'Tiltrotator + ' + s;
+  if (lo.tilt) s = `${tr} + ${s}`;
   if (lo.thumb) s += ' + thumb';
   return s;
 }

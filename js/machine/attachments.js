@@ -190,9 +190,12 @@ function cyl3D(M, rB, Lmin, k, col) {
   };
 }
 
-export function buildTiltrotator(d, livery) {
+export function buildTiltrotator(d, livery, opts = {}) {
   const M = getMaterials();
   const { ps, k, t1, t2 } = d;
+  const hw = d.plateX + 0.02 * k;
+  // the two tilt cylinders stand up on either side of the bracket, one a little ahead of the other
+  const cylX = hw + 0.085 * k, cylTop = 0.3 * k, cylY = 0.085 * k;
   const grp = new THREE.Group();
   grp.name = 'tiltrotator';
   const b = new G.PartBuilder();
@@ -206,6 +209,13 @@ export function buildTiltrotator(d, livery) {
     for (const pv of [-ps / 2, ps / 2]) b.add(G.xf(G.cylX(0.085 * k, t + 0.04 * k, 16), x + sx * 0.012 * k, pv, 0), DSTEEL);
   }
   b.add(G.xf(G.roundBox(d.plateX * 2 - t, 0.1 * k, t1 * 0.6, 0.02 * k), 0, 0, -t1 * 0.45), col);
+  // tilt cylinder towers: a post up the outside of each bracket plate to the cylinder's top pin
+  for (const sx of [-1, 1]) {
+    const y = sx * cylY;
+    b.add(G.xf(G.roundBox(0.07 * k, 0.12 * k, cylTop + 0.12 * k, 0.015 * k), sx * (hw + 0.035 * k), y, cylTop / 2 - 0.04 * k), 0x1d1d1d);
+    b.add(G.xf(G.roundBox(0.13 * k, 0.15 * k, 0.1 * k, 0.02 * k), sx * cylX, y, cylTop + 0.02 * k), 0x1d1d1d);
+    b.add(G.xf(G.cyl(0.03 * k, 0.17 * k, 8), sx * cylX, y, cylTop), DSTEEL);
+  }
   for (const pv of [-ps / 2, ps / 2]) b.add(G.xf(G.cylX(0.05 * k, d.plateX * 2 + t + 0.1 * k, 12), 0, pv, 0), PINC);
   // tilt axle housing along v
   b.add(G.xf(G.cyl(0.1 * k, ps + 0.26 * k, 18), 0, 0, -t1), dark);
@@ -219,7 +229,6 @@ export function buildTiltrotator(d, livery) {
   tiltPivot.position.set(0, 0, -t1);
   grp.add(tiltPivot);
   const tb = new G.PartBuilder();
-  const hw = d.plateX + 0.02 * k;
   // yoke hanging below the axle
   for (const sy of [-1, 1]) {
     const yoke = G.filletShape([[-0.13 * k, -0.11 * k], [-0.13 * k, 0.11 * k], [0.2 * k, 0.22 * k], [0.2 * k, -0.22 * k]], [0.1 * k, 0.1 * k, 0.03 * k, 0.03 * k]);
@@ -228,20 +237,24 @@ export function buildTiltrotator(d, livery) {
     tb.add(G.xf(g, 0, sy * (ps / 2 + 0.06 * k), 0), col);
   }
   tb.add(G.xf(G.roundBox(hw * 2, ps + 0.17 * k, 0.09 * k, 0.025 * k), 0, 0, -0.2 * k), col, { noise: 0.05 });
-  // tilt cylinder anchors on the tilting body
-  for (const sx of [-1, 1]) tb.add(G.xf(G.cyl(0.04 * k, 0.12 * k, 10), sx * hw * 0.92, 0, -0.17 * k), DSTEEL);
+  // tilt cylinder ears on the tilting body
+  for (const sx of [-1, 1]) {
+    tb.add(G.xf(G.roundBox(cylX - hw + 0.06 * k, 0.13 * k, 0.12 * k, 0.02 * k), sx * (hw + (cylX - hw) / 2 - 0.02 * k), sx * cylY, -0.2 * k), col);
+    tb.add(G.xf(G.cyl(0.03 * k, 0.17 * k, 8), sx * cylX, sx * cylY, -0.2 * k), DSTEEL);
+  }
   // rotator housing (stationary part)
   tb.add(G.xf(G.lathe([[0.001, 0], [0.24 * k, 0], [0.26 * k, 0.02 * k], [0.26 * k, 0.1 * k], [0.24 * k, 0.12 * k], [0.001, 0.12 * k]], 28), 0, 0, -0.27 * k, -Math.PI / 2, 0, 0), dark);
   // rotation motor bump
   tb.add(G.xf(G.cyl(0.06 * k, 0.16 * k, 12), 0.2 * k, 0.12 * k, -0.25 * k, Math.PI / 2, 0, 0), 0x3d3d3d);
   const tiltMesh = mesh(tb.build(), M.paint);
   tiltPivot.add(tiltMesh);
-  // tilt cylinders: base on the upper bracket, rod on the tilting body
+  // tilt cylinders: barrel pinned at the top of the tower, rod on the tilting body's ear; tilting
+  // one way pushes one rod out and draws the other in
   const tiltCyls = [];
   for (const sx of [-1, 1]) {
-    const c = cyl3D(M, 0.04 * k, 0.3 * k, k, col);
+    const c = cyl3D(M, 0.058 * k, 0.6 * k, k, 0x1d1d1d);
     grp.add(c.group);
-    tiltCyls.push({ c, base: V(-sx * (hw + 0.02 * k), 0, -t1 + 0.16 * k), rodLocal: V(sx * hw * 0.92, 0, -0.17 * k) });
+    tiltCyls.push({ c, base: V(sx * cylX, sx * cylY, cylTop), rodLocal: V(sx * cylX, sx * cylY, -0.2 * k) });
   }
 
   // rotating part + lower coupler
@@ -271,6 +284,40 @@ export function buildTiltrotator(d, livery) {
   const toolMount = new THREE.Group();
   toolMount.position.set(0, 0, -t2);
   rotGroup.add(toolMount);
+  // gripper: curved jaws under the rotator, pivoting in the plane of the coupler like a pair of
+  // pincers (they close on pipes, kerbs and stones with the bucket still on). Three fingers: two
+  // on one side and one on the other that closes between them, so a held pipe or kerb sits on
+  // three points and can't twist or fold over in the grip
+  let jaws = null;
+  const jawColliders = [];
+  if (opts.gripper) {
+    const zj = -(t2 - 0.09 * k), yj = ps / 2 + 0.1 * k, xj = 0.13 * k;
+    const gb = new G.PartBuilder();
+    gb.add(G.xf(G.roundBox(0.46 * k, 0.32 * k, 0.26 * k, 0.025 * k), 0, ps / 2 - 0.02 * k, zj + 0.01 * k), 0x1d1d1d);
+    for (const sx of [-1, 1]) gb.add(G.xf(G.cylZ(0.055 * k, 0.28 * k, 12), sx * xj, yj, zj), DSTEEL);
+    rotGroup.add(mesh(gb.build(), M.paint));
+    const outer = [[0.03, -0.05], [0.13, 0.08], [0.16, 0.25], [0.09, 0.45], [-0.11, 0.6]];
+    const inner = [[-0.15, 0.54], [0.02, 0.42], [0.07, 0.26], [0.05, 0.12], [-0.05, 0.02]];
+    jaws = [];
+    for (const sx of [-1, 1]) {
+      const pts = [...outer, ...inner].map(([x, y]) => [sx * x * k, y * k]);
+      if (sx < 0) pts.reverse();
+      const jb = new G.PartBuilder();
+      const zs = sx < 0 ? [-0.08 * k, 0.08 * k] : [0];
+      for (const zf of zs) {
+        jb.add(G.xf(G.extrudeFront(G.filletShape(pts, 0.025 * k), 0.055 * k, 0.008 * k), 0, 0, zf), livery.paint, { noise: 0.05, dirt: 0.4, dirtY: 0, dirtRange: 0.2 });
+        jb.add(G.xf(G.cylZ(0.065 * k, 0.07 * k, 12), 0, 0, zf), 0x2a2a2a);
+      }
+      // the pair is tied together behind the tips so it closes as one
+      if (zs.length > 1) jb.add(G.xf(G.roundBox(0.05 * k, 0.05 * k, 0.2 * k, 0.012 * k), sx * 0.12 * k, 0.16 * k, 0), livery.paint);
+      const jaw = new THREE.Group();
+      jaw.position.set(sx * xj, yj, zj);
+      jaw.add(mesh(jb.build(), M.paint));
+      rotGroup.add(jaw);
+      jaws.push(jaw);
+      jawColliders.push({ obj: jaw, type: 'box', center: [sx * 0.03 * k, 0.3 * k, 0], half: [0.1 * k, 0.3 * k, (zs.length > 1 ? 0.11 : 0.04) * k] });
+    }
+  }
   // decal on the yoke
   const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.34 * k, 0.07 * k), M.decal('TILTMAX', '#f4f4f0', 512, 104, 78));
   decal.position.set(hw + 0.002 * k, 0, -0.2 * k);
@@ -284,12 +331,16 @@ export function buildTiltrotator(d, livery) {
     colliders: [
       { obj: grp, type: 'box', center: [0, 0, -t1 * 0.4], half: [d.plateX + t / 2, ps / 2 + 0.1 * k, t1 * 0.55] },
       { obj: rotGroup, type: 'box', center: [0, 0, -(0.25 * k + t2) / 2], half: [d.plateX + 0.03 * k, ps / 2 + 0.1 * k, (t2 - 0.18 * k) / 2] },
+      ...jawColliders,
     ],
     probes: [{ obj: rotGroup, p: V(0, 0, -t2 * 0.85), r: 0.12 * k }],
-    mass: 950 * d.s ** 3,
-    set(tilt, rot) {
+    mass: (opts.gripper ? 1150 : 950) * d.s ** 3,
+    jaws,
+    // jaws: 0 shut (tips together), 1 wide open
+    set(tilt, rot, grip = 0) {
       tiltPivot.rotation.set(0, tilt, 0);
       rotGroup.rotation.set(0, 0, rot);
+      if (jaws) for (let i = 0; i < 2; i++) jaws[i].rotation.z = (i === 0 ? 1 : -1) * grip * 0.75;
       tiltPivot.updateMatrix();
       for (const tc of tiltCyls) {
         _w.copy(tc.rodLocal).applyMatrix4(tiltPivot.matrix);

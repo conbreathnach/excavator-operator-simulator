@@ -116,7 +116,121 @@ function sprocketGeometry(r, teeth, width, s) {
 }
 
 // --------------------------------------------------------------------------- undercarriage
+// --------------------------------------------------------------------------- wheeled chassis
+// Two axles with twin tyres (the front one steers), a box frame between them, the swing bearing on
+// top and, at the back, two outrigger legs that swing out and down onto their pads.
+function buildWheelChassis(spec, livery, M) {
+  const s = spec.s, T = spec.track, Wh = spec.wheels, O = spec.outriggers;
+  const grp = new THREE.Group();
+  grp.name = 'undercarriage';
+  const { R, tw, gap, wb, gauge } = Wh;
+  const set = 2 * tw + gap;
+  const frameCol = livery.trim === 0xd8d8d0 ? 0x3a3a3a : DARK;
+  const fb = new G.PartBuilder();
+  const top = T.height;
+  // main frame: a box girder from the blade mount to the outrigger box
+  const fw = gauge - set - 0.14 * s;
+  const z0 = -(wb / 2 + R * 0.75), z1 = O.z + 0.12 * s;
+  fb.add(G.xf(G.roundBox(fw, top - R * 0.7, z1 - z0, 0.05 * s), 0, (top + R * 0.7) / 2, (z0 + z1) / 2), frameCol, { noise: 0.05, dirt: 0.6, dirtY: top, dirtRange: 0.6 });
+  // axles and their housings, the steering cylinder on the front one
+  for (const z of [-wb / 2, wb / 2]) {
+    fb.add(G.xf(G.cylX(0.11 * s, gauge - set * 0.6, 14), 0, R, z), 0x303030, { dirt: 0.7, dirtY: R, dirtRange: 0.3 });
+    fb.add(G.xf(G.roundBox(0.5 * s, 0.26 * s, 0.34 * s, 0.04 * s), 0, R + 0.05 * s, z), 0x3a3a3a, { dirt: 0.6, dirtY: R, dirtRange: 0.3 });
+  }
+  fb.add(G.xf(G.cylX(0.04 * s, gauge * 0.6, 8), 0, R + 0.02 * s, -wb / 2 - 0.2 * s), 0xbdbdbd);
+  // outrigger box at the back, toolbox and steps on the sides
+  fb.add(G.xf(G.roundBox(2 * O.x + 0.2 * s, 0.42 * s, 0.38 * s, 0.04 * s), 0, O.y, O.z), frameCol, { dirt: 0.6, dirtY: O.y, dirtRange: 0.5 });
+  for (const sx of [-1, 1]) fb.add(G.xf(G.roundBox(0.06 * s, 0.22 * s, 0.7 * s, 0.02 * s), sx * (fw / 2 + 0.03 * s), top - 0.25 * s, 0), 0x3a3a3a);
+  // swing bearing
+  const deck = spec.house.deck, ringR = 0.62 * s;
+  fb.add(G.lathe([[ringR * 0.8, top - 0.01], [ringR, top - 0.01], [ringR, deck - 0.06 * s], [ringR * 1.04, deck - 0.05 * s], [ringR * 1.04, deck], [ringR * 0.8, deck]], 28), 0x333333);
+  grp.add(mesh(fb.build(), M.paint, true, true));
+
+  // tyres: twin sets, the tread lugs show them turning
+  const tyre = [[R * 0.58, -tw / 2], [R * 0.9, -tw / 2], [R * 0.985, -tw * 0.4], [R, -tw * 0.3], [R, tw * 0.3], [R * 0.985, tw * 0.4], [R * 0.9, tw / 2], [R * 0.58, tw / 2]];
+  const tb = new G.PartBuilder();
+  for (const dx of [-(tw + gap) / 2, (tw + gap) / 2]) {
+    tb.add(G.xf(G.latheX(tyre, 26), dx, 0, 0), RUBBER, { noise: 0.1 });
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      tb.add(G.xf(G.box(tw * 0.42, 0.035 * s, 0.07 * s), dx + (i % 2 ? 0.25 : -0.25) * tw, Math.cos(a) * R, Math.sin(a) * R, a, 0, 0), RUBBER);
+    }
+  }
+  const rb = new G.PartBuilder();
+  for (const dx of [-(tw + gap) / 2, (tw + gap) / 2]) {
+    rb.add(G.xf(G.latheX([[0.001, -tw * 0.46], [R * 0.6, -tw * 0.46], [R * 0.6, tw * 0.46], [0.001, tw * 0.46]], 20), dx, 0, 0), 0x8c8c86, { noise: 0.06 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      rb.add(G.xf(G.cylX(0.022 * s, tw * 0.98, 6), dx, Math.cos(a) * R * 0.3, Math.sin(a) * R * 0.3), 0x555555);
+    }
+  }
+  rb.add(G.xf(G.cylX(0.12 * s, set * 0.95, 14), 0, 0, 0), 0x6a6a64);
+  const tyreGeo = tb.build(), rimGeo = rb.build();
+  const spins = [], steers = [];
+  const xs = [-gauge / 2, gauge / 2];
+  for (const z of [-wb / 2, wb / 2]) {
+    for (const x of xs) {
+      const hub = new THREE.Group();
+      hub.position.set(x, R, z);
+      const spin = new THREE.Group();
+      spin.add(mesh(tyreGeo, M.rubber), mesh(rimGeo, M.steel));
+      hub.add(spin);
+      grp.add(hub);
+      spins.push({ spin, side: x < 0 ? 0 : 1 });
+      if (z < 0) steers.push(hub);
+    }
+  }
+  // outriggers: legs hinged on the back box, swung down onto pads that stay level
+  const legs = [];
+  const lb = new G.PartBuilder();
+  lb.add(G.xf(G.roundBox(0.2 * s, O.L, 0.26 * s, 0.03 * s), 0, -O.L / 2, 0), livery.paint, { dirt: 0.7, dirtY: -O.L, dirtRange: O.L });
+  lb.add(G.xf(G.cylZ(0.09 * s, 0.32 * s, 12), 0, 0, 0), 0x3a3a3a);
+  lb.add(G.xf(G.cylX(0.05 * s, 0.3 * s, 10), 0, -O.L * 0.55, 0), 0xbdbdbd);
+  const legGeo = lb.build();
+  const pb = new G.PartBuilder();
+  pb.add(G.xf(G.roundBox(O.pad * 1.6, 0.06 * s, O.pad * 1.6, 0.015 * s), 0, -0.03 * s, 0), 0x2e2e2e, { dirt: 0.8, dirtY: -0.06 * s, dirtRange: 0.1 });
+  pb.add(G.xf(G.cylZ(0.05 * s, 0.14 * s, 10), 0, 0.03 * s, 0), 0x3a3a3a);
+  const padGeo = pb.build();
+  for (const sx of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * O.x, O.y, O.z);
+    const leg = mesh(legGeo, M.paint);
+    pivot.add(leg);
+    const pad = mesh(padGeo, M.paint);
+    pad.position.y = -O.L;
+    pivot.add(pad);
+    grp.add(pivot);
+    legs.push({ pivot, pad, sx });
+  }
+  const STOW = O.stow ?? 2.85, DOWN = O.down ?? 0.72;
+  const outriggers = {
+    legs, STOW, DOWN,
+    angle: (f) => STOW + (DOWN - STOW) * f,
+    // pad sole (undercarriage frame) for a deployment 0..1
+    padAt(sx, f, out) {
+      const a = this.angle(f);
+      return out.set(sx * (O.x + Math.sin(a) * O.L), O.y - Math.cos(a) * O.L - 0.06 * s, O.z);
+    },
+    set(f) {
+      const a = this.angle(f);
+      for (const L of legs) { L.pivot.rotation.z = L.sx * a; L.pad.rotation.z = -L.sx * a; }
+    },
+  };
+  outriggers.set(0);
+  const track = {
+    xs, rW: R, wheels: spins, offset: [0, 0], wheeled: true,
+    footprint: { length: wb, width: set, gauge, zS: wb / 2, zI: -wb / 2 },
+    update(offL, offR) {
+      this.offset[0] = offL; this.offset[1] = offR;
+      for (const w of spins) w.spin.rotation.x = -this.offset[w.side] / R;
+    },
+    setSteer(a) { for (const h of steers) h.rotation.y = -a; },
+  };
+  return { group: grp, track, outriggers };
+}
+
 export function buildUndercarriage(spec, livery, M, centre = true) {
+  if (spec.wheels) return buildWheelChassis(spec, livery, M);
   const s = spec.s, T = spec.track;
   const grp = new THREE.Group();
   grp.name = 'undercarriage';
@@ -267,10 +381,11 @@ function buildBlade(spec, livery, M, under) {
   const s = spec.s, B = spec.blade, T = spec.track;
   const pivot = new THREE.Group();
   pivot.name = 'bladePivot';
-  const zPivot = -T.length * 0.22;
-  const yPivot = T.height * 0.45;
+  const Wl = spec.wheels;
+  const zPivot = Wl ? -(Wl.wb / 2 + Wl.R * 0.72) : -T.length * 0.22;
+  const yPivot = Wl ? Wl.R * 1.05 : T.height * 0.45;
   pivot.position.set(0, yPivot, zPivot);
-  const reach = B.reach - T.length * 0.22;
+  const reach = B.reach + zPivot;
   const b = new G.PartBuilder();
   const W = Math.max(B.width, T.gauge + T.shoe), H = B.height;
   // curved (concave) moldboard: the cutting edge leads, the face curls back and over the top
@@ -294,7 +409,7 @@ function buildBlade(spec, livery, M, under) {
   b.add(G.xf(G.roundBox(W, 0.05 * s, 0.05 * s, 0.01 * s), 0, -yPivot + 0.03 * s, -reach - 0.02 * s), 0x3a3a3a, { dirt: 0.5, dirtY: -yPivot + 0.1, dirtRange: 0.1 });
   // push arms
   for (const sx of [-1, 1]) {
-    const armX = sx * (T.gauge / 2 - T.shoe * 0.5 - 0.04 * s);
+    const armX = sx * (Wl ? Math.min(T.gauge / 2 - T.shoe * 0.5 - 0.2 * s, W * 0.3) : T.gauge / 2 - T.shoe * 0.5 - 0.04 * s);
     b.add(G.xf(G.roundBox(0.09 * s, 0.14 * s, reach, 0.02 * s), armX, -0.02 * s, -reach / 2 + 0.05 * s, 0.12), livery.paint, { dirt: 0.5, dirtY: 0, dirtRange: 0.3 });
     b.add(G.xf(G.cylX(0.06 * s, 0.14 * s, 12), armX, 0, 0), 0x4a4a4a);
   }
@@ -304,7 +419,7 @@ function buildBlade(spec, livery, M, under) {
   pivot.add(m);
   // lift cylinder: base on car body (fixed), rod on blade frame
   under.add(pivot);
-  const cylBase = V(0, T.height * 0.82, -T.length * 0.28);
+  const cylBase = Wl ? V(0, T.height * 0.85, zPivot + 0.25 * s) : V(0, T.height * 0.82, -T.length * 0.28);
   const cylRodLocal = V(0, H * 0.35 - yPivot * 0.2, -reach * 0.72); // in pivot frame
   return { pivot, cylBase, cylRodLocal, width: W, height: H, reach, yPivot, zPivot };
 }
@@ -997,6 +1112,7 @@ export function buildExcavatorModel(spec, livery, arm) {
   const boomCylR = (twin ? 0.075 : 0.085) * s;
   const boomCyl = buildCylinder(M, boomCylR, arm.boomCylRange[0], arm.boomCylRange[1], s, livery.paint, twin ? arm.boomW / 2 + boomCylR + 0.03 * s : 0);
   boomCyl.group.position.x = house.F.x;
+  boomCyl.r = boomCylR; boomCyl.halfX = twin ? arm.boomW / 2 + boomCylR + 0.03 * s : 0;
   house.boomBase.add(boomCyl.group);
   const stickCyl = buildCylinder(M, 0.085 * s, arm.stickCylRange[0], arm.stickCylRange[1], s, livery.paint);
   boom.group.add(stickCyl.group);
@@ -1036,7 +1152,7 @@ export function buildExcavatorModel(spec, livery, arm) {
   }
 
   return {
-    root, under: under.group, track: under.track, houseG, house, cab, boomPivot, boom, stickPivot, stick, toolPivot,
+    root, under: under.group, track: under.track, outriggers: under.outriggers || null, houseG, house, cab, boomPivot, boom, stickPivot, stick, toolPivot,
     boomCyl, stickCyl, bucketCyl, idler, power, blade, bladeCyl, swingCyl, hose,
     eye: cab.eye,
   };

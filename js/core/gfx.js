@@ -29,4 +29,17 @@ export const PRESETS = {
 
 export const PRESET_IDS = ['low', 'medium', 'high', 'ultra'];
 
+// Physics quality, apart from the graphics: how many soil grains can be in the air or rolling at
+// once (every spill, lump and clod is one), how many grains a spill breaks into, and how much of the
+// slumping of spoil heaps is worked through each frame. Each player finds where their machine tops out.
+export const PHYS = {
+  low: { label: 'Low', grains: 300, grainMul: 0.6, relax: 6 },
+  medium: { label: 'Medium', grains: 800, grainMul: 1, relax: 10 },
+  high: { label: 'High', grains: 1600, grainMul: 1.6, relax: 16 },
+  ultra: { label: 'Ultra', grains: 3000, grainMul: 2.5, relax: 24 },
+  extreme: { label: 'Extreme', grains: 6000, grainMul: 4, relax: 36 },
+};
+export const PHYS_IDS = ['low', 'medium', 'high', 'ultra', 'extreme'];
+export function physPreset(id) { return PHYS[id] || PHYS.medium; }
+
 export function preset(id) { return PRESETS[id] || PRESETS.medium; }

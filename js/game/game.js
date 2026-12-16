@@ -27,7 +27,7 @@ import { Demolition } from '../world/demolition.js';
 import { Jobs } from './jobs.js';
 import { interiorBounce } from '../machine/materials.js';
 import { setMirrorGround, updateMirror } from '../gfx/mirror.js';
-import { preset } from '../core/gfx.js';
+import { preset, physPreset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
 
 // how high the surroundings stand, seen from the site (the sine of the angle): what puddles mirror near the horizon
@@ -124,7 +124,10 @@ export class Game {
     this.water = new Water(scene, terrain, this.mapDef, this.sky);
     this.decor = new Decor(scene, terrain, this.mapDef, this.seed, { quality: q, colliders: this.scenery.colliders, head: this.terrainMat.userData.uniforms.uHead, headDir: this.terrainMat.userData.uniforms.uHeadDir });
     // effects
-    this.particles = new SoilParticles(scene, terrain, Math.round(700 * P.particles));
+    // grains: as many as the physics quality allows
+    this.phys = physPreset(this.settings.physics);
+    this.particles = new SoilParticles(scene, terrain, this.phys.grains);
+    this.particlesMs = 0;
     this.dust = new Dust(scene, 160);
     this.particles.dust = this.dust;
     // diesel exhaust from the stack
@@ -168,7 +171,7 @@ export class Game {
     this.trucks = new TruckSystem(this, o.trucks || null);
     this.particles.receivers.push(this.trucks);
     this.stickyBase = { countryside: 1.3, ireland: 1.45, desert: 0.2, coast: 0.2, mine: 0.8 }[this.mapDef.id] ?? 1;
-    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, map: this.mapDef.id, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness };
+    this.env = { scene, terrain, colliders: this.scenery.colliders, statics: this.statics, physics: this.physics, water: this.water, particles: this.particles, stream: this.stream, dust: this.dust, soilColors: cols, terrainMat: this.terrainMat, map: this.mapDef.id, snow: !!this.mapDef.snow, sticky: this.stickyBase, wet: this.wetness, grainMul: this.phys.grainMul };
     // trees that can be pushed over
     this.trees = new TreeFelling(this, o.trees || null);
     // a job at a time from the foreman, with pay (none required)
@@ -193,7 +196,7 @@ export class Game {
     this.hud = new Hud(document.getElementById('ui'));
     this.hud.grade.zero = terrain.heightAt(spawn.x, spawn.z);
     this.hud.onAction = (ev) => { if (!this.paused) this.handleEvent(ev); };
-    if (this.settings.hud) { this.hud.showLevers = this.settings.hud.levers !== false; this.hud.showHelp = this.settings.hud.help !== false; }
+    if (this.settings.hud) { this.hud.showLevers = this.settings.hud.levers !== false; this.hud.showHelp = this.settings.hud.help !== false; this.hud.showGuide = !!this.settings.hud.guidance; this.hud.showScreen = this.settings.hud.guideScreen !== false; }
     // a site saved by another version of the generators: what was dug comes back, the rest is new
     if (o.machineState && (o.gen ?? 1) !== GEN_VERSION) this.hud.toast('This site was saved by an older version of the game: ground you hadn\'t dug may look a little different.', 6500);
     progress(0.95, 'Warming up hydraulics…');
@@ -276,6 +279,7 @@ export class Game {
     this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
+    if (ex.gradeScreen) ex.gradeScreen.update(this.paused ? 0 : dt, this, this.hud.showScreen);
     if (this.gfx.glassRain) ex.cabRain.update(this.paused ? 0 : dt, this);
     else if (ex.cabRain.mesh) ex.cabRain.mesh.visible = false;
     if ((this._frames = (this._frames || 0) + 1) === 4) ex.lamps.prewarm(this.renderer, this.scene, this.camera);
@@ -401,6 +405,8 @@ export class Game {
     // D-pad / touch side buttons: tilt the tiltrotator, or swing the offset boom without one
     if (c.side) {
       if (this.ex.rig.tilt) c.tilt = Math.max(-1, Math.min(1, c.tilt + c.side));
+      // a wheeled machine without either: the outriggers (right lowers them)
+      else if (this.ex.spec.outriggers && !this.ex.spec.boom.swing) c.outrig = Math.max(-1, Math.min(1, (c.outrig || 0) - c.side));
       else c.offset = Math.max(-1, Math.min(1, c.offset + c.side));
     }
     if (this.autopilot) this.autopilot(this.time, c);
@@ -412,9 +418,11 @@ export class Game {
     this.yard.step(dt);
     this.trucks.step(dt);
     this.physics.step(dt);
+    const pt0 = performance.now();
     this.particles.update(dt);
+    this.particlesMs += (performance.now() - pt0 - this.particlesMs) * 0.1;
     this.stream.update(dt);
-    this.terrain.relax(10);
+    this.terrain.relax(this.phys.relax);
     // on its side or roof for a while: the HUD offers the recovery crane
     this.overturnT = this.ex.tilt > 0.87 ? (this.overturnT || 0) + dt : 0;
     this._fuel(dt);
@@ -475,6 +483,7 @@ export class Game {
       this.puddles = Math.max(0, this.puddles - (dt * dry) / 300);
     }
     this.env.wet = this.wetness;
+    this.terrain.wetness = this.wetness;
     this.env.sticky = this.stickyBase * (1 + this.wetness * 0.6);
     this.dust.damp = 1 - this.wetness * 0.8; // wet spoil doesn't raise dust
     // mud flicked up where the tracks turn round the sprocket and idler
@@ -718,6 +727,14 @@ export class Game {
         break;
       }
       case 'hud': hud.showLevers = !hud.showLevers; break;
+      case 'guide-screen':
+        hud.showScreen = !hud.showScreen;
+        hud.toast(`Cab guidance display ${hud.showScreen ? 'on' : 'off'}`, 1200);
+        break;
+      case 'guidance':
+        hud.showGuide = !hud.showGuide;
+        hud.toast(`Guidance system ${hud.showGuide ? 'on' : 'off'}`, 1200);
+        break;
       case 'help': hud.showHelp = !hud.showHelp; break;
       case 'truck': this.trucks.call(); break;
       case 'recover': this.recoverMachine(); break;
@@ -730,10 +747,17 @@ export class Game {
   // ---------------------------------------------------------------- live changes from the menus
   applySettings(s) {
     const g = s.graphics;
-    this.settings = { ...this.settings, quality: g.quality, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, sway: g.sway, hud: { ...s.hud } };
+    this.settings = { ...this.settings, quality: g.quality, physics: g.physics, shadows: g.shadows, fov: g.fov, autoLook: g.autoLook, sway: g.sway, hud: { ...s.hud } };
     // what can change on a running site: view distance, ground detail, shadow rate (trees, grass
     // and model detail follow when a site is next loaded)
     const P = (this.gfx = preset(g.quality));
+    // physics quality changes at once: the grain pool is rebuilt (grains in flight land first)
+    const ph = physPreset(g.physics);
+    if (ph !== this.phys) {
+      this.phys = ph;
+      this.particles.resize(ph.grains);
+      this.env.grainMul = ph.grainMul;
+    }
     this.terrainR.setQuality(g.quality);
     this.sky.setView(P.view, P.fogNear, this.camera);
     this.camRig.fovCab = g.fov;
@@ -742,6 +766,8 @@ export class Game {
     this.sky.setShadowQuality(g.shadows);
     this.hud.showLevers = s.hud.levers;
     this.hud.showHelp = s.hud.help;
+    this.hud.showGuide = !!s.hud.guidance;
+    this.hud.showScreen = s.hud.guideScreen !== false;
     const gm = s.game || {};
     this.fuelScale = { off: 0, normal: 24, real: 1 }[gm.fuel] ?? 24;
     this.trucks.setMode(gm.lorries || 'auto');

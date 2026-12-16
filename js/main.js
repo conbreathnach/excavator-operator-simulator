@@ -14,6 +14,7 @@ import { TouchControls } from './ui/touch.js';
 import { Sound } from './audio/sound.js';
 import { preset } from './core/gfx.js';
 import { SiteMap } from './ui/sitemap.js';
+import { machineThumb, toolThumb, siteThumb, releaseThumbs } from './ui/thumbs.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('game');
@@ -174,8 +175,17 @@ function stopMenuLoop() { cancelAnimationFrame(menuRaf); menuRaf = 0; }
 
 function ensureShowroom(setup) {
   if (!showroom) {
-    showroom = new Showroom(renderer, { shadows: settings.graphics.shadows });
+    showroom = new Showroom(renderer, { shadows: settings.graphics.shadows, quality: settings.graphics.quality });
     window.__showroom = showroom;
+    // while the site is being built for the menu, say so over the picture
+    let busy = document.querySelector('.site-busy');
+    if (!busy) {
+      busy = document.createElement('div');
+      busy.className = 'site-busy';
+      busy.textContent = 'Preparing the site…';
+      document.getElementById('ui').append(busy);
+    }
+    showroom.onBusy = (on) => busy.classList.toggle('on', on);
     renderer.setSize(innerWidth, innerHeight);
     showroom.resize();
   }
@@ -199,6 +209,8 @@ async function startGame(opts, setup) {
   stopMenuLoop();
   sound.silence();
   if (showroom) { showroom.dispose(); showroom = null; }
+  { const b = document.querySelector('.site-busy'); if (b) b.classList.remove('on'); }
+  releaseThumbs();
   if (sitemap) { sitemap.dispose(); sitemap = null; }
   if (game) { game.dispose(); game = null; window.__game = null; }
   touch.setVisible(false);
@@ -207,7 +219,7 @@ async function startGame(opts, setup) {
   try {
     const g = new Game(renderer, input, {
       ...opts,
-      settings: { quality: settings.graphics.quality, shadows: settings.graphics.shadows, fov: settings.graphics.fov, autoLook: settings.graphics.autoLook, sway: settings.graphics.sway, hud: { ...settings.hud } },
+      settings: { quality: settings.graphics.quality, physics: settings.graphics.physics, shadows: settings.graphics.shadows, fov: settings.graphics.fov, autoLook: settings.graphics.autoLook, sway: settings.graphics.sway, hud: { ...settings.hud } },
     });
     await g.init(progress);
     game = g;
@@ -370,8 +382,14 @@ const menus = new MenuUI(ui, input, {
   quickStart,
   lastSetup,
   currentSetup,
-  showroomOffset: (f) => { if (showroom) showroom.setOffset(f); },
+  showroomOffset: (f, fy) => { if (showroom) showroom.setOffset(f, fy); },
+  showroomGarage: (on) => { if (showroom) showroom.setGarage(on); },
+  machineThumb,
+  toolThumb,
+  siteThumb,
   preview: (machine, livery, loadout) => { if (showroom) showroom.setMachine(machine, livery, loadout); },
+  previewSite: (map, hours, overcast, seed) => { if (showroom) showroom.setSite(map, hours, overcast, seed); },
+  showroomSite: (on) => { if (showroom) showroom.setSiteView(on); },
   startNew: (setup) => startGame(setupToOpts(setup), setup),
   gameInfo: () => {
     if (!game) return '';
