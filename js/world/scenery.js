@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from '../lib/RoundedBoxGeometry.js';
 import { merge, paint, cylBetween, lathe } from '../gfx/geom.js';
 import { Pixmap, NoiseField } from '../gfx/pixmap.js';
-import { dataTex, barkTexture, leafTexture, woodTexture, corrugatedTexture, asphaltTexture, brickTexture, facadeTexture, textTexture, logEndTexture, steelTexture, groundTexture2D } from '../gfx/textures.js';
+import { cityBuilding, facadeMaterials } from './towers.js';
+import { dataTex, barkTexture, leafTexture, woodTexture, corrugatedTexture, asphaltTexture, brickTexture, textTexture, logEndTexture, steelTexture, groundTexture2D } from '../gfx/textures.js';
 import { RNG, Noise } from '../core/rng.js';
 import { clamp, lerp, smoothstep } from '../core/util.js';
 import { LOOSE_GRAVEL } from './terrain.js';
@@ -370,16 +371,6 @@ function baleStack(B, T, rng, wrapped) {
     else B.add('straw', g, 0xffffff, mul(T, M4(x, y + r, 0, 0, Math.PI / 2, 0)), { uvScale: 1.2, dirt: 0.1 });
   }
   B.solid(T, 0, 1.4, 0, 4.8, 2.8, L);
-}
-
-function tower(B, T, w, d, h, col) {
-  B.add('facade', new THREE.BoxGeometry(w, h, d), col, mul(T, M4(0, h / 2, 0)), { uvScale: 1 / 12, dirt: 0.1, noise: 0.02 });
-  B.add('metal', new THREE.BoxGeometry(w + 0.3, 0.6, d + 0.3), 0x6d7072, mul(T, M4(0, h + 0.3, 0)));
-  B.add('metal', new THREE.BoxGeometry(w * 0.3, 2.2, d * 0.25), 0x8d9092, mul(T, M4(w * 0.15, h + 1.7, -d * 0.1)));
-  B.add('metal', new THREE.CylinderGeometry(0.9, 0.9, 1.6, 12), 0x9a9da0, mul(T, M4(-w * 0.25, h + 1.4, d * 0.2)), { uv: false });
-  B.add('glass', new THREE.BoxGeometry(w + 0.04, 3.2, d + 0.04), 0x1f2a33, mul(T, M4(0, 1.7, 0)), { uv: false, dirt: 0 });
-  B.add('metal', new THREE.BoxGeometry(w + 0.5, 0.25, d + 0.5), 0x3a3d40, mul(T, M4(0, 3.4, 0)));
-  B.solid(T, 0, h / 2, 0, w, h, d);
 }
 
 function streetLight(B, T) {
@@ -848,7 +839,6 @@ export function sceneryMaterials(pal, snow = false) {
     fence: new THREE.MeshLambertMaterial({ map: fence, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true }),
     wood: L({ map: wood }), bark: L({ map: bark }), logend: L({ map: logEndTexture(128, 7) }),
     brick: L({ map: brick }), roof: L({ map: corr }), tiles: L({ map: tiles }), ply: L({ map: ply }),
-    facade: L({ map: facadeTexture(256, 41, [0.62, 0.6, 0.57], [0.22, 0.3, 0.38], 6, 8) }),
     rubber: L({}), pipe: L({ map: steel }), pipein: L({ side: THREE.BackSide }), asphalt: L({ map: asphaltTexture(256, 15) }),
     straw: L({ map: strawTexture(128) }),
     lamp: new THREE.MeshBasicMaterial({ vertexColors: true }),
@@ -858,7 +848,7 @@ export function sceneryMaterials(pal, snow = false) {
     needle: foliageMaterial(needle, { snow }),
     sign: (text) => new THREE.MeshLambertMaterial({ map: textTexture(text, { color: '#1a1a1a', bg: '#f2c200', w: 512, h: 128, size: 40 }) }),
   };
-  for (const k of ['walls', 'metal', 'paint', 'paintds', 'wood', 'bark', 'brick', 'roof', 'tiles', 'ply', 'facade', 'pipe', 'asphalt', 'straw', 'rock']) {
+  for (const k of ['walls', 'metal', 'paint', 'paintds', 'wood', 'bark', 'brick', 'roof', 'tiles', 'ply', 'pipe', 'asphalt', 'straw', 'rock']) {
     const m = mats[k].map;
     if (m) m.wrapS = m.wrapT = THREE.RepeatWrapping;
   }
@@ -1209,6 +1199,7 @@ export class Scenery {
   }
 
   _cityBlocks(B) {
+    Object.assign(this.mats, facadeMaterials(this.quality));
     const rng = this.rng, lot = this.info.lot || 58;
     const cols = [0xc9c3b8, 0xa9b0b5, 0xd6cfc2, 0x8f979c, 0xbfae98, 0x9aa3a6, 0xb8b0a4];
     const road0 = lot + 2.6, road1 = lot + 12, m = (road0 + road1) / 2, far = 260, rw = road1 - road0;
@@ -1235,7 +1226,8 @@ export class Scenery {
           const d = Math.min(rng.range(14, 22), z1 - z);
           const dist = Math.hypot(x + w / 2, z + d / 2);
           const h = rng.range(12, 30) + (dist < 170 ? rng.range(0, 42) : 0) * (rng.next() < 0.6 ? 1 : 0.3);
-          tower(B, M4(x + w / 2, 0.1, z + d / 2, 0), w - 1.5, d - 1.5, h, rng.pick(cols));
+          rng.pick(cols);
+          cityBuilding(B, M4(x + w / 2, 0.1, z + d / 2, 0), w - 1.5, d - 1.5, h, false, mul, M4);
           z += d + 0.5;
         }
         x += w + 0.5;
@@ -1253,7 +1245,8 @@ export class Scenery {
           const w = Math.min(rng.range(12, 20), along1 - s), d = rng.range(14, 20), h = rng.range(14, 55);
           const along = s + w / 2, out = road1 + 3 + d / 2;
           const [x, z, ry] = [[along, -out, 0], [out, along, Math.PI / 2], [along, out, Math.PI], [-out, along, -Math.PI / 2]][side];
-          tower(B, M4(x, 0.1, z, ry), w - 1, d, h, rng.pick(cols));
+          rng.pick(cols);
+          cityBuilding(B, M4(x, 0.1, z, ry + Math.PI), w - 1, d, h, true, mul, M4);
           s += w + 0.5;
         }
       }

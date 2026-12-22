@@ -26,6 +26,7 @@ import { TreeFelling } from '../world/felling.js';
 import { Demolition } from '../world/demolition.js';
 import { Jobs } from './jobs.js';
 import { People } from '../world/people.js';
+import { setCityNight } from '../world/towers.js';
 import { Operator } from '../world/operator.js';
 import { interiorBounce, glassFrom } from '../machine/materials.js';
 import { setMirrorGround, updateMirror } from '../gfx/mirror.js';
@@ -281,6 +282,7 @@ export class Game {
     this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
     glassFrom(this.camRig.mode === 'cab');
+    setCityNight(this.sky.night);
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
     if (this.gfx.glassRain) ex.cabRain.update(this.paused ? 0 : dt, this);
     else if (ex.cabRain.mesh) ex.cabRain.mesh.visible = false;
