@@ -25,6 +25,7 @@ import { ToolYard } from '../world/toolyard.js';
 import { TreeFelling } from '../world/felling.js';
 import { Demolition } from '../world/demolition.js';
 import { Jobs } from './jobs.js';
+import { People } from '../world/people.js';
 import { interiorBounce } from '../machine/materials.js';
 import { setMirrorGround, updateMirror } from '../gfx/mirror.js';
 import { preset } from '../core/gfx.js';
@@ -185,6 +186,8 @@ export class Game {
     this.physics.setMachine(this.ex);
     // spare attachments on site and the quick coupler that swaps them
     this.yard = new ToolYard(this, o.yard || null);
+    // the crew about the site
+    this.people = new People(this);
     this.camRig = new CameraRig(this.camera);
     this.camRig.statics = this.statics;
     if (this.settings.fov) this.camRig.fovCab = this.settings.fov;
@@ -309,6 +312,7 @@ export class Game {
     this.trees.update();
     if (this.demo) this.demo.update();
     this.trucks.frame(dt);
+    this.people.update(this.paused ? 0 : dt, this.camera.position);
     this.water.setRain(this.mapDef.snow ? 0 : this.rainAmount);
     this.water.update(dt);
     this._pressDecor();
@@ -833,6 +837,7 @@ export class Game {
     this.water.dispose();
     this.decor.dispose();
     this.trucks.dispose();
+    this.people.dispose();
     this.yard.dispose();
     this.trees.dispose();
     if (this.demo) this.demo.dispose();
