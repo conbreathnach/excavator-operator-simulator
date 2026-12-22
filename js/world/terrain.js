@@ -24,6 +24,7 @@ export class Terrain {
     this.crust = new Float32Array(P); // hard layer (concrete/asphalt) on top of natural ground, below loose
     this.dist = new Uint8Array(P); // 0 = pristine surface, 255 = disturbed
     this.ltype = new Uint8Array(P);
+    this.damp = new Uint8Array(P); // moisture: 0 dry .. 255 soaked (rain, standing and running water)
     this.chunksPerSide = N / chunk;
     this.dirty = new Set(); // chunk keys needing mesh rebuild
     this.physDirty = new Set();
@@ -409,13 +410,17 @@ export class Terrain {
       const i0 = ci * c, j0 = cj * c;
       const n = c + 1;
       const h = new Float32Array(n * n), rock = new Float32Array(n * n), loose = new Float32Array(n * n);
-      const dist = new Uint8Array(n * n), lt = new Uint8Array(n * n), crust = new Float32Array(n * n);
+      const dist = new Uint8Array(n * n), lt = new Uint8Array(n * n), crust = new Float32Array(n * n), damp = new Uint8Array(n * n);
+      let wet = false;
       for (let j = 0; j < n; j++)
         for (let i = 0; i < n; i++) {
           const k = (j0 + j) * W + i0 + i, o = j * n + i;
           h[o] = this.h[k]; rock[o] = this.rock[k]; loose[o] = this.loose[k]; dist[o] = this.dist[k]; lt[o] = this.ltype[k]; crust[o] = this.crust[k];
+          if ((damp[o] = this.damp[k])) wet = true;
         }
-      out.push({ key, h, rock, loose, dist, lt, crust });
+      const ch = { key, h, rock, loose, dist, lt, crust };
+      if (wet) ch.damp = damp;
+      out.push(ch);
     }
     return out;
   }
@@ -430,6 +435,7 @@ export class Terrain {
           const k = (j0 + j) * W + i0 + i, o = j * n + i;
           this.h[k] = ch.h[o]; this.rock[k] = ch.rock[o]; this.loose[k] = ch.loose[o]; this.dist[k] = ch.dist[o]; this.ltype[k] = ch.lt[o];
           if (ch.crust) this.crust[k] = ch.crust[o];
+          if (ch.damp) this.damp[k] = ch.damp[o];
         }
       this.everModified.add(ch.key);
       this.dirty.add(ch.key);
