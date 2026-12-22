@@ -233,7 +233,7 @@ export function buildPerson(opts = {}) {
   const vest = opts.vest ?? pick(VEST), leg = pick(LEG), top = opts.top ?? pick(TOP);
   const shave = rnd(); // clean, stubble or a full beard
   const pal = {
-    SKIN: skin, LIP: skin.clone().multiplyScalar(0.72), HAIR: hair, BEARD: skin.clone().lerp(hair, shave < 0.45 ? 0.08 : shave < 0.75 ? 0.32 : 0.88), GLASS: pick(GLASS), DARK: 0x1b1c1e,
+    SKIN: skin, LIP: skin.clone().multiplyScalar(0.72), HAIR: hair, BEARD: skin.clone().lerp(hair, shave < 0.45 ? 0.05 : shave < 0.75 ? 0.22 : 0.58), GLASS: pick(GLASS), DARK: 0x1b1c1e,
     HAT: opts.hat ?? pick(HAT), TOP: top, SLEEVE: rnd() < 0.35 ? vest : top, VEST: vest, BAND: 0xc6cbce, TRIM: vest === 0xff6a14 ? 0xc9e01c : 0x1d2126, BELT: 0x241f1a,
     LEG: leg, KNEE: new THREE.Color(leg).multiplyScalar(0.6), LBAND: (opts.legBands ?? rnd() < 0.5) ? 0xb4b9bc : leg, BOOT: pick([0x6b4a2c, 0x2a2420, 0x7d5a33]), SOLE: 0x161412, GLOVE: pick([0xc08a3e, 0x3b4045, 0x8f9498]), MUFF: pick([0xe0352b, 0x1d1f22, 0xf0b400]),
   };
@@ -319,7 +319,7 @@ let _toolMat = null;
 const set = (o, x, y = 0, z = 0) => { o.x = x; o.y = y; o.z = z; };
 const UP = 0.29, FORE = 0.3; // shoulder to elbow, elbow to the middle of the grip
 
-function rest(P) { for (const n in P.T) set(P.T[n], 0); P.lift = 0; P.sit = null; P.hold = null; P.H.R.on = P.H.L.on = false; }
+function rest(P) { for (const n in P.T) set(P.T[n], 0); P.lift = 0; P.sit = null; P.hold = null; P.aim = null; P.H.R.on = P.H.L.on = false; }
 
 // put a hand at a point: from the feet (x right, y up, z back), or from the small of the back with spine.
 // hx, hy, hz: which way the elbow points
@@ -378,6 +378,7 @@ export function settle(P, dt, rate = 9) {
   _torso.multiplyMatrices(B.pelvis.matrix, B.spine.matrix);
   _inv.copy(_torso).invert();
   solveArm(P, 'R', k); solveArm(P, 'L', k);
+  if (P.aim) { if (P.aimAt) P.aimAt.lerp(P.aim, Math.min(1, k * 1.5)); else P.aimAt = P.aim.clone(); } else P.aimAt = null;
   if (P.tool) _holdTool(P);
 }
 
@@ -398,8 +399,8 @@ function _holdTool(P) {
     return;
   }
   if (P.hold === 'two') {
-    // grip in the right hand, the shaft running through the left
-    _d.subVectors(L0, R0).normalize();
+    // grip in the right hand, the shaft running through the left towards where the blade is wanted
+    _d.subVectors(P.aimAt || L0, R0).normalize();
     m.position.copy(R0).addScaledVector(_d, 0.66);
   } else if (P.hold === 'lean') {
     _d.set(0, -1, 0.04).normalize();
@@ -493,7 +494,7 @@ export function poseWave(P, t, look = 0) {
 }
 export function poseThumb(P, t, look = 0) {
   poseStand(P, t, look);
-  hand(P, 'R', 0.2, 1.24, -0.4);
+  hand(P, 'R', 0.4, 1.5 + Math.sin(t * 5) * 0.015, -0.36, false, 0.75, -1, 0.1);
 }
 
 // leaning on a shovel stood in front, both hands on the grip
@@ -507,6 +508,7 @@ export function poseLean(P, t, look = 0) {
 
 // shovelling: [grip, blade] at the start, pushed in, lifted, thrown to the left, and back
 const DIG = [[0, 0.2, 0.96, -0.2, -0.1, 0.12, -1.0], [0.2, 0.2, 0.78, -0.4, -0.12, -0.03, -1.22], [0.3, 0.2, 0.74, -0.46, -0.12, -0.05, -1.3], [0.45, 0.24, 0.84, -0.2, -0.1, 0.4, -1.12], [0.62, 0.08, 1.0, -0.3, -0.95, 0.66, -0.68], [0.7, 0.06, 1.02, -0.3, -1.02, 0.52, -0.6], [1, 0.2, 0.96, -0.2, -0.1, 0.12, -1.0]];
+const _aim = new THREE.Vector3();
 export function poseDig(P, t) {
   rest(P);
   const T = P.T, u = (t * 0.36) % 1;
@@ -522,8 +524,11 @@ export function poseDig(P, t) {
   set(T.head, -0.05, -sw * 0.25 + 0.05);
   P.hold = 'two';
   _d.set(q(4) - q(1), q(5) - q(2), q(6) - q(3)).normalize();
+  P.aim = _aim.set(q(4), q(5), q(6));
+  // the left hand slides down the shaft for the lift and the throw, and up it as the blade goes in
+  const l = 0.42 - low * 0.14;
   hand(P, 'R', q(1), q(2), q(3), false, 0.8, -0.3, 0.8);
-  hand(P, 'L', q(1) + _d.x * 0.45, q(2) + _d.y * 0.45, q(3) + _d.z * 0.45, false, 0.8, -0.6, 0.3);
+  hand(P, 'L', q(1) + _d.x * l, q(2) + _d.y * l, q(3) + _d.z * l, false, 0.8, -0.6, 0.3);
 }
 
 // reading a tablet held in the left hand, tapping it with the right
@@ -538,7 +543,7 @@ export function poseTablet(P, t, look = 0) {
 
 // at a wheel: thighs forward, shins down, hands on the rim. sit: height of the hips over the floor;
 // wheel: [x, y, z, radius] of the rim from the feet (turn: how far it is turned)
-export function poseSeated(P, t = 0, sit = 0.5, wheel = null, turn = 0) {
+export function poseSeated(P, t = 0, sit = 0.5, wheel = null, turn = 0, levers = null) {
   rest(P);
   const T = P.T;
   P.sit = sit;
@@ -547,7 +552,9 @@ export function poseSeated(P, t = 0, sit = 0.5, wheel = null, turn = 0) {
   set(T.shR, 0.92, 0.1, 0.1); set(T.elR, 0.62); set(T.shL, 0.92, -0.1, -0.1); set(T.elL, 0.62);
   set(T.head, 0.05, Math.sin(t * 0.31 + P.phase) * 0.35);
   if (wheel) for (const [s, a0] of [['R', 0.35], ['L', Math.PI - 0.35]]) {
+    if (levers && levers[s]) continue;
     const a = a0 + turn;
     hand(P, s, wheel[0] + Math.cos(a) * wheel[3], wheel[1] + Math.sin(a) * wheel[3] * 0.5, wheel[2] - Math.sin(a) * wheel[3] * 0.86);
   }
+  if (levers) for (const s of ['R', 'L']) if (levers[s]) hand(P, s, levers[s].x, levers[s].y, levers[s].z, false, 0.5, -1, 0.75);
 }

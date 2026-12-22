@@ -360,8 +360,10 @@ function buildCabin(c, livery, M, s, opts = {}) {
   I.add(G.xf(G.roundBox(0.3, 0.18, 0.1, 0.04, 2), seatX, ys + 0.74, zs + 0.31, -0.14, 0, 0), 0x232323);
   for (const sx of [-1, 1]) I.add(G.xf(G.roundBox(0.07, 0.06, 0.34, 0.02, 1), seatX + sx * 0.3, ys + 0.2, zs + 0.04), 0x2c2c2c);
   const joys = [];
+  let rim = null; // the steering wheel's middle, for the operator's hands
   if (opts.wheel !== false) {
     const cb = V(seatX, y0 + 0.12, z0 + Math.min(0.28, d * 0.18)), ct = V(seatX, y0 + Math.min(0.88, h * 0.56), zs - 0.42);
+    rim = ct;
     I.add(G.cylBetween(cb, ct, 0.035, 10), 0x1c1c1c);
     const wheel = G.merge([G.paint(G.torus(0.17, 0.018, 8, 26), 0x161616), G.paint(G.xf(G.cyl(0.04, 0.05, 10), 0, 0, 0, Math.PI / 2, 0, 0), 0x202020),
       ...[0, 2.1, 4.2].map((a) => G.paint(G.cylBetween(V(0, 0, 0), V(Math.cos(a) * 0.16, Math.sin(a) * 0.16, 0), 0.012, 6), 0x1a1a1a))]);
@@ -448,7 +450,7 @@ function buildCabin(c, livery, M, s, opts = {}) {
     arm.rotation.z = wiper.a0;
   }
   P.finish();
-  return { group: grp, joys, travel: [], screen, screenCanvas, screenTex, beacon, eye, lights: lightLens, box: { x0, x1, yf: y0, yr: y1, zf: z0 - tf, zr: z1 }, panes, wiper };
+  return { group: grp, joys, rim, travel: [], screen, screenCanvas, screenTex, beacon, eye, lights: lightLens, box: { x0, x1, yf: y0, yr: y1, zf: z0 - tf, zr: z1 }, panes, wiper };
 }
 
 // ------------------------------------------------------------------------------------- body frames
