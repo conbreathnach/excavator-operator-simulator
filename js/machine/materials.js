@@ -6,6 +6,23 @@ import { mirrorMaterial } from '../gfx/mirror.js';
 
 let cache = null;
 
+// Cab glass: clear when looked straight through, a mirror at a slant. glassFrom() clears it for the
+// operator's own view: from the seat a pane is something you forget about.
+function glassMaterial(env) {
+  const m = new THREE.MeshPhongMaterial({
+    color: 0x6d8794, specular: 0x777777, shininess: 120, transparent: true, opacity: 0.2,
+    envMap: env, reflectivity: 0.3, combine: THREE.MixOperation, side: THREE.DoubleSide, depthWrite: false,
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
+      'diffuseColor.a = mix( diffuseColor.a, min( 0.8, diffuseColor.a * 3.5 ), pow( 1.0 - abs( dot( normalize( vViewPosition ), normal ) ), 3.0 ) );\n#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = () => 'cabglass';
+  return m;
+}
+export function glassFrom(inside) { if (_glass) _glass.opacity = inside ? 0.035 : 0.2; }
+let _glass = null;
+
 function envTexture() {
   // simple equirectangular sky/ground gradient used for chrome & glass reflections
   const w = 128, h = 64;
@@ -67,10 +84,7 @@ export function getMaterials() {
     tread: new THREE.MeshLambertMaterial({ vertexColors: true, map: tread }),
     chrome: new THREE.MeshPhongMaterial({ color: 0xc9cfd4, specular: 0xffffff, shininess: 120, envMap: env, reflectivity: 0.55, combine: THREE.MixOperation }),
     pin: new THREE.MeshPhongMaterial({ color: 0x8d9296, specular: 0x999999, shininess: 60, envMap: env, reflectivity: 0.25, combine: THREE.MixOperation }),
-    glass: new THREE.MeshPhongMaterial({
-      color: 0x8fa6b0, specular: 0x777777, shininess: 120, transparent: true, opacity: 0.16,
-      envMap: env, reflectivity: 0.18, combine: THREE.MixOperation, side: THREE.DoubleSide, depthWrite: false,
-    }),
+    glass: (_glass = glassMaterial(env)),
     mirror: mirrorMaterial(),
     lens: new THREE.MeshBasicMaterial({ color: 0xfff4dc }),
     lensOrange: new THREE.MeshBasicMaterial({ color: 0xff8a10 }),

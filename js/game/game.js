@@ -27,7 +27,7 @@ import { Demolition } from '../world/demolition.js';
 import { Jobs } from './jobs.js';
 import { People } from '../world/people.js';
 import { Operator } from '../world/operator.js';
-import { interiorBounce } from '../machine/materials.js';
+import { interiorBounce, glassFrom } from '../machine/materials.js';
 import { setMirrorGround, updateMirror } from '../gfx/mirror.js';
 import { preset } from '../core/gfx.js';
 import { DETAIL } from '../gfx/geom.js';
@@ -104,7 +104,7 @@ export class Game {
     this.terrainR.buildAll(spawn.x, spawn.z);
     progress(0.7, 'Lighting…');
     await tick();
-    this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium' });
+    this.sky = new Sky(scene, this.renderer, { hours: o.hours ?? this.mapDef.sky.hours, shadows: this.settings.shadows || 'medium', place: this.mapDef.id, fine: this.settings.quality !== 'low' });
     this.sky.setView(P.view, P.fogNear, this.camera);
     this.overcast = o.overcast ?? this.mapDef.sky.overcast;
     this.sky.overcast = this.overcast;
@@ -280,6 +280,7 @@ export class Game {
     updateMirror(this.sky, dt);
     this._underwater();
     interiorBounce.value = 0.6 * (1 - this.sky.night) * (1 - 0.3 * this.sky.overcast);
+    glassFrom(this.camRig.mode === 'cab');
     ex.lamps.update(this.paused ? 0 : dt, this.sky, this);
     if (this.gfx.glassRain) ex.cabRain.update(this.paused ? 0 : dt, this);
     else if (ex.cabRain.mesh) ex.cabRain.mesh.visible = false;

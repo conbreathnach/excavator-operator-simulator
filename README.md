@@ -15,6 +15,7 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
 - The camera sits at the operator's eye and turns with the cab. It looks up and down to follow the attachment, the way an operator does. You can still look around freely with the mouse, the right stick or a touch drag.
 - Real lever controls. The two joysticks work like the two excavator levers, in either the ISO (European) or SAE (North American) pattern. The triggers are the track pedals: each trigger drives its own track.
 - Inside the cab there are moving joysticks and travel levers, a working machine monitor (clock, fuel, oil temperature, engine speed, hydraulic load, status lamps), mirrors, a beacon and work lights.
+- An operator sits in the cab with their hands on the levers or the wheel: you see them from outside, and your own hands, lap and boots when you look down from the seat.
 - Chase and orbit cameras for when you want to see the whole machine.
 
 **Machines**
@@ -126,6 +127,10 @@ A realistic excavator simulator that runs in the browser on PC and on phones. Yo
   - the stump stays rooted. Dig round it and push it out like a tree;
   - grip a felled tree, or one of the logs already on site, and cut it into lengths. They roll, stack, and go away on a tipper;
   - trunks thicker than the saw can take are refused.
+
+**People on site**
+- A banksman waits at the gate, walks each tipper in, waves it back and stops it beside your machine. Labourers shovel up spill, lean on the shovel, chat and watch; an engineer checks the pegs on a tablet.
+- They keep outside your swing and out of the lorries' way, walk clear when you come closer and run when you come fast. Sound the horn and the nearest one waves.
 
 **The sites**
 - Eleven maps, each generated from a seed, so every site is different:

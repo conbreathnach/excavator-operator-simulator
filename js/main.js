@@ -49,8 +49,12 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: coarse ? settings.
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+// the picture's grade: a neutral curve that keeps paint and soil their own colour, with leaf and grass
+// greens turned a little towards olive, as they are under a real sun
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }',
+  'vec3 CustomToneMapping( vec3 color ) { color = NeutralToneMapping( color ); float g = max( 0.0, color.g - max( color.r, color.b ) ); color.r += g * 0.3; color.b += g * 0.16; color.g -= g * 0.06; return color; }');
+renderer.toneMapping = THREE.CustomToneMapping;
+renderer.toneMappingExposure = 1.35;
 
 const input = new Input(canvas);
 const touch = new TouchControls(ui, input, canvas);
